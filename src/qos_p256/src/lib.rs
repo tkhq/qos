@@ -153,7 +153,8 @@ pub fn bytes_os_rng<const N: usize>() -> SecretBytes<N> {
 	// Fill in place: building the array on the stack and boxing it would leave
 	// a copy behind.
 	let mut bytes = SecretBytes::zeroed();
-	getrandom::fill(&mut bytes[..]).expect("the OS random number generator failed");
+	getrandom::fill(&mut bytes[..])
+		.expect("the OS random number generator failed");
 
 	bytes
 }

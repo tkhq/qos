@@ -164,6 +164,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "atomic-waker"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
 name = "autocfg"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -221,26 +227,26 @@ dependencies = [
 
 [[package]]
 name = "axum"
-version = "0.6.20"
+version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b829e4e32b91e643de6eafe82b1d90675f5874230191a4ffbc1b336dec4d6bf"
+checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
- "async-trait",
  "axum-core",
- "bitflags 1.3.2",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
+ "http-body-util",
  "hyper",
+ "hyper-util",
  "itoa",
  "matchit",
  "memchr",
  "mime",
  "percent-encoding",
  "pin-project-lite",
- "rustversion",
- "serde",
+ "serde_core",
  "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
@@ -253,17 +259,18 @@ dependencies = [
 
 [[package]]
 name = "axum-core"
-version = "0.3.4"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "759fa577a247914fd3f7f76d62972792636412fbfd634cd452f6a385a74d2d2c"
+checksum = "08c78f31d7b1291f7ee735c1c6780ccde7785daae9a9206026862dab7d8792d1"
 dependencies = [
- "async-trait",
  "bytes",
- "futures-util",
+ "futures-core",
  "http",
  "http-body",
+ "http-body-util",
  "mime",
- "rustversion",
+ "pin-project-lite",
+ "sync_wrapper",
  "tower-layer",
  "tower-service",
 ]
@@ -988,12 +995,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
-name = "fnv"
-version = "1.0.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1419,23 +1420,34 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "0.2.12"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "601cbb57e577e2f5ef5be8e7b83f0f63994f25aa94d673e54a92d5c516d101f1"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
- "fnv",
  "itoa",
 ]
 
 [[package]]
 name = "http-body"
-version = "0.4.6"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ceab25649e9960c0311ea418d17bee82c0dcec1bd053b5f9a66e265a693bed2"
+checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
 dependencies = [
  "bytes",
  "http",
+]
+
+[[package]]
+name = "http-body-util"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
  "pin-project-lite",
 ]
 
@@ -1464,25 +1476,36 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "0.14.32"
+version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41dfc780fdec9373c01bae43289ea34c972e40ee3c9f6b3c8801a35f35586ce7"
+checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
 dependencies = [
+ "atomic-waker",
  "bytes",
- "futures-channel",
  "futures-core",
- "futures-util",
  "http",
  "http-body",
  "httparse",
  "httpdate",
  "itoa",
  "pin-project-lite",
- "socket2 0.5.5",
+ "smallvec",
+ "tokio",
+]
+
+[[package]]
+name = "hyper-util"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "hyper",
+ "pin-project-lite",
  "tokio",
  "tower-service",
- "tracing",
- "want",
 ]
 
 [[package]]
@@ -1670,19 +1693,19 @@ dependencies = [
 
 [[package]]
 name = "integration"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "axum",
  "borsh",
  "futures",
- "qos_core 0.16.0",
+ "qos_core 0.16.3",
  "qos_core 0.7.0",
- "qos_crypto 0.16.0",
- "qos_hex 0.16.0",
+ "qos_crypto 0.16.3",
+ "qos_hex 0.16.3",
  "qos_host",
  "qos_net",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "qos_test_primitives",
  "rand 0.10.3",
  "rustls",
@@ -1899,9 +1922,9 @@ dependencies = [
 
 [[package]]
 name = "matchit"
-version = "0.7.3"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e7465ac9959cc2b1404e8e2367b43684a6d13790fe23056cc8c6c5a6b7bcb94"
+checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
 name = "memchr"
@@ -2298,26 +2321,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "pin-project"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "677f1add503faace112b9f1373e43e9e054bfdd22ff1a63c1bc485eaec6a6a8a"
-dependencies = [
- "pin-project-internal",
-]
-
-[[package]]
-name = "pin-project-internal"
-version = "1.1.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e918e4ff8c4549eb882f14b3a4bc8c8bc93de829416eacf579f1207a8fbf861"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2497,15 +2500,15 @@ dependencies = [
 
 [[package]]
 name = "qos_attestation"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "aws-nitro-enclaves-cose",
  "aws-nitro-enclaves-nsm-api",
  "p384 0.14.0",
- "qos_core 0.16.0",
- "qos_crypto 0.16.0",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_core 0.16.3",
+ "qos_crypto 0.16.3",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "serde_bytes",
  "sha2 0.11.1",
  "thiserror 2.0.17",
@@ -2515,9 +2518,9 @@ dependencies = [
 
 [[package]]
 name = "qos_bridge"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
- "qos_core 0.16.0",
+ "qos_core 0.16.3",
  "qos_host",
  "tokio",
  "ureq",
@@ -2525,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "qos_client"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "aws-nitro-enclaves-nsm-api",
  "borsh",
@@ -2533,12 +2536,12 @@ dependencies = [
  "getrandom 0.4.1",
  "lazy_static",
  "p256 0.13.2",
- "qos_core 0.16.0",
- "qos_crypto 0.16.0",
- "qos_hex 0.16.0",
+ "qos_core 0.16.3",
+ "qos_crypto 0.16.3",
+ "qos_hex 0.16.3",
  "qos_json",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "qos_test_primitives",
  "rpassword",
  "serde_json",
@@ -2572,7 +2575,7 @@ dependencies = [
 
 [[package]]
 name = "qos_core"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "aws-nitro-enclaves-nsm-api",
  "borsh",
@@ -2580,11 +2583,11 @@ dependencies = [
  "futures",
  "libc",
  "nix 0.30.1",
- "qos_crypto 0.16.0",
- "qos_hex 0.16.0",
+ "qos_crypto 0.16.3",
+ "qos_hex 0.16.3",
  "qos_json",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "qos_test_primitives",
  "rustls",
  "serde",
@@ -2611,10 +2614,10 @@ dependencies = [
 
 [[package]]
 name = "qos_crypto"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "getrandom 0.4.1",
- "qos_hex 0.16.0",
+ "qos_hex 0.16.3",
  "rand 0.10.3",
  "sha2 0.11.1",
  "thiserror 2.0.17",
@@ -2628,7 +2631,7 @@ version = "0.0.0"
 dependencies = [
  "arbitrary",
  "libfuzzer-sys",
- "qos_crypto 0.16.0",
+ "qos_crypto 0.16.3",
  "zeroize",
 ]
 
@@ -2643,19 +2646,19 @@ dependencies = [
 
 [[package]]
 name = "qos_hex"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "qos_host"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "axum",
- "qos_core 0.16.0",
- "qos_hex 0.16.0",
- "qos_nsm 0.16.0",
+ "qos_core 0.16.3",
+ "qos_hex 0.16.3",
+ "qos_nsm 0.16.3",
  "serde",
  "serde_json",
  "tokio",
@@ -2663,9 +2666,9 @@ dependencies = [
 
 [[package]]
 name = "qos_json"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
- "qos_hex 0.16.0",
+ "qos_hex 0.16.3",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2673,14 +2676,14 @@ dependencies = [
 
 [[package]]
 name = "qos_net"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "borsh",
  "chunked_transfer",
  "futures",
  "hickory-resolver",
  "httparse",
- "qos_core 0.16.0",
+ "qos_core 0.16.3",
  "qos_test_primitives",
  "rustls",
  "serde_json",
@@ -2717,14 +2720,14 @@ dependencies = [
 
 [[package]]
 name = "qos_nsm"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "aws-nitro-enclaves-cose",
  "aws-nitro-enclaves-nsm-api",
  "borsh",
  "hex-literal",
  "p384 0.14.0",
- "qos_hex 0.16.0",
+ "qos_hex 0.16.3",
  "qos_json",
  "serde",
  "serde_bytes",
@@ -2738,8 +2741,8 @@ name = "qos_nsm_fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "qos_hex 0.16.0",
- "qos_nsm 0.16.0",
+ "qos_hex 0.16.3",
+ "qos_nsm 0.16.3",
 ]
 
 [[package]]
@@ -2760,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "qos_p256"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "aes-gcm 0.11.1",
  "borsh",
@@ -2768,7 +2771,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "p256 0.14.0",
- "qos_hex 0.16.0",
+ "qos_hex 0.16.3",
  "qos_test_primitives",
  "serde",
  "sha2 0.11.1",
@@ -2781,19 +2784,19 @@ version = "0.0.0"
 dependencies = [
  "arbitrary",
  "libfuzzer-sys",
- "qos_p256 0.16.0",
+ "qos_p256 0.16.3",
  "zeroize",
 ]
 
 [[package]]
 name = "qos_test_harness"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
- "qos_core 0.16.0",
- "qos_crypto 0.16.0",
- "qos_hex 0.16.0",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_core 0.16.3",
+ "qos_crypto 0.16.3",
+ "qos_hex 0.16.3",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "serde_json",
  "signed_echo",
  "thiserror 2.0.17",
@@ -2803,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "qos_test_primitives"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "nix 0.30.1",
 ]
@@ -3044,9 +3047,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.45"
+version = "0.23.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
+checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
 dependencies = [
  "aws-lc-rs",
  "log",
@@ -3415,15 +3418,15 @@ dependencies = [
 
 [[package]]
 name = "signed_echo"
-version = "0.16.0"
+version = "0.16.3"
 dependencies = [
  "axum",
  "qos_attestation",
- "qos_core 0.16.0",
- "qos_hex 0.16.0",
+ "qos_core 0.16.3",
+ "qos_hex 0.16.3",
  "qos_json",
- "qos_nsm 0.16.0",
- "qos_p256 0.16.0",
+ "qos_nsm 0.16.3",
+ "qos_p256 0.16.3",
  "serde",
  "serde_json",
  "tokio",
@@ -3457,16 +3460,6 @@ name = "smallvec"
 version = "1.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
-
-[[package]]
-name = "socket2"
-version = "0.5.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b5fac59a5cb5dd637972e5fca70daf0523c9067fcdc4842f053dae04a18f8e9"
-dependencies = [
- "libc",
- "windows-sys 0.48.0",
-]
 
 [[package]]
 name = "socket2"
@@ -3548,9 +3541,9 @@ dependencies = [
 
 [[package]]
 name = "sync_wrapper"
-version = "0.1.2"
+version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2047c6ded9c721764247e62cd3b03c09ffc529b2ba5b10ec482ae507a4a70160"
+checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
 
 [[package]]
 name = "synstructure"
@@ -3715,7 +3708,7 @@ dependencies = [
  "pin-project-lite",
  "signal-hook-registry",
  "slab",
- "socket2 0.6.0",
+ "socket2",
  "tokio-macros",
  "windows-sys 0.59.0",
 ]
@@ -3773,14 +3766,14 @@ dependencies = [
 
 [[package]]
 name = "tower"
-version = "0.4.13"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8fa9be0de6cf49e536ce1851f987bd21a43b771b09473c3549a6c853db37c1c"
+checksum = "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
 dependencies = [
  "futures-core",
  "futures-util",
- "pin-project",
  "pin-project-lite",
+ "sync_wrapper",
  "tokio",
  "tower-layer",
  "tower-service",
@@ -3846,12 +3839,6 @@ dependencies = [
  "tracing-core",
  "tracing-log",
 ]
-
-[[package]]
-name = "try-lock"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "typenum"
@@ -4012,15 +3999,6 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
-]
-
-[[package]]
-name = "want"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfa7760aed19e106de2c7c0b581b509f2f25d3dacaf737cb82ac61bc6d760b0e"
-dependencies = [
- "try-lock",
 ]
 
 [[package]]
