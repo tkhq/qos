@@ -127,6 +127,17 @@ mod tests {
 	}
 
 	#[test]
+	fn move_keeps_the_heap_buffer_in_place() {
+		let secret = SecretBytes::<32>::zeroed();
+		let buf_addr = secret.as_ptr().addr();
+		let moved = std::hint::black_box(secret);
+		// The buffer did not move with the value, so it is not stored inline.
+		assert_eq!(moved.as_ptr().addr(), buf_addr);
+		// And it is not inside the struct itself.
+		assert_ne!((&raw const moved).addr(), buf_addr);
+	}
+
+	#[test]
 	fn debug_is_redacted() {
 		let secret = SecretBytes::<4>::from(&[0xAB; 4]);
 		assert_eq!(format!("{secret:?}"), "SecretBytes<4>(REDACTED)");
