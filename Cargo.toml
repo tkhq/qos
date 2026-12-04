@@ -74,10 +74,10 @@ axum = { version = "0.8", features = ["http1", "tokio", "json"], default-feature
 borsh = { version = "1.0", features = ["std", "derive"], default-features = false }
 chunked_transfer = { version = "1.5.0", default-features = false }
 etherparse = { version = "0.20.1", default-features = false }
-futures = { version = "0.3.30" }
+futures = { version = "0.3.34" }
 der_v07 = { package = "der", version = "0.7.10", default-features = false }
 hex-literal = "0.4.0"
-hickory-resolver = { version = "0.26.2", features = ["tokio", "dnssec-ring"], default-features = false }
+hickory-resolver = { version = "0.26.4", features = ["tokio", "dnssec-ring"], default-features = false }
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", features = ["zeroize"], default-features = false }
 httparse = { version = "1.9.4", default-features = false }
@@ -92,20 +92,20 @@ p384 = { version = "0.14.0", features = ["ecdsa", "std"], default-features = fal
 rand = { version = "0.10.2", default-features = false }
 getrandom = { version = "0.4.1", default-features = false }
 rpassword = { version = "7", default-features = false }
-rustls = { version = "0.23.46" }
+rustls = { version = "0.23.48" }
 serde = { version = "1", features = ["derive"], default-features = false }
-serde_bytes = { version = "0.11.10", default-features = false }
+serde_bytes = { version = "0.11.19", default-features = false }
 serde_json = { version = "1" }
 sha2 = { version = "0.11.0", features = ["zeroize"], default-features = false }
-thiserror = { version = "2.0.12", features = ["std"], default-features = false }
-tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"], default-features = false }
-tokio-rustls = { version = "0.26.2" }
+thiserror = { version = "2.0.21", features = ["std"], default-features = false }
+tokio = { version = "1.50.0", features = ["macros", "rt-multi-thread"], default-features = false }
+tokio-rustls = { version = "0.26.6" }
 tokio-vsock = { version = "0.7.2" }
 ureq = { version = "2.9", default-features = false }
 vsss-rs = { version = "6.0.1", default-features = false, features = ["std", "zeroize"] }
 webpki = { version = "0.22.4", default-features = false }
-webpki-roots = { version = "1.0.10" }
-x509-cert = { version = "0.3.0", features = ["pem"], default-features = false }
+webpki-roots = { version = "1.0.12" }
+x509-cert = { version = "0.3.1", features = ["pem"], default-features = false }
 x509_cert_v02 = { package = "x509-cert", version = "0.2.5", features = ["pem"], default-features = false }
 yubikey = { version = "0.8", features = ["untested"], default-features = false }
 zeroize = { version = "1.9", default-features = false }
@@ -126,7 +126,7 @@ qos_p256 = { path = "src/qos_p256", version = "0.16.3" }
 qos_test_primitives = { path = "src/qos_test_primitives", version = "0.16.3" }
 
 # used for pivot_download integration/example only
-url = { version = "2.5.7", default-features = false }
+url = { version = "2.5.9", default-features = false }
 
 # custom profile for qos_bridge/egress so we can abort in case of failures in any thread if using egress
 [profile.release-panic-abort]
