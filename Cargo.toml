@@ -126,7 +126,7 @@ qos_p256 = { path = "src/qos_p256", version = "0.16.3" }
 qos_test_primitives = { path = "src/qos_test_primitives", version = "0.16.3" }
 
 # used for pivot_download integration/example only
-url = { version = "2.5.9", default-features = false }
+url = { version = "2.5.9", features = ["serde"], default-features = false }
 
 # custom profile for qos_bridge/egress so we can abort in case of failures in any thread if using egress
 [profile.release-panic-abort]
