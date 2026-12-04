@@ -76,7 +76,7 @@ chunked_transfer = { version = "1.5.0", default-features = false }
 etherparse = { version = "0.21.1", default-features = false }
 futures = { version = "0.3.34" }
 der_v07 = { package = "der", version = "0.7.10", default-features = false }
-hex-literal = "0.4.0"
+hex-literal = "1.1.0"
 hickory-resolver = { version = "0.26.4", features = ["tokio", "dnssec-ring"], default-features = false }
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", features = ["zeroize"], default-features = false }
