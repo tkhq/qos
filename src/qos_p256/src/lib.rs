@@ -62,6 +62,10 @@ pub enum P256Error {
 	/// The public key could not be deserialized.
 	FailedToDeserializePublicKey,
 	/// Public Key could not be coerced into the intended length.
+	///
+	/// Nothing returns this any more. It can be removed once `P256Error`
+	/// drops borsh encoding; until then, removing it shifts the later
+	/// variants' borsh tags, which is a breaking change.
 	FailedToCoercePublicKeyToIntendedLength,
 	/// Nonce could not be coerced into the intended length.
 	FailedToCoerceNonceToIntendedLength,
