@@ -94,7 +94,7 @@ getrandom = { version = "0.4.1", default-features = false }
 rpassword = { version = "7", default-features = false }
 rustls = { version = "0.23.48", features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], default-features = false }
 serde = { version = "1", features = ["derive"], default-features = false }
-serde_bytes = { version = "0.11.19", default-features = false }
+serde_bytes = { version = "0.11.19", features = ["alloc"], default-features = false }
 serde_json = { version = "1" }
 sha2 = { version = "0.11.0", features = ["zeroize"], default-features = false }
 thiserror = { version = "2.0.21", features = ["std"], default-features = false }
