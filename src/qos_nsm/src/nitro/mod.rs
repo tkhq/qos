@@ -794,7 +794,14 @@ mod test {
 			digest: &[u8],
 			signature: &[u8],
 		) -> Result<bool, CoseError> {
-			P384PubKey(self.0.public_key()).verify(digest, signature)
+			let signature_wrapped = Signature::from_slice(signature)
+				.map_err(|e| CoseError::SignatureError(Box::new(e)))?;
+
+			let verifier = VerifyingKey::from(self.0.public_key());
+			verifier
+				.verify_prehash(digest, &signature_wrapped)
+				.map(|()| true)
+				.map_err(|e| CoseError::SignatureError(Box::new(e)))
 		}
 	}
 
