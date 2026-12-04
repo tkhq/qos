@@ -88,6 +88,9 @@ pub enum P256Error {
 	/// Failed to convert a len (usize) to a u8. This is an internal error and
 	/// the code has a bug.
 	CannotCoerceLenToU8,
+	/// TEST: This is a test error for testing error handling.
+	/// This should not be used in production code.
+	TestError,
 }
 
 impl From<qos_hex::HexError> for P256Error {
