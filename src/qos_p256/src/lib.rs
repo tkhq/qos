@@ -5,7 +5,6 @@ use std::path::Path;
 
 use encrypt::AesGcm256Secret;
 use hkdf::Hkdf;
-use p256::elliptic_curve::rand_core::{OsRng, RngCore};
 use sha2::Sha512;
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
@@ -63,6 +62,10 @@ pub enum P256Error {
 	/// The public key could not be deserialized.
 	FailedToDeserializePublicKey,
 	/// Public Key could not be coerced into the intended length.
+	///
+	/// Nothing returns this any more. It can be removed once `P256Error`
+	/// drops borsh encoding; until then, removing it shifts the later
+	/// variants' borsh tags, which is a breaking change.
 	FailedToCoercePublicKeyToIntendedLength,
 	/// Nonce could not be coerced into the intended length.
 	FailedToCoerceNonceToIntendedLength,
@@ -145,12 +148,17 @@ fn write_owner_only(path: &Path, buf: &[u8]) -> std::io::Result<()> {
 /// The bytes are written directly to the heap so moving the result does not
 /// leave copies on the stack. Copying the array out with `*` leaves an
 /// unzeroized copy, which is fine for nonces and salts but not for keys.
+///
+/// # Panics
+///
+/// Panics if the operating system's random number generator fails.
 #[must_use]
 pub fn bytes_os_rng<const N: usize>() -> SecretBytes<N> {
 	// Fill in place: building the array on the stack and boxing it would leave
 	// a copy behind.
 	let mut bytes = SecretBytes::zeroed();
-	OsRng.fill_bytes(&mut bytes[..]);
+	getrandom::fill(&mut bytes[..])
+		.expect("the OS random number generator failed");
 
 	bytes
 }
@@ -373,10 +381,7 @@ impl P256Public {
 		self.encrypt_public.encrypt(message)
 	}
 
-	/// Verify a `signature` and `message` against this private key. Verifies
-	/// the SHA512 digest of the message.
-	///
-	/// Returns Ok if the signature is good.
+	/// Verify a raw `r||s` `signature` over the SHA-256 digest of `message`.
 	///
 	/// # Errors
 	///
