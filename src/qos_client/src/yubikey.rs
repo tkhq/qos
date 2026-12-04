@@ -165,7 +165,7 @@ impl From<der_v07::Error> for YubiKeyError {
 /// certificate creation fails, or if the slot is already occupied.
 ///
 /// # Panics
-/// Panics if the `OsRng` is unable to provide data, which shouldn't happen in normal operation.
+/// Panics if the operating system's random number generator fails, which shouldn't happen in normal operation.
 pub fn generate_signed_certificate(
 	yubikey: &mut YubiKey,
 	slot: SlotId,
@@ -220,7 +220,7 @@ pub fn generate_signed_certificate(
 /// certificate creation fails, or if the slot is already occupied.
 ///
 /// # Panics
-/// Panics if the `OsRng` is unable to provide data, which shouldn't happen in normal operation.
+/// Panics if the operating system's random number generator fails, which shouldn't happen in normal operation.
 pub fn import_key_and_generate_signed_certificate(
 	yubikey: &mut YubiKey,
 	key_data: &[u8],
