@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## `qos_client` - [0.17.1](https://github.com/tkhq/qos/compare/qos_client-v0.16.3...qos_client-v0.17.1) - 2026-12-04
+
+### Added
+- *(qos_p256)* [**breaking**] move the qos crypto crates to the RustCrypto 0.14 line and zeroize their AES-GCM, HMAC and SHA-2 key state.
+
+### Other
+- Drop the hedge from the yubikey panic docs.
+- Name the OS random number generator in the yubikey panic docs instead of the removed OsRng.
+
+## `qos_attestation` - [0.17.1](https://github.com/tkhq/qos/compare/qos_attestation-v0.16.3...qos_attestation-v0.17.1) - 2026-12-04
+
+### Added
+- *(qos_p256)* [**breaking**] move the qos crypto crates to the RustCrypto 0.14 line and zeroize their AES-GCM, HMAC and SHA-2 key state.
+
+### Fixed
+- *(qos_p256)* [**breaking**] keep generated and derived secrets on the heap
+
+## `qos_net` - [0.17.1](https://github.com/tkhq/qos/compare/qos_net-v0.17.0...qos_net-v0.17.1) - 2026-12-04
+
+### Other
+- update Cargo.lock dependencies
+
+## `qos_core` - [0.17.1](https://github.com/tkhq/qos/compare/qos_core-v0.16.3...qos_core-v0.17.1) - 2026-12-04
+
+### Fixed
+- *(qos_p256)* [**breaking**] keep generated and derived secrets on the heap
+
+## `qos_p256` - [0.17.1](https://github.com/tkhq/qos/compare/qos_p256-v0.16.3...qos_p256-v0.17.1) - 2026-12-04
+
+### Added
+- *(qos_p256)* [**breaking**] move the qos crypto crates to the RustCrypto 0.14 line and zeroize their AES-GCM, HMAC and SHA-2 key state.
+
+### Fixed
+- *(qos_p256)* [**breaking**] keep generated and derived secrets on the heap
+
+### Other
+- Note that the unused FailedToCoercePublicKeyToIntendedLength variant stays until P256Error drops borsh encoding.
+- *(qos_p256)* build the AES-GCM key, nonce and ephemeral public key with the infallible 0.14 conversions instead of unreachable expect and try_into paths.
+- *(qos_p256)* check SecretBytes buffer stays on the heap across moves
+
+## `qos_nsm` - [0.17.1](https://github.com/tkhq/qos/compare/qos_nsm-v0.16.3...qos_nsm-v0.17.1) - 2026-12-04
+
+### Added
+- *(qos_p256)* [**breaking**] move the qos crypto crates to the RustCrypto 0.14 line and zeroize their AES-GCM, HMAC and SHA-2 key state.
+
+### Other
+- Verify the mock P-384 signature in the test with p384 directly, so the test no longer checks the production verifier against itself.
+
+## `qos_json` - [0.17.1](https://github.com/tkhq/qos/compare/qos_json-v0.17.0...qos_json-v0.17.1) - 2026-12-04
+
+### Other
+- update Cargo.toml dependencies
+
+## `qos_crypto` - [0.17.1](https://github.com/tkhq/qos/compare/qos_crypto-v0.16.3...qos_crypto-v0.17.1) - 2026-12-04
+
+### Added
+- *(qos_p256)* [**breaking**] move the qos crypto crates to the RustCrypto 0.14 line and zeroize their AES-GCM, HMAC and SHA-2 key state.
+
 ## `qos_client` - [0.17.0](https://github.com/tkhq/qos/compare/qos_client-v0.16.3...qos_client-v0.17.0) - 2026-12-04
 
 ### Added
