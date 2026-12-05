@@ -220,10 +220,6 @@ fn public_key_from_bytes_rejects_malformed_keys() {
 			Err(HpkeError::InvalidPublicKey)
 		));
 	}
-	assert!(matches!(
-		PublicKey::<MlKem1024>::from_bytes(&[0xff; 1568]),
-		Err(HpkeError::InvalidPublicKey)
-	));
 	for bytes in [&frodo[1..], &[], &ml_kem[..]] {
 		assert!(matches!(
 			PublicKey::<FrodoKem640>::from_bytes(bytes),
@@ -289,8 +285,6 @@ fn ml_kem_envelopes_interoperate_with_rustcrypto_ml_kem() {
 #[test]
 fn ml_kem_public_key_check_matches_rustcrypto_ml_kem() {
 	let valid = key::<MlKem1024>(1).public_key().to_bytes();
-	// Each case writes one 12-bit coefficient: the low one of the first
-	// three-byte pair, or the high one of the last pair before rho.
 	for (coefficient, last_pair) in [
 		(3328u16, false),
 		(3329, false),
@@ -312,7 +306,11 @@ fn ml_kem_public_key_check_matches_rustcrypto_ml_kem() {
 		let ours = PublicKey::<MlKem1024>::from_bytes(&bytes);
 		let oracle =
 			<RustCryptoMlKem1024 as hpke::Kem>::PublicKey::from_bytes(&bytes);
-		assert_eq!(ours.is_ok(), coefficient < 3329, "{coefficient}");
+		assert_eq!(
+			ours.err(),
+			(coefficient >= 3329).then_some(HpkeError::InvalidPublicKey),
+			"{coefficient}"
+		);
 		assert_eq!(oracle.is_ok(), coefficient < 3329, "{coefficient}");
 	}
 }

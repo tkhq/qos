@@ -66,15 +66,7 @@ impl Serializable for PrivateKey {
 
 impl Deserializable for PrivateKey {
 	fn from_bytes(encoded: &[u8]) -> Result<Self, HpkeError> {
-		if encoded.len() != SeedLen::USIZE {
-			return Err(HpkeError::IncorrectInputLength(
-				SeedLen::USIZE,
-				encoded.len(),
-			));
-		}
-		let mut seed = Zeroizing::new([0u8; SeedLen::USIZE]);
-		seed.copy_from_slice(encoded);
-		Ok(PrivateKey::from_seed(seed).0)
+		Ok(PrivateKey::from_seed(crate::seed_from_bytes(encoded)?).0)
 	}
 }
 
@@ -142,9 +134,6 @@ impl Kem for FrodoKem640 {
 		)
 	}
 
-	// As draft-ietf-hpke-pq does for ML-KEM:
-	//   seed = SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 64)
-	//   (ek, dk) = FrodoKEM.KeyGen(seed)
 	fn derive_keypair(ikm: &[u8]) -> (PrivateKey, PublicKey) {
 		PrivateKey::from_seed(crate::derive_seed(FRODOKEM_640_KEM_ID, ikm))
 	}

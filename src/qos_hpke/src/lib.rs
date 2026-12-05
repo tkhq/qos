@@ -85,6 +85,17 @@ fn derive_seed(kem_id: u16, ikm: &[u8]) -> Zeroizing<[u8; 64]> {
 	seed
 }
 
+fn seed_from_bytes(
+	encoded: &[u8],
+) -> Result<Zeroizing<[u8; 64]>, hpke::HpkeError> {
+	if encoded.len() != 64 {
+		return Err(hpke::HpkeError::IncorrectInputLength(64, encoded.len()));
+	}
+	let mut seed = Zeroizing::new([0u8; 64]);
+	seed.copy_from_slice(encoded);
+	Ok(seed)
+}
+
 // hpke panics when `info.len() + 5` is 2^16 or more.
 const MAX_INFO_LEN: usize = u16::MAX as usize - 5;
 

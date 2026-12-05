@@ -77,15 +77,7 @@ impl Serializable for PrivateKey {
 
 impl Deserializable for PrivateKey {
 	fn from_bytes(encoded: &[u8]) -> Result<Self, HpkeError> {
-		if encoded.len() != SeedLen::USIZE {
-			return Err(HpkeError::IncorrectInputLength(
-				SeedLen::USIZE,
-				encoded.len(),
-			));
-		}
-		let mut seed = Zeroizing::new([0u8; SeedLen::USIZE]);
-		seed.copy_from_slice(encoded);
-		Ok(PrivateKey::from_seed(seed))
+		Ok(PrivateKey::from_seed(crate::seed_from_bytes(encoded)?))
 	}
 }
 
@@ -200,13 +192,13 @@ impl Kem for MlKem1024 {
 				.and_then(|key| key.encapsulate().map_err(Into::into))
 				.map_err(|_| HpkeError::EncapError)?;
 		let ciphertext = Array::try_from(ciphertext.as_ref())
-			.map_err(|_| HpkeError::EncapError)?;
+			.expect("ML-KEM-1024 ciphertext is 1568 bytes");
 		Ok((shared_secret(&secret), EncappedKey(ciphertext)))
 	}
 }
 
 /// Deterministic ML-KEM-1024 key generation, which aws-lc-rs does not expose.
-#[allow(unsafe_code, reason = "aws-lc-rs has no seeded ML-KEM key generation")]
+#[expect(unsafe_code, reason = "aws-lc-rs has no seeded ML-KEM key generation")]
 mod keygen {
 	use core::ptr;
 
@@ -222,7 +214,6 @@ mod keygen {
 
 	use super::{KeyLen, SeedLen};
 
-	/// Byte length of an expanded ML-KEM-1024 decapsulation key.
 	const EXPANDED_KEY_LEN: usize = 3168;
 
 	struct Context(*mut EVP_PKEY_CTX);
