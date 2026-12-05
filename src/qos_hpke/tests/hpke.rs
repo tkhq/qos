@@ -2,7 +2,7 @@
 
 use qos_hpke::{
 	ENVELOPE_VERSION, Envelope, FRODOKEM_640_KEM_ID, FrodoKem640, HpkeError,
-	Kem, MlKem768, PrivateKey, PublicKey, open, seal,
+	Kem, MlKem1024, PrivateKey, PublicKey, open, seal,
 };
 
 const INFO: &[u8] = b"qos_hpke test|share|manifest-hash";
@@ -41,7 +41,7 @@ fn seal_then_open_recovers_plaintext<K: Kem>() {
 
 #[test]
 fn seal_then_open_recovers_plaintext_for_both_kems() {
-	seal_then_open_recovers_plaintext::<MlKem768>();
+	seal_then_open_recovers_plaintext::<MlKem1024>();
 	seal_then_open_recovers_plaintext::<FrodoKem640>();
 }
 
@@ -86,32 +86,32 @@ fn open_rejects_tampering<K: Kem>() {
 
 #[test]
 fn open_rejects_tampered_enc_ciphertext_info_and_aad() {
-	open_rejects_tampering::<MlKem768>();
+	open_rejects_tampering::<MlKem1024>();
 	open_rejects_tampering::<FrodoKem640>();
 }
 
 #[test]
 fn open_rejects_envelope_sealed_for_another_kem() {
-	let ml_kem = key::<MlKem768>(1);
+	let ml_kem = key::<MlKem1024>(1);
 	let frodo = key::<FrodoKem640>(1);
 
 	assert_eq!(
 		open(&frodo, INFO, AAD, &sealed(&ml_kem)),
 		Err(HpkeError::KemMismatch {
 			expected: FRODOKEM_640_KEM_ID,
-			found: 0x0041
+			found: 0x0042
 		})
 	);
 	assert_eq!(
 		open(&ml_kem, INFO, AAD, &sealed(&frodo)),
 		Err(HpkeError::KemMismatch {
-			expected: 0x0041,
+			expected: 0x0042,
 			found: FRODOKEM_640_KEM_ID
 		})
 	);
 
 	let mut relabelled = sealed(&frodo);
-	relabelled.kem_id = 0x0041;
+	relabelled.kem_id = 0x0042;
 	assert_eq!(
 		open(&ml_kem, INFO, AAD, &relabelled),
 		Err(HpkeError::InvalidEncappedKey)
@@ -136,7 +136,7 @@ fn open_rejects_other_recipient_and_version<K: Kem>() {
 
 #[test]
 fn open_rejects_other_recipient_and_unknown_version() {
-	open_rejects_other_recipient_and_version::<MlKem768>();
+	open_rejects_other_recipient_and_version::<MlKem1024>();
 	open_rejects_other_recipient_and_version::<FrodoKem640>();
 }
 
@@ -160,7 +160,7 @@ fn info_too_long_is_an_error<K: Kem>() {
 
 #[test]
 fn info_longer_than_65530_bytes_is_an_error_not_a_panic() {
-	info_too_long_is_an_error::<MlKem768>();
+	info_too_long_is_an_error::<MlKem1024>();
 	info_too_long_is_an_error::<FrodoKem640>();
 }
 
@@ -172,8 +172,8 @@ fn public_key_hex<K: Kem>(seed_byte: u8) -> String {
 fn from_seed_derives_the_same_pinned_key_pair() {
 	for (pinned_prefix, derived) in [
 		(
-			"a23c0004411f49533c84d22e15f47f4f68400f634fc4d765a2e4ba74a7ad8311",
-			public_key_hex::<MlKem768>(7),
+			"f2e61b08a3c5ca7acd0afc5b3fc6213af9aff4b747ef4061382870cb1368fc77",
+			public_key_hex::<MlKem1024>(7),
 		),
 		(
 			"1d42cc905208db7f2bfba49b2f5ddba7bcb9ac5486ea9ef6588c1d319517c974",
@@ -197,23 +197,23 @@ fn encoded_sizes<K: Kem>() -> (usize, usize, usize, usize) {
 
 #[test]
 fn encoded_sizes_are_pinned() {
-	assert_eq!(encoded_sizes::<MlKem768>(), (1184, 1088, 32, 1131));
+	assert_eq!(encoded_sizes::<MlKem1024>(), (1568, 1568, 32, 1611));
 	assert_eq!(encoded_sizes::<FrodoKem640>(), (9616, 9752, 32, 9795));
 }
 
 #[test]
 fn public_key_from_bytes_rejects_malformed_keys() {
-	let ml_kem = key::<MlKem768>(1).public_key().to_bytes();
+	let ml_kem = key::<MlKem1024>(1).public_key().to_bytes();
 	let frodo = key::<FrodoKem640>(1).public_key().to_bytes();
 
 	for bytes in [&ml_kem[1..], &[], &frodo[..]] {
 		assert!(matches!(
-			PublicKey::<MlKem768>::from_bytes(bytes),
+			PublicKey::<MlKem1024>::from_bytes(bytes),
 			Err(HpkeError::InvalidPublicKey)
 		));
 	}
 	assert!(matches!(
-		PublicKey::<MlKem768>::from_bytes(&[0xff; 1184]),
+		PublicKey::<MlKem1024>::from_bytes(&[0xff; 1568]),
 		Err(HpkeError::InvalidPublicKey)
 	));
 	for bytes in [&frodo[1..], &[], &ml_kem[..]] {

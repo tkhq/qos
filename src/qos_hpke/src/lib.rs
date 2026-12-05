@@ -1,8 +1,8 @@
 //! Post-quantum HPKE ([RFC 9180]) in base mode, with HKDF-SHA256 and
 //! AES-256-GCM, over one of two KEMs:
 //!
-//! - [`MlKem768`]: ML-KEM-768, `KEM_ID` `0x0041` from
-//!   [draft-ietf-hpke-pq]. NIST security category 3.
+//! - [`MlKem1024`]: ML-KEM-1024, `KEM_ID` `0x0042` from
+//!   [draft-ietf-hpke-pq]. NIST security category 5.
 //! - [`FrodoKem640`]: FrodoKEM-640-SHAKE. NIST security category 1. HPKE
 //!   has no registered codepoint for `FrodoKEM`, so this crate uses the private
 //!   `KEM_ID` [`FRODOKEM_640_KEM_ID`]. `FrodoKEM` envelopes do not
@@ -25,11 +25,11 @@ mod frodo;
 
 use borsh::{BorshDeserialize, BorshSerialize};
 pub use frodo::{FRODOKEM_640_KEM_ID, FrodoKem640};
+pub use hpke::kem::MlKem1024;
 use hpke::{
 	Deserializable, OpModeR, OpModeS, Serializable, aead::AesGcm256,
 	kdf::HkdfSha256,
 };
-pub use hpke::{Kem, kem::MlKem768};
 use zeroize::Zeroizing;
 
 /// The [`Envelope`] format version this crate writes and accepts.
@@ -37,6 +37,30 @@ pub const ENVELOPE_VERSION: u8 = 1;
 
 /// Length of the seed a [`PrivateKey`] is derived from.
 pub const SEED_LEN: usize = 32;
+
+/// A KEM this crate seals to: [`MlKem1024`] or [`FrodoKem640`].
+///
+/// The trait is sealed, so no other KEM can be used:
+///
+/// ```
+/// let _ = qos_hpke::PrivateKey::<qos_hpke::MlKem1024>::from_seed(&[0; 32]);
+/// let _ = qos_hpke::PrivateKey::<qos_hpke::FrodoKem640>::from_seed(&[0; 32]);
+/// ```
+///
+/// ```compile_fail,E0277
+/// let _ = qos_hpke::PrivateKey::<hpke::kem::MlKem768>::from_seed(&[0; 32]);
+/// ```
+pub trait Kem: hpke::Kem + sealed::Sealed {}
+
+impl Kem for MlKem1024 {}
+impl Kem for FrodoKem640 {}
+
+mod sealed {
+	pub trait Sealed {}
+
+	impl Sealed for super::MlKem1024 {}
+	impl Sealed for super::FrodoKem640 {}
+}
 
 // hpke panics when `info.len() + 5` is 2^16 or more.
 const MAX_INFO_LEN: usize = u16::MAX as usize - 5;
