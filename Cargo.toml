@@ -13,6 +13,7 @@ members = [
   "src/qos_test_harness",
   "src/qos_test_primitives",
   "src/qos_p256",
+  "src/qos_hpke",
   "src/qos_nsm",
   "src/signed_echo",
   # special members that are not default-members
@@ -35,6 +36,7 @@ default-members = [
   "src/qos_test_harness",
   "src/qos_test_primitives",
   "src/qos_p256",
+  "src/qos_hpke",
   "src/qos_nsm",
   "src/signed_echo",
 ]
@@ -74,13 +76,16 @@ axum = { version = "0.8", features = ["http1", "tokio", "json"], default-feature
 borsh = { version = "1.0", features = ["std", "derive"], default-features = false }
 chunked_transfer = { version = "1.5.0", default-features = false }
 etherparse = { version = "0.20.1", default-features = false }
+frodo-kem-rs = { version = "=0.10.0", features = ["frodo640shake"], default-features = false }
 futures = { version = "0.3.30" }
 der_v07 = { package = "der", version = "0.7.10", default-features = false }
 hex-literal = "0.4.0"
 hickory-resolver = { version = "0.26.2", features = ["tokio", "dnssec-ring"], default-features = false }
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", features = ["zeroize"], default-features = false }
+hpke = { version = "0.15.2", features = ["alloc", "aes", "getrandom", "hkdfsha2", "mlkem"], default-features = false }
 httparse = { version = "1.9.4", default-features = false }
+hybrid-array = { version = "0.4.13", features = ["extra-sizes"], default-features = false }
 lazy_static = "1.4"
 libc = "=0.2.174"
 nix = { version = "0.30.1", features = ["socket"], default-features = false }
@@ -97,6 +102,8 @@ serde = { version = "1", features = ["derive"], default-features = false }
 serde_bytes = { version = "0.11.10", default-features = false }
 serde_json = { version = "1" }
 sha2 = { version = "0.11.0", features = ["zeroize"], default-features = false }
+shake = { version = "0.1.0", features = ["zeroize"], default-features = false }
+subtle = { version = "2.6", default-features = false }
 thiserror = { version = "2.0.12", features = ["std"], default-features = false }
 tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"], default-features = false }
 tokio-rustls = { version = "0.26.2" }
@@ -123,6 +130,7 @@ qos_net = { path = "src/qos_net", version = "0.17.0", default-features = false }
 qos_test_harness = { path = "src/qos_test_harness", version = "0.14.1" }
 qos_nsm = { path = "src/qos_nsm", version = "0.17.0", default-features = false }
 qos_p256 = { path = "src/qos_p256", version = "0.17.0" }
+qos_hpke = { path = "src/qos_hpke", version = "0.17.0" }
 qos_test_primitives = { path = "src/qos_test_primitives", version = "0.17.0" }
 
 # used for pivot_download integration/example only

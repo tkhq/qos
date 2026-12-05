@@ -1,0 +1,30 @@
+[package]
+name = "qos_hpke"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Post-quantum HPKE (RFC 9180) with ML-KEM-768 and FrodoKEM-640"
+repository = "https://github.com/tkhq/qos"
+readme = "README.md"
+keywords = ["quorumos", "hpke", "ml-kem", "frodokem", "encryption"]
+categories = ["cryptography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+qos_hex = { workspace = true, features = ["serde"] }
+
+borsh = { workspace = true }
+serde = { workspace = true, features = ["alloc"] }
+
+frodo-kem-rs = { workspace = true }
+hpke = { workspace = true }
+hybrid-array = { workspace = true }
+shake = { workspace = true }
+subtle = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }
