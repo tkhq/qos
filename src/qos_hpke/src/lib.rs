@@ -2,7 +2,8 @@
 //! AES-256-GCM, over one of two KEMs:
 //!
 //! - [`MlKem1024`]: ML-KEM-1024, `KEM_ID` `0x0042` from
-//!   [draft-ietf-hpke-pq]. NIST security category 5.
+//!   [draft-ietf-hpke-pq]. NIST security category 5. It runs in AWS-LC,
+//!   whose ML-KEM is the formally verified mlkem-native.
 //! - [`FrodoKem640`]: FrodoKEM-640-SHAKE. NIST security category 1. HPKE
 //!   has no registered codepoint for `FrodoKEM`, so this crate uses the private
 //!   `KEM_ID` [`FRODOKEM_640_KEM_ID`]. `FrodoKEM` envelopes do not
@@ -22,14 +23,16 @@
 //! [draft-ietf-hpke-pq]: https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/
 
 mod frodo;
+mod ml_kem;
 
 use borsh::{BorshDeserialize, BorshSerialize};
 pub use frodo::{FRODOKEM_640_KEM_ID, FrodoKem640};
-pub use hpke::kem::MlKem1024;
 use hpke::{
 	Deserializable, OpModeR, OpModeS, Serializable, aead::AesGcm256,
 	kdf::HkdfSha256,
 };
+pub use ml_kem::MlKem1024;
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use zeroize::Zeroizing;
 
 /// The [`Envelope`] format version this crate writes and accepts.
@@ -60,6 +63,26 @@ mod sealed {
 
 	impl Sealed for super::MlKem1024 {}
 	impl Sealed for super::FrodoKem640 {}
+}
+
+// The draft-ietf-hpke-pq key generation seed for ML-KEM, which FrodoKEM reuses:
+//   SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 64)
+fn derive_seed(kem_id: u16, ikm: &[u8]) -> Zeroizing<[u8; 64]> {
+	const LABEL: &[u8] = b"DeriveKeyPair";
+	let mut hasher = Shake256::default();
+	hasher.update(ikm);
+	hasher.update(b"HPKE-v1");
+	hasher.update(b"KEM");
+	hasher.update(&kem_id.to_be_bytes());
+	hasher.update(
+		&u16::try_from(LABEL.len()).expect("label is short").to_be_bytes(),
+	);
+	hasher.update(LABEL);
+	hasher.update(&64u16.to_be_bytes());
+
+	let mut seed = Zeroizing::new([0u8; 64]);
+	hasher.finalize_xof().read(&mut *seed);
+	seed
 }
 
 // hpke panics when `info.len() + 5` is 2^16 or more.

@@ -70,6 +70,9 @@ missing_docs = "warn"
 [workspace.dependencies]
 # External dependencies
 aes-gcm = { version = "0.11.1", features = ["aes", "alloc", "zeroize"], default-features = false }
+aws-lc-rs = { version = "1.19.0", features = ["aws-lc-sys"], default-features = false }
+# all-bindings exposes EVP_PKEY_keygen_deterministic.
+aws-lc-sys = { version = "0.47.0", features = ["all-bindings"], default-features = false }
 aws-nitro-enclaves-cose = { version = "0.5", default-features = false }
 aws-nitro-enclaves-nsm-api = { version = "0.4", default-features = false }
 axum = { version = "0.8", features = ["http1", "tokio", "json"], default-features = false }
@@ -83,7 +86,11 @@ hex-literal = "0.4.0"
 hickory-resolver = { version = "0.26.2", features = ["tokio", "dnssec-ring"], default-features = false }
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", features = ["zeroize"], default-features = false }
-hpke = { version = "0.15.2", features = ["alloc", "aes", "getrandom", "hkdfsha2", "mlkem"], default-features = false }
+# Exact pin: qos_hpke implements hpke's Kem trait, whose encap, decap and
+# NSecret items are #[doc(hidden)] and outside hpke's semver promise. hpke
+# needs one of its KEM features; nistp is the one that adds neither ml-kem nor
+# curve25519.
+hpke = { version = "=0.15.2", features = ["alloc", "aes", "getrandom", "hkdfsha2", "nistp"], default-features = false }
 httparse = { version = "1.9.4", default-features = false }
 hybrid-array = { version = "0.4.13", features = ["extra-sizes"], default-features = false }
 lazy_static = "1.4"

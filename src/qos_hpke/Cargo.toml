@@ -19,6 +19,8 @@ qos_hex = { workspace = true, features = ["serde"] }
 borsh = { workspace = true }
 serde = { workspace = true, features = ["alloc"] }
 
+aws-lc-rs = { workspace = true }
+aws-lc-sys = { workspace = true }
 frodo-kem-rs = { workspace = true }
 hpke = { workspace = true }
 hybrid-array = { workspace = true }
@@ -27,4 +29,6 @@ subtle = { workspace = true }
 zeroize = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
+# RustCrypto's ML-KEM, as an oracle for the AWS-LC one.
+hpke = { workspace = true, features = ["mlkem"] }
 serde_json = { workspace = true }

@@ -10,7 +10,6 @@ use hybrid_array::{
 	sizes::{U16, U64, U9616, U9752},
 	typenum::Unsigned,
 };
-use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use subtle::{Choice, ConstantTimeEq};
 use zeroize::Zeroizing;
 
@@ -147,21 +146,7 @@ impl Kem for FrodoKem640 {
 	//   seed = SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 64)
 	//   (ek, dk) = FrodoKEM.KeyGen(seed)
 	fn derive_keypair(ikm: &[u8]) -> (PrivateKey, PublicKey) {
-		const LABEL: &[u8] = b"DeriveKeyPair";
-		let mut hasher = Shake256::default();
-		hasher.update(ikm);
-		hasher.update(b"HPKE-v1");
-		hasher.update(b"KEM");
-		hasher.update(&FRODOKEM_640_KEM_ID.to_be_bytes());
-		hasher.update(
-			&u16::try_from(LABEL.len()).expect("label is short").to_be_bytes(),
-		);
-		hasher.update(LABEL);
-		hasher.update(&SeedLen::U16.to_be_bytes());
-
-		let mut seed = Zeroizing::new([0u8; SeedLen::USIZE]);
-		hasher.finalize_xof().read(&mut *seed);
-		PrivateKey::from_seed(seed)
+		PrivateKey::from_seed(crate::derive_seed(FRODOKEM_640_KEM_ID, ikm))
 	}
 
 	fn decap(

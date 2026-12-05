@@ -1,5 +1,9 @@
 //! Black-box tests of sealing and opening envelopes.
 
+use hpke::{
+	Deserializable as _, Kem as _, OpModeR, OpModeS, Serializable as _,
+	aead::AesGcm256, kdf::HkdfSha256, kem::MlKem1024 as RustCryptoMlKem1024,
+};
 use qos_hpke::{
 	ENVELOPE_VERSION, Envelope, FRODOKEM_640_KEM_ID, FrodoKem640, HpkeError,
 	Kem, MlKem1024, PrivateKey, PublicKey, open, seal,
@@ -78,6 +82,10 @@ fn open_rejects_tampering<K: Kem>() {
 		open(&recipient, INFO, AAD, &empty),
 		Err(HpkeError::InvalidEncappedKey)
 	);
+
+	let mut garbage_enc = envelope.clone();
+	garbage_enc.enc.fill(0xff);
+	assert_eq!(open(&recipient, INFO, AAD, &garbage_enc), open_failed);
 
 	let mut no_ciphertext = envelope;
 	no_ciphertext.ciphertext.clear();
@@ -221,5 +229,90 @@ fn public_key_from_bytes_rejects_malformed_keys() {
 			PublicKey::<FrodoKem640>::from_bytes(bytes),
 			Err(HpkeError::InvalidPublicKey)
 		));
+	}
+}
+
+#[test]
+fn ml_kem_derives_the_same_key_pairs_as_rustcrypto_ml_kem() {
+	for seed_byte in 0..64u8 {
+		let ikm = [seed_byte; 32];
+		let (sk, pk) = MlKem1024::derive_keypair(&ikm);
+		let (oracle_private, oracle_public) =
+			RustCryptoMlKem1024::derive_keypair(&ikm);
+
+		assert_eq!(sk.to_bytes(), oracle_private.to_bytes());
+		assert_eq!(pk.to_bytes(), oracle_public.to_bytes());
+	}
+}
+
+#[test]
+fn ml_kem_envelopes_interoperate_with_rustcrypto_ml_kem() {
+	let recipient = key::<MlKem1024>(3);
+	let (oracle_private, oracle_public) =
+		RustCryptoMlKem1024::derive_keypair(&[3; 32]);
+
+	let envelope = sealed(&recipient);
+	let enc = <RustCryptoMlKem1024 as hpke::Kem>::EncappedKey::from_bytes(
+		&envelope.enc,
+	)
+	.unwrap();
+	let opened =
+		hpke::single_shot_open::<AesGcm256, HkdfSha256, RustCryptoMlKem1024>(
+			&OpModeR::Base,
+			&oracle_private,
+			&enc,
+			INFO,
+			&envelope.ciphertext,
+			AAD,
+		)
+		.unwrap();
+	assert_eq!(opened, PLAINTEXT);
+
+	let (enc, ciphertext) =
+		hpke::single_shot_seal::<AesGcm256, HkdfSha256, RustCryptoMlKem1024>(
+			&OpModeS::Base,
+			&oracle_public,
+			INFO,
+			PLAINTEXT,
+			AAD,
+		)
+		.unwrap();
+	let envelope = Envelope {
+		version: ENVELOPE_VERSION,
+		kem_id: MlKem1024::KEM_ID,
+		enc: enc.to_bytes().to_vec(),
+		ciphertext,
+	};
+	assert_eq!(*open(&recipient, INFO, AAD, &envelope).unwrap(), PLAINTEXT);
+}
+
+#[test]
+fn ml_kem_public_key_check_matches_rustcrypto_ml_kem() {
+	let valid = key::<MlKem1024>(1).public_key().to_bytes();
+	// Each case writes one 12-bit coefficient: the low one of the first
+	// three-byte pair, or the high one of the last pair before rho.
+	for (coefficient, last_pair) in [
+		(3328u16, false),
+		(3329, false),
+		(4095, false),
+		(3328, true),
+		(3329, true),
+	] {
+		let mut bytes = valid.clone();
+		if last_pair {
+			let [low, high] = (coefficient << 4).to_le_bytes();
+			bytes[1534] = (bytes[1534] & 0x0f) | low;
+			bytes[1535] = high;
+		} else {
+			let [low, high] = coefficient.to_le_bytes();
+			bytes[0] = low;
+			bytes[1] = (bytes[1] & 0xf0) | high;
+		}
+
+		let ours = PublicKey::<MlKem1024>::from_bytes(&bytes);
+		let oracle =
+			<RustCryptoMlKem1024 as hpke::Kem>::PublicKey::from_bytes(&bytes);
+		assert_eq!(ours.is_ok(), coefficient < 3329, "{coefficient}");
+		assert_eq!(oracle.is_ok(), coefficient < 3329, "{coefficient}");
 	}
 }
