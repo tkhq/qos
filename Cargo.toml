@@ -79,7 +79,7 @@ axum = { version = "0.8", features = ["http1", "tokio", "json"], default-feature
 borsh = { version = "1.0", features = ["std", "derive"], default-features = false }
 chunked_transfer = { version = "1.5.0", default-features = false }
 etherparse = { version = "0.20.1", default-features = false }
-frodo-kem-rs = { version = "=0.10.0", features = ["frodo640shake"], default-features = false }
+frodo-kem-rs = { version = "=0.10.0", features = ["frodo1344shake"], default-features = false }
 futures = { version = "0.3.30" }
 der_v07 = { package = "der", version = "0.7.10", default-features = false }
 hex-literal = "0.4.0"

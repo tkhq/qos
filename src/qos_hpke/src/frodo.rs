@@ -1,4 +1,4 @@
-//! FrodoKEM-640-SHAKE as an HPKE KEM, modelled on hpke's ML-KEM KEMs.
+//! FrodoKEM-1344-SHAKE as an HPKE KEM, modelled on hpke's ML-KEM KEMs.
 
 use frodo_kem_rs::{Algorithm, Ciphertext, DecryptionKey, EncryptionKey};
 use hpke::{
@@ -7,32 +7,32 @@ use hpke::{
 };
 use hybrid_array::{
 	Array,
-	sizes::{U16, U64, U9616, U9752},
+	sizes::{U32, U112, U21520, U21696},
 	typenum::Unsigned,
 };
 use subtle::{Choice, ConstantTimeEq};
 use zeroize::Zeroizing;
 
-/// The `KEM_ID` this crate uses for [`FrodoKem640`].
+/// The `KEM_ID` this crate uses for [`FrodoKem1344`].
 ///
 /// This is a private, non-standard codepoint: IANA has not registered an HPKE
 /// `KEM_ID` for `FrodoKEM`. It feeds the HPKE suite IDs, so other HPKE
-/// implementations cannot open or produce FrodoKEM-640 envelopes from this
+/// implementations cannot open or produce FrodoKEM-1344 envelopes from this
 /// crate.
-pub const FRODOKEM_640_KEM_ID: u16 = 0xF640;
+pub const FRODOKEM_1344_KEM_ID: u16 = 0xF344;
 
-const ALGORITHM: Algorithm = Algorithm::FrodoKem640Shake;
+const ALGORITHM: Algorithm = Algorithm::FrodoKem1344Shake;
 
-/// Byte length of the FrodoKEM-640 key generation seed `s || seedSE || z`.
-type SeedLen = U64;
+/// Byte length of the FrodoKEM-1344 key generation seed `s || seedSE || z`.
+type SeedLen = U112;
 
-/// FrodoKEM-640-SHAKE, NIST security category 1, as an HPKE KEM with the
-/// private `KEM_ID` [`FRODOKEM_640_KEM_ID`].
+/// FrodoKEM-1344-SHAKE, NIST security category 5, as an HPKE KEM with the
+/// private `KEM_ID` [`FRODOKEM_1344_KEM_ID`].
 ///
 /// Only base and PSK modes work: the KEM has no authenticated mode.
-pub struct FrodoKem640;
+pub struct FrodoKem1344;
 
-/// A FrodoKEM-640 private key. It serializes to its key generation seed.
+/// A FrodoKEM-1344 private key. It serializes to its key generation seed.
 #[derive(Clone)]
 pub struct PrivateKey {
 	seed: Zeroizing<[u8; SeedLen::USIZE]>,
@@ -45,7 +45,7 @@ impl PrivateKey {
 	) -> (PrivateKey, PublicKey) {
 		let (encryption_key, decryption_key) = ALGORITHM
 			.generate_keypair_from_seed(&seed[..])
-			.expect("seed has the FrodoKEM-640 key seed length");
+			.expect("seed has the FrodoKEM-1344 key seed length");
 		(PrivateKey { seed, decryption_key }, PublicKey(encryption_key))
 	}
 }
@@ -70,12 +70,12 @@ impl Deserializable for PrivateKey {
 	}
 }
 
-/// A FrodoKEM-640 public key.
+/// A FrodoKEM-1344 public key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicKey(EncryptionKey);
 
 impl Serializable for PublicKey {
-	type OutputSize = U9616;
+	type OutputSize = U21520;
 
 	fn write_exact(&self, buf: &mut [u8]) {
 		buf.copy_from_slice(self.0.value());
@@ -90,12 +90,12 @@ impl Deserializable for PublicKey {
 	}
 }
 
-/// A FrodoKEM-640 ciphertext.
+/// A FrodoKEM-1344 ciphertext.
 #[derive(Clone)]
 pub struct EncappedKey(Ciphertext);
 
 impl Serializable for EncappedKey {
-	type OutputSize = U9752;
+	type OutputSize = U21696;
 
 	fn write_exact(&self, buf: &mut [u8]) {
 		buf.copy_from_slice(self.0.value());
@@ -112,30 +112,31 @@ impl Deserializable for EncappedKey {
 
 fn shared_secret(
 	secret: &frodo_kem_rs::SharedSecret,
-) -> SharedSecret<FrodoKem640> {
+) -> SharedSecret<FrodoKem1344> {
 	SharedSecret(
 		Array::try_from(secret.value())
-			.expect("FrodoKEM-640 shared secret is 16 bytes"),
+			.expect("FrodoKEM-1344 shared secret is 32 bytes"),
 	)
 }
 
-impl Kem for FrodoKem640 {
+impl Kem for FrodoKem1344 {
 	type PublicKey = PublicKey;
 	type PrivateKey = PrivateKey;
 	type EncappedKey = EncappedKey;
-	type NSecret = U16;
+	type NSecret = U32;
 
-	const KEM_ID: u16 = FRODOKEM_640_KEM_ID;
+	const KEM_ID: u16 = FRODOKEM_1344_KEM_ID;
 
 	fn sk_to_pk(sk: &PrivateKey) -> PublicKey {
 		PublicKey(
-			EncryptionKey::try_from(&sk.decryption_key)
-				.expect("FrodoKEM-640 decryption key holds its encryption key"),
+			EncryptionKey::try_from(&sk.decryption_key).expect(
+				"FrodoKEM-1344 decryption key holds its encryption key",
+			),
 		)
 	}
 
 	fn derive_keypair(ikm: &[u8]) -> (PrivateKey, PublicKey) {
-		PrivateKey::from_seed(crate::derive_seed(FRODOKEM_640_KEM_ID, ikm))
+		PrivateKey::from_seed(crate::derive_seed(FRODOKEM_1344_KEM_ID, ikm))
 	}
 
 	fn decap(

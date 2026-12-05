@@ -4,9 +4,9 @@
 //! - [`MlKem1024`]: ML-KEM-1024, `KEM_ID` `0x0042` from
 //!   [draft-ietf-hpke-pq]. NIST security category 5. It runs in AWS-LC,
 //!   whose ML-KEM is the formally verified mlkem-native.
-//! - [`FrodoKem640`]: FrodoKEM-640-SHAKE. NIST security category 1. HPKE
+//! - [`FrodoKem1344`]: FrodoKEM-1344-SHAKE. NIST security category 5. HPKE
 //!   has no registered codepoint for `FrodoKEM`, so this crate uses the private
-//!   `KEM_ID` [`FRODOKEM_640_KEM_ID`]. `FrodoKEM` envelopes do not
+//!   `KEM_ID` [`FRODOKEM_1344_KEM_ID`]. `FrodoKEM` envelopes do not
 //!   interoperate with other HPKE implementations.
 //!
 //! The recipient picks the KEM through its key type, and [`open`] rejects an
@@ -26,7 +26,7 @@ mod frodo;
 mod ml_kem;
 
 use borsh::{BorshDeserialize, BorshSerialize};
-pub use frodo::{FRODOKEM_640_KEM_ID, FrodoKem640};
+pub use frodo::{FRODOKEM_1344_KEM_ID, FrodoKem1344};
 use hpke::{
 	Deserializable, OpModeR, OpModeS, Serializable, aead::AesGcm256,
 	kdf::HkdfSha256,
@@ -41,13 +41,13 @@ pub const ENVELOPE_VERSION: u8 = 1;
 /// Length of the seed a [`PrivateKey`] is derived from.
 pub const SEED_LEN: usize = 32;
 
-/// A KEM this crate seals to: [`MlKem1024`] or [`FrodoKem640`].
+/// A KEM this crate seals to: [`MlKem1024`] or [`FrodoKem1344`].
 ///
 /// The trait is sealed, so no other KEM can be used:
 ///
 /// ```
 /// let _ = qos_hpke::PrivateKey::<qos_hpke::MlKem1024>::from_seed(&[0; 32]);
-/// let _ = qos_hpke::PrivateKey::<qos_hpke::FrodoKem640>::from_seed(&[0; 32]);
+/// let _ = qos_hpke::PrivateKey::<qos_hpke::FrodoKem1344>::from_seed(&[0; 32]);
 /// ```
 ///
 /// ```compile_fail,E0277
@@ -56,18 +56,19 @@ pub const SEED_LEN: usize = 32;
 pub trait Kem: hpke::Kem + sealed::Sealed {}
 
 impl Kem for MlKem1024 {}
-impl Kem for FrodoKem640 {}
+impl Kem for FrodoKem1344 {}
 
 mod sealed {
 	pub trait Sealed {}
 
 	impl Sealed for super::MlKem1024 {}
-	impl Sealed for super::FrodoKem640 {}
+	impl Sealed for super::FrodoKem1344 {}
 }
 
-// The draft-ietf-hpke-pq key generation seed for ML-KEM, which FrodoKEM reuses:
-//   SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", 64)
-fn derive_seed(kem_id: u16, ikm: &[u8]) -> Zeroizing<[u8; 64]> {
+// The draft-ietf-hpke-pq key generation seed for ML-KEM, which FrodoKEM reuses
+// with its own seed length N:
+//   SHAKE256.LabeledDerive(ikm, "DeriveKeyPair", "", N)
+fn derive_seed<const N: usize>(kem_id: u16, ikm: &[u8]) -> Zeroizing<[u8; N]> {
 	const LABEL: &[u8] = b"DeriveKeyPair";
 	let mut hasher = Shake256::default();
 	hasher.update(ikm);
@@ -78,20 +79,20 @@ fn derive_seed(kem_id: u16, ikm: &[u8]) -> Zeroizing<[u8; 64]> {
 		&u16::try_from(LABEL.len()).expect("label is short").to_be_bytes(),
 	);
 	hasher.update(LABEL);
-	hasher.update(&64u16.to_be_bytes());
+	hasher.update(&u16::try_from(N).expect("seed is short").to_be_bytes());
 
-	let mut seed = Zeroizing::new([0u8; 64]);
+	let mut seed = Zeroizing::new([0u8; N]);
 	hasher.finalize_xof().read(&mut *seed);
 	seed
 }
 
-fn seed_from_bytes(
+fn seed_from_bytes<const N: usize>(
 	encoded: &[u8],
-) -> Result<Zeroizing<[u8; 64]>, hpke::HpkeError> {
-	if encoded.len() != 64 {
-		return Err(hpke::HpkeError::IncorrectInputLength(64, encoded.len()));
+) -> Result<Zeroizing<[u8; N]>, hpke::HpkeError> {
+	if encoded.len() != N {
+		return Err(hpke::HpkeError::IncorrectInputLength(N, encoded.len()));
 	}
-	let mut seed = Zeroizing::new([0u8; 64]);
+	let mut seed = Zeroizing::new([0u8; N]);
 	seed.copy_from_slice(encoded);
 	Ok(seed)
 }
