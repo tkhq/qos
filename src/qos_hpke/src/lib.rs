@@ -93,7 +93,6 @@ pub struct Envelope {
 /// An HPKE recipient key pair for the KEM `K`, derived from a seed.
 pub struct PrivateKey<K: Kem> {
 	private: K::PrivateKey,
-	public: K::PublicKey,
 }
 
 impl<K: Kem> PrivateKey<K> {
@@ -102,14 +101,14 @@ impl<K: Kem> PrivateKey<K> {
 	/// store the seed.
 	#[must_use]
 	pub fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
-		let (private, public) = K::derive_keypair(seed);
-		Self { private, public }
+		let (private, _) = K::derive_keypair(seed);
+		Self { private }
 	}
 
 	/// The public key of this pair.
 	#[must_use]
 	pub fn public_key(&self) -> PublicKey<K> {
-		PublicKey(self.public.clone())
+		PublicKey(K::sk_to_pk(&self.private))
 	}
 }
 
@@ -132,7 +131,9 @@ impl<K: Kem> PublicKey<K> {
 	/// The HPKE serialization of the public key.
 	#[must_use]
 	pub fn to_bytes(&self) -> Vec<u8> {
-		self.0.to_bytes().to_vec()
+		let mut bytes = vec![0; K::PublicKey::size()];
+		self.0.write_exact(&mut bytes);
+		bytes
 	}
 }
 
@@ -162,11 +163,13 @@ pub fn seal<K: Kem>(
 		aad,
 	)
 	.map_err(|_| HpkeError::SealFailed)?;
+	let mut enc_bytes = vec![0; K::EncappedKey::size()];
+	enc.write_exact(&mut enc_bytes);
 
 	Ok(Envelope {
 		version: ENVELOPE_VERSION,
 		kem_id: K::KEM_ID,
-		enc: enc.to_bytes().to_vec(),
+		enc: enc_bytes,
 		ciphertext,
 	})
 }

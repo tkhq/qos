@@ -38,7 +38,6 @@ pub struct FrodoKem640;
 pub struct PrivateKey {
 	seed: Zeroizing<[u8; SeedLen::USIZE]>,
 	decryption_key: DecryptionKey,
-	encryption_key: EncryptionKey,
 }
 
 impl PrivateKey {
@@ -48,8 +47,7 @@ impl PrivateKey {
 		let (encryption_key, decryption_key) = ALGORITHM
 			.generate_keypair_from_seed(&seed[..])
 			.expect("seed has the FrodoKEM-640 key seed length");
-		let public = PublicKey(encryption_key.clone());
-		(PrivateKey { seed, decryption_key, encryption_key }, public)
+		(PrivateKey { seed, decryption_key }, PublicKey(encryption_key))
 	}
 }
 
@@ -123,10 +121,11 @@ impl Deserializable for EncappedKey {
 
 fn shared_secret(
 	secret: &frodo_kem_rs::SharedSecret,
-) -> Result<SharedSecret<FrodoKem640>, HpkeError> {
-	Array::try_from(secret.value())
-		.map(SharedSecret)
-		.map_err(|_| HpkeError::ValidationError)
+) -> SharedSecret<FrodoKem640> {
+	SharedSecret(
+		Array::try_from(secret.value())
+			.expect("FrodoKEM-640 shared secret is 16 bytes"),
+	)
 }
 
 impl Kem for FrodoKem640 {
@@ -138,7 +137,10 @@ impl Kem for FrodoKem640 {
 	const KEM_ID: u16 = FRODOKEM_640_KEM_ID;
 
 	fn sk_to_pk(sk: &PrivateKey) -> PublicKey {
-		PublicKey(sk.encryption_key.clone())
+		PublicKey(
+			EncryptionKey::try_from(&sk.decryption_key)
+				.expect("FrodoKEM-640 decryption key holds its encryption key"),
+		)
 	}
 
 	// As draft-ietf-hpke-pq does for ML-KEM:
@@ -176,7 +178,7 @@ impl Kem for FrodoKem640 {
 			.decryption_key
 			.decapsulate_shared_secret(&encapped_key.0)
 			.map_err(|_| HpkeError::DecapError)?;
-		shared_secret(&secret)
+		Ok(shared_secret(&secret))
 	}
 
 	fn encap_with_rng(
@@ -191,6 +193,6 @@ impl Kem for FrodoKem640 {
 			.0
 			.encapsulate_with_rng(csprng)
 			.map_err(|_| HpkeError::EncapError)?;
-		Ok((shared_secret(&secret)?, EncappedKey(ciphertext)))
+		Ok((shared_secret(&secret), EncappedKey(ciphertext)))
 	}
 }

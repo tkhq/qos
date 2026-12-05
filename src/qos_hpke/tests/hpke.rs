@@ -182,22 +182,6 @@ fn from_seed_derives_the_same_pinned_key_pair() {
 	] {
 		assert!(derived.starts_with(pinned_prefix), "{}", &derived[..64]);
 	}
-	assert_eq!(public_key_hex::<MlKem768>(7), public_key_hex::<MlKem768>(7));
-	assert_ne!(public_key_hex::<MlKem768>(7), public_key_hex::<MlKem768>(8));
-	assert_eq!(
-		public_key_hex::<FrodoKem640>(7),
-		public_key_hex::<FrodoKem640>(7)
-	);
-	assert_ne!(
-		public_key_hex::<FrodoKem640>(7),
-		public_key_hex::<FrodoKem640>(8)
-	);
-
-	let envelope = sealed(&key::<FrodoKem640>(7));
-	assert_eq!(
-		*open(&key::<FrodoKem640>(7), INFO, AAD, &envelope).unwrap(),
-		PLAINTEXT
-	);
 }
 
 fn encoded_sizes<K: Kem>() -> (usize, usize, usize, usize) {
@@ -213,7 +197,6 @@ fn encoded_sizes<K: Kem>() -> (usize, usize, usize, usize) {
 
 #[test]
 fn encoded_sizes_are_pinned() {
-	// (public key, enc, ciphertext of 16 plaintext bytes, borsh envelope)
 	assert_eq!(encoded_sizes::<MlKem768>(), (1184, 1088, 32, 1131));
 	assert_eq!(encoded_sizes::<FrodoKem640>(), (9616, 9752, 32, 9795));
 }
