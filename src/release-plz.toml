@@ -96,3 +96,9 @@ changelog_update = false
 name = "qos_host"
 changelog_update = false
 publish = false
+
+# Publish once qos_core depends on it.
+[[package]]
+name = "qos_hpke"
+changelog_update = false
+publish = false
