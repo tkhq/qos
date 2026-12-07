@@ -505,3 +505,35 @@ mod test {
 		);
 	}
 }
+
+#[cfg(test)]
+mod param_sizes {
+	/// Records ML-KEM parameter-set sizes against the Nitro attestation
+	/// document's 1024-byte `public_key` limit
+	/// (`qos_nsm::nitro::syntactic_validation::MAX_PUB_KEY_LEN`).
+	#[test]
+	fn print_sizes() {
+		use ml_kem::{
+			MlKem512, MlKem768, MlKem1024,
+			kem::{Encapsulate, Kem, KeyExport},
+		};
+		macro_rules! show {
+			($t:ty, $n:expr) => {{
+				let (dk, ek) = <$t>::generate_keypair();
+				let (ct, _) = ek.encapsulate();
+				let ek_len = ek.to_bytes().len();
+				println!(
+					"{:<12} ek={:>5}  dk={:>5}  ct={:>5}   fits 1024-byte attestation pubkey: {}",
+					$n,
+					ek_len,
+					dk.to_bytes().len(),
+					ct.to_vec().len(),
+					if ek_len <= 1024 { "YES" } else { "NO" }
+				);
+			}};
+		}
+		show!(MlKem512, "ML-KEM-512");
+		show!(MlKem768, "ML-KEM-768");
+		show!(MlKem1024, "ML-KEM-1024");
+	}
+}

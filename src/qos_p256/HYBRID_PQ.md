@@ -148,6 +148,69 @@ ML-KEM-768; swapping it is a contained change. **Choosing is a maintainer
 decision, and the hybrid combiner is specifically designed so that a flaw in the
 ML-KEM implementation cannot weaken the existing P-256 guarantee.**
 
+## Migrating the call sites is blocked by two *external* formats
+
+I set out to wire the hybrid path into `genesis.rs` and `key.rs` behind a flag,
+and stopped once it became clear that neither is a flag flip. Both HNDL-exposed
+call sites are constrained by formats QOS does not own, and that — not the
+cryptography — is the real cost of migration.
+
+### `genesis.rs`: the operator key format
+
+`personal_pub.encrypt(&share[..])` encrypts to `share_set_member.pub_key`, a
+65-byte P-256 point supplied by each operator. A hybrid recipient needs an
+ML-KEM encapsulation key as well, so migrating this path means changing what a
+share-set member *is*: the `pub_key` wire format, client-side key generation,
+the ceremony in which operators produce keys, and backward compatibility for
+every member key already issued. That is a protocol and operational change, not
+a code change.
+
+### `key.rs`: the Nitro attestation document's 1024-byte limit
+
+This one is a hard stop. The ephemeral key comes from
+`attestation_doc.public_key`, and that field is capped:
+
+```rust
+// qos_nsm/src/nitro/syntactic_validation.rs
+const MAX_PUB_KEY_LEN: usize = 1024;
+```
+
+Measured against it (see the `param_sizes` test):
+
+| Parameter set | Encapsulation key | Ciphertext | Fits the 1024-byte field |
+| --- | --- | --- | --- |
+| ML-KEM-512 | 800 B | 768 B | **yes** |
+| ML-KEM-768 | 1,184 B | 1,088 B | no |
+| ML-KEM-1024 | 1,568 B | 1,568 B | no |
+
+**ML-KEM-768 cannot be carried in the attestation document's `public_key`
+field.** The binding to the attestation is the whole point of that path — it is
+what proves the ephemeral key belongs to a genuine enclave — so moving the key
+elsewhere is not free.
+
+Three options, none obviously right:
+
+1. **Use ML-KEM-512 for this path.** It fits at 800 B and is a standard FIPS 203
+   parameter set, but it is NIST category 1 (~AES-128) rather than category 3,
+   and it means two parameter sets in one system.
+2. **Carry the ML-KEM key in `user_data` instead**, keeping P-256 in
+   `public_key`. `user_data` is also attested, so the binding survives — but
+   this changes the attestation request shape and whatever else reads that
+   field.
+3. **Put a hash of the ML-KEM key in the attestation and the key beside it.**
+   Preserves the binding with 32 bytes, at the cost of an extra transport field.
+
+I have deliberately not chosen. Each trades differently against ceremony
+disruption and assurance level, and those are maintainer calls.
+
+### What this means for sequencing
+
+The cryptography is the easy part and it is done. The expensive parts are a
+1024-byte attestation field and an operator key format. Both arguments for
+acting sooner rather than later are about those, not about ML-KEM: changing
+operator key formats gets harder with every key issued, and every envelope
+written today in the current format is one an adversary may already have.
+
 ## What this patch does not do
 
 - **It does not change any call site.** `genesis.rs` and `key.rs` still use the
