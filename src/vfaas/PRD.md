@@ -42,4 +42,4 @@ sequenceDiagram
 
 ## Decision before launch
 
-Target workloads that need verifiable execution, use no customer secrets, and cannot justify an always-on enclave. Product must set the usage crossover and service limits so smaller customers can buy in and growing customers have a reason to choose dedicated TVC.
+Target workloads that use no customer secrets and are too small to justify an always-on enclave. Before launch, Product must decide when dedicated TVC becomes the better purchase and which limits would protect recurring TVC revenue.
