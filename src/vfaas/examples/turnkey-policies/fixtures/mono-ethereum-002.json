@@ -1,0 +1,54 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "to": "example_a"
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "to": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "to": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "to": "EXAMPLE_A"
+          }
+        }
+      }
+    },
+    "allow": true
+  }
+]

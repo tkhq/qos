@@ -1,0 +1,40 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": []
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": [
+            {
+              "tx_id": "unmatched",
+              "vout": 0
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": []
+        }
+      }
+    },
+    "allow": true
+  }
+]

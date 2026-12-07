@@ -1,0 +1,38 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "action": "EXPORT",
+        "params": {
+          "target_public_key": "example_a"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "target_public_key": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "target_public_key": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

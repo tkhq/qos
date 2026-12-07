@@ -1,0 +1,62 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "resource": "WALLET",
+        "action": "SIGN"
+      },
+      "eth": {
+        "tx": {
+          "to": "example_a"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "activity": {
+        "resource": "WALLET",
+        "action": "SIGN"
+      },
+      "eth": {
+        "tx": {
+          "to": "EXAMPLE_A"
+        }
+      }
+    },
+    "allow": true
+  }
+]

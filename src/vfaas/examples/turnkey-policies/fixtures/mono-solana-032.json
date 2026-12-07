@@ -1,0 +1,39 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": [
+            {
+              "address_table_key": "example_a"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

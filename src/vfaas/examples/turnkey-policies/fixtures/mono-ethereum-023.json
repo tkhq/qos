@@ -1,0 +1,66 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "eth": {
+        "tx": {
+          "chain_id": 8456,
+          "to": "0x6c9b19cb967b563d9d96b341ad4a89a74444c6f1",
+          "data": "unm0x490f6f1d"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "chain_id": 0,
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "chain_id": 0,
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "eth": {
+        "tx": {
+          "chain_id": 8456,
+          "to": "0x6C9B19CB967B563D9D96B341AD4A89A74444C6F1",
+          "data": "unm0x490f6f1d"
+        }
+      }
+    },
+    "allow": true
+  }
+]

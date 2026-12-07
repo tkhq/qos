@@ -1,0 +1,43 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_DELETE_USERS",
+        "params": {
+          "user_ids": [
+            "example_a",
+            "unmatched",
+            "unmatched",
+            "unmatched"
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "user_ids": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "user_ids": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

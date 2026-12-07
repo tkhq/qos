@@ -1,0 +1,45 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "program_key": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+              "parsed_instruction_data": {
+                "instruction_name": "route",
+                "program_call_args": {
+                  "in_amount": 995500000
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

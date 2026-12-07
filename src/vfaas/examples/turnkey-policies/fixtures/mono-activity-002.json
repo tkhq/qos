@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "params": {
+          "app_quorum_key": "example_a",
+          "operator_encrypt_key": "example_b",
+          "operator_sign_key": "example_c"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "params": {
+          "app_quorum_key": "unmatched",
+          "operator_encrypt_key": "unmatched",
+          "operator_sign_key": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "params": {
+          "app_quorum_key": "unmatched",
+          "operator_encrypt_key": "unmatched",
+          "operator_sign_key": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

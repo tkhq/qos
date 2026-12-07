@@ -1,0 +1,49 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "action": "SIGN",
+        "params": {
+          "type": "TRANSACTION_TYPE_TEMPO"
+        }
+      },
+      "private_key": {
+        "tags": [
+          "example_private_key_tag_id"
+        ]
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "type": "unmatched"
+        }
+      },
+      "private_key": {
+        "tags": []
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "type": "unmatched"
+        }
+      },
+      "private_key": {
+        "tags": []
+      }
+    },
+    "allow": false
+  }
+]

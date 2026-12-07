@@ -1,0 +1,69 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "accounts": []
+            },
+            {
+              "accounts": []
+            },
+            {
+              "accounts": []
+            },
+            {
+              "accounts": [
+                {
+                  "account_key": "example_a"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "accounts": []
+            },
+            {
+              "accounts": []
+            },
+            {
+              "accounts": []
+            },
+            {
+              "accounts": [
+                {
+                  "account_key": "unmatched"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

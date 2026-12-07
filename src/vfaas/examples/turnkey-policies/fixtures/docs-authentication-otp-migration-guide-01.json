@@ -1,0 +1,36 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_your_api_user_id"
+        }
+      ],
+      "activity": {
+        "kind": "INIT_OTP"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

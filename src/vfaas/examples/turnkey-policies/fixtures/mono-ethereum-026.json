@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 56089
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 0
+        }
+      }
+    },
+    "allow": false
+  }
+]

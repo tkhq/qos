@@ -1,0 +1,37 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            "unmatched"
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": true
+  }
+]

@@ -1,0 +1,39 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "credentials": [
+        {
+          "type": "CREDENTIAL_TYPE_EMAIL"
+        },
+        {
+          "type": "CREDENTIAL_TYPE_EMAIL"
+        },
+        {
+          "type": "CREDENTIAL_TYPE_EMAIL"
+        },
+        {
+          "type": "CREDENTIAL_TYPE_EMAIL"
+        },
+        {
+          "type": "CREDENTIAL_TYPE_EMAIL"
+        }
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "credentials": []
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "credentials": []
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        "unmatched",
+        "unmatched"
+      ],
+      "activity": {
+        "resource": "MFA_POLICY",
+        "action": "DELETE"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

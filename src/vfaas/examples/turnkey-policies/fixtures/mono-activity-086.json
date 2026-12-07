@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "resource": "AUTH",
+        "type": "ACTIVITY_TYPE_STAMP_LOGIN",
+        "params": {
+          "session_profile_id": "example_a"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "type": "unmatched",
+        "params": {
+          "session_profile_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "type": "unmatched",
+        "params": {
+          "session_profile_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

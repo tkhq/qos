@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "label": "example_a",
+        "imported": true,
+        "exported": false
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "label": "unmatched",
+        "imported": false,
+        "exported": false
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "label": "unmatched",
+        "imported": false,
+        "exported": false
+      }
+    },
+    "allow": false
+  }
+]

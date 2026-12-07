@@ -1,0 +1,36 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "credentials": [
+        {
+          "type": "CREDENTIAL_TYPE_WEBAUTHN_AUTHENTICATOR"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "credentials": [],
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "credentials": [],
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

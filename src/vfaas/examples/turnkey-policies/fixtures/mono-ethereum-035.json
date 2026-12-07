@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_signature": "example_a"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_signature": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_signature": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

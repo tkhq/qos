@@ -1,0 +1,86 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_agent_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_agent_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x502c92761eede5445efbbfcdbb032e21dbdf056f",
+          "chain_id": "1"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "chain_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "chain_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_agent_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_agent_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x502C92761EEDE5445EFBBFCDBB032E21DBDF056F",
+          "chain_id": "1"
+        }
+      }
+    },
+    "allow": true
+  }
+]

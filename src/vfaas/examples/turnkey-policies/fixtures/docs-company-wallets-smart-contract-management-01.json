@@ -1,0 +1,63 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_deployer_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_deployer_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "",
+          "chain_id": "8453"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "chain_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "chain_id": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

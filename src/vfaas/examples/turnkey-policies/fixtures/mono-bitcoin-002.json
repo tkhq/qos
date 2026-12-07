@@ -1,0 +1,39 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": [
+            {
+              "tx_id": "bb7d0cf1ee44aca0bcc0f739b77b935f13aec2fd537f5c29dedd883dd429ba83"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "inputs": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

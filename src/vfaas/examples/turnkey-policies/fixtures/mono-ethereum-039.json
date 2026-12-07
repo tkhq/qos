@@ -1,0 +1,78 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "from": "0xbb7d0cf1ee44aca0bcc0f739b77b935f13aec2fd",
+          "chain_id": 4
+        },
+        "eip_7702_authorization": {
+          "address": "0x6c9b19cb967b563d9d96b341ad4a89a74444c6f1",
+          "chain_id": 4
+        }
+      },
+      "wallet": {
+        "id": "example_c"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "chain_id": 0
+        },
+        "eip_7702_authorization": {
+          "address": "unmatched",
+          "chain_id": 0
+        }
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "chain_id": 0
+        },
+        "eip_7702_authorization": {
+          "address": "unmatched",
+          "chain_id": 0
+        }
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "eth": {
+        "tx": {
+          "from": "0xBB7D0CF1EE44ACA0BCC0F739B77B935F13AEC2FD",
+          "chain_id": 4
+        },
+        "eip_7702_authorization": {
+          "address": "0x6C9B19CB967B563D9D96B341AD4A89A74444C6F1",
+          "chain_id": 4
+        }
+      },
+      "wallet": {
+        "id": "example_c"
+      }
+    },
+    "allow": true
+  }
+]

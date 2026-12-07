@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "params": {
+          "sign_withs": [
+            "unmatched",
+            "unmatched",
+            "unmatched",
+            "unmatched",
+            "unmatched"
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "params": {
+          "sign_withs": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "params": {
+          "sign_withs": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

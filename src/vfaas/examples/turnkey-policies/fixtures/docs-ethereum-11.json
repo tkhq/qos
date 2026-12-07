@@ -1,0 +1,90 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "domain": {
+            "name": "Permit2"
+          },
+          "primary_type": "PermitBatchTransferFrom",
+          "message": {
+            "permitted": [
+              {
+                "token": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+              }
+            ]
+          }
+        }
+      },
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "domain": {
+            "name": "unmatched"
+          },
+          "primary_type": "unmatched",
+          "message": {
+            "permitted": []
+          }
+        }
+      },
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "domain": {
+            "name": "unmatched"
+          },
+          "primary_type": "unmatched",
+          "message": {
+            "permitted": []
+          }
+        }
+      },
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "domain": {
+            "name": "Permit2"
+          },
+          "primary_type": "PermitBatchTransferFrom",
+          "message": {
+            "permitted": [
+              {
+                "token": "0xa0B86991C6218B36C1D19d4A2E9eB0Ce3606Eb48"
+              }
+            ]
+          }
+        }
+      },
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2"
+      }
+    },
+    "allow": true
+  }
+]

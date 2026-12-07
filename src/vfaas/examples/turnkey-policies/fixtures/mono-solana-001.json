@@ -1,0 +1,93 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": true
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 1": false
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

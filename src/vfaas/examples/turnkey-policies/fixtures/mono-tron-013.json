@@ -1,0 +1,77 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "example_a"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "unmatched"
+              }
+            },
+            {
+              "owner": {
+                "operations": "different-value"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

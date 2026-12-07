@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "params": {
+          "min_output_amount": 193
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "params": {
+          "min_output_amount": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "params": {
+          "min_output_amount": 0
+        }
+      }
+    },
+    "allow": false
+  }
+]

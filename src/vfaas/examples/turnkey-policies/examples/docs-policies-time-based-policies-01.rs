@@ -1,0 +1,101 @@
+//! Allow user <USER_ID> to sign transactions during March 2026.
+//!
+//! Source: https://docs.turnkey.com/features/policies/time-based-policies
+//! See the catalog for provenance and the input trust boundary.
+
+use borsh::{BorshDeserialize, BorshSerialize};
+use serde::Deserialize;
+#[allow(unused_imports)]
+use turnkey_policy_examples::PolicyIterator;
+use vfaas_sdk::{Context, Decision, PolicyRequest, policy};
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+#[serde(transparent)]
+pub struct UserId(pub String);
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+pub struct Approver {
+	pub id: UserId,
+}
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+#[serde(transparent)]
+pub struct ActivityKind(pub String);
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+pub struct Activity {
+	pub kind: ActivityKind,
+}
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+#[serde(transparent)]
+pub struct TimeNow(pub u128);
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+pub struct Time {
+	pub now: TimeNow,
+}
+
+#[derive(
+	BorshDeserialize, BorshSerialize, Deserialize, PartialEq, PartialOrd,
+)]
+pub struct Request {
+	pub approvers: Vec<Approver>,
+	pub activity: Activity,
+	pub time: Time,
+}
+
+impl Request {
+	/// Evaluate the predicate against this example's typed input view.
+	pub fn matches(&self) -> Option<bool> {
+		Some(
+			self.approvers
+				.iter()
+				.any(|user| user.id == UserId("example_user_id".into()))
+				&& self.activity.kind
+					== ActivityKind("SIGN_TRANSACTION".into())
+				&& self.time.now >= TimeNow(1772323200)
+				&& self.time.now < TimeNow(1775001600),
+		)
+	}
+}
+
+#[policy]
+pub fn evaluate(_context: &Context, request: PolicyRequest) -> Decision {
+	let Ok(input) = Request::try_from_slice(&request.input) else {
+		return Decision::Deny(
+			"input does not match this policy's request type".into(),
+		);
+	};
+
+	match input.matches() {
+        Some(matched) if matched => Decision::Allow,
+        Some(_) => Decision::Deny("docs-policies-time-based-policies-01: policy refused the request".into()),
+        None => Decision::Deny("docs-policies-time-based-policies-01: required input is absent or invalid".into()),
+    }
+}
+
+#[cfg(test)]
+#[path = "support/mod.rs"]
+mod support;
+
+#[test]
+fn decisions() {
+	support::check::<Request>(
+		evaluate,
+		"docs-policies-time-based-policies-01",
+		include_str!("../fixtures/docs-policies-time-based-policies-01.json"),
+	);
+}

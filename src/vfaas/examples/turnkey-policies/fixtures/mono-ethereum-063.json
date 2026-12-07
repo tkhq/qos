@@ -1,0 +1,84 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "eth": {
+        "tx": {
+          "function_name": "example_b",
+          "contract_call_args": {
+            "spender": "unmatched"
+          }
+        }
+      },
+      "wallet_memberships": [
+        {
+          "address": "unmatched",
+          "wallet_id": "example_a"
+        }
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "function_name": "unmatched",
+          "contract_call_args": {
+            "spender": "unmatched"
+          }
+        }
+      },
+      "wallet_memberships": []
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "function_name": "unmatched",
+          "contract_call_args": {
+            "spender": "unmatched"
+          }
+        }
+      },
+      "wallet_memberships": []
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "eth": {
+        "tx": {
+          "function_name": "example_b",
+          "contract_call_args": {
+            "spender": "UNMATCHED"
+          }
+        }
+      },
+      "wallet_memberships": [
+        {
+          "address": "unmatched",
+          "wallet_id": "example_a"
+        }
+      ]
+    },
+    "allow": true
+  }
+]

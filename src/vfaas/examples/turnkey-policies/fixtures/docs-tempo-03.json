@@ -1,0 +1,46 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tempo": {
+        "tx": {
+          "fee_token": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tempo": {
+        "tx": {
+          "fee_token": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tempo": {
+        "tx": {
+          "fee_token": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "tempo": {
+        "tx": {
+          "fee_token": "0xDac17f958d2EE523A2206206994597c13d831EC7"
+        }
+      }
+    },
+    "allow": true
+  }
+]

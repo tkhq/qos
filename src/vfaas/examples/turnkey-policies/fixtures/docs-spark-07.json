@@ -1,0 +1,96 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_delegated_user_id"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SPARK_PREPARE_LIGHTNING_RECEIVE",
+        "params": {
+          "sign_with": "0x3128927d66513dd9f77b2e1b52f3b147d7803e5f",
+          "lightning_receive": {
+            "threshold": 2,
+            "operator_recipients": [
+              {
+                "operator_id": "example_operator_id_1",
+                "encryption_public_key": "example_operator_encryption_public_key_1"
+              },
+              {
+                "operator_id": "example_operator_id_1",
+                "encryption_public_key": "example_operator_encryption_public_key_1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "sign_with": "unmatched",
+          "lightning_receive": {
+            "threshold": 0,
+            "operator_recipients": []
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "sign_with": "unmatched",
+          "lightning_receive": {
+            "threshold": 0,
+            "operator_recipients": []
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_delegated_user_id"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SPARK_PREPARE_LIGHTNING_RECEIVE",
+        "params": {
+          "sign_with": "0x3128927D66513DD9F77B2E1B52F3B147D7803E5F",
+          "lightning_receive": {
+            "threshold": 2,
+            "operator_recipients": [
+              {
+                "operator_id": "example_operator_id_1",
+                "encryption_public_key": "example_operator_encryption_public_key_1"
+              },
+              {
+                "operator_id": "example_operator_id_1",
+                "encryption_public_key": "example_operator_encryption_public_key_1"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "allow": true
+  }
+]

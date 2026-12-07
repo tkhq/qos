@@ -1,0 +1,40 @@
+[
+  {
+    "name": "0-approvers",
+    "input": {
+      "approvers": []
+    },
+    "allow": false
+  },
+  {
+    "name": "1-approvers",
+    "input": {
+      "approvers": [
+        "unmatched"
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "7-approvers",
+    "input": {
+      "approvers": [
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched"
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": []
+    },
+    "allow": false
+  }
+]

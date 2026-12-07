@@ -1,0 +1,96 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tempo": {
+        "tx": {
+          "chain_id": 42544,
+          "calls": [
+            {
+              "to": "unmatched",
+              "input": "unmatched"
+            },
+            {
+              "to": "unmatched",
+              "input": "unmatched"
+            },
+            {
+              "to": "unmatched",
+              "input": "unmatched"
+            },
+            {
+              "to": "example_b",
+              "input": "unmatchedxxxxxxxxxxxxxxxxxxxxxxxxxxxxexample_cabcdefabcdefabcdefabcdefabcdefa"
+            }
+          ]
+        }
+      },
+      "wallet_account": {
+        "address": "example_a"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tempo": {
+        "tx": {
+          "chain_id": 0,
+          "calls": []
+        }
+      },
+      "wallet_account": {
+        "address": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tempo": {
+        "tx": {
+          "chain_id": 0,
+          "calls": []
+        }
+      },
+      "wallet_account": {
+        "address": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "tempo": {
+        "tx": {
+          "chain_id": 42544,
+          "calls": [
+            {
+              "to": "UNMATCHED",
+              "input": "unmatched"
+            },
+            {
+              "to": "UNMATCHED",
+              "input": "unmatched"
+            },
+            {
+              "to": "UNMATCHED",
+              "input": "unmatched"
+            },
+            {
+              "to": "EXAMPLE_B",
+              "input": "unmatchedxxxxxxxxxxxxxxxxxxxxxxxxxxxxexample_cabcdefabcdefabcdefabcdefabcdefa"
+            }
+          ]
+        }
+      },
+      "wallet_account": {
+        "address": "example_a"
+      }
+    },
+    "allow": true
+  }
+]

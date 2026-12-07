@@ -1,0 +1,109 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "example_a"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "unmatched"
+                  }
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 3": {
+                    "test 7": "different-value"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

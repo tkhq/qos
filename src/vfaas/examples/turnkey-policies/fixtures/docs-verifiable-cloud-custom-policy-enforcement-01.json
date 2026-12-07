@@ -1,0 +1,48 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_initiator_user_id"
+        },
+        {
+          "id": "example_tvc_service_user_id"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2"
+      },
+      "wallet": {
+        "id": "example_aptos_wallet_id"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

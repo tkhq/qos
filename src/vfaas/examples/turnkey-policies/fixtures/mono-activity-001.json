@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "params": {
+          "destination_address": "bb7d0cf1ee44aca0bcc0f739b77b935f"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "params": {
+          "destination_address": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "params": {
+          "destination_address": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

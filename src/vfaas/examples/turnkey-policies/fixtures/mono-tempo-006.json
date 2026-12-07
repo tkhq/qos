@@ -1,0 +1,85 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "example_a"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "unmatched"
+            },
+            {
+              "to": "different-value"
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "to": "UNMATCHED"
+            },
+            {
+              "to": "UNMATCHED"
+            },
+            {
+              "to": "UNMATCHED"
+            },
+            {
+              "to": "EXAMPLE_A"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  }
+]

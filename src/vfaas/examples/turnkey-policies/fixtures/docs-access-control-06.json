@@ -1,0 +1,39 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_your_api_user_id"
+        }
+      ],
+      "activity": {
+        "resource": "ORGANIZATION",
+        "action": "CREATE"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

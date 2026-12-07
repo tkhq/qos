@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 0,
+          "chain_id": 0,
+          "nonce": 0
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 0,
+          "chain_id": 4,
+          "nonce": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "value": 0,
+          "chain_id": 0,
+          "nonce": 0
+        }
+      }
+    },
+    "allow": true
+  }
+]

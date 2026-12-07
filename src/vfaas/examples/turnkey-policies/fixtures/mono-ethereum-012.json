@@ -1,0 +1,53 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "test 7": {
+              "test 7": {
+                "test 7": "example_a"
+              }
+            }
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "test 7": {
+              "test 7": {
+                "test 7": "unmatched"
+              }
+            }
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "contract_call_args": {
+            "test 7": {
+              "test 7": {
+                "test 7": "unmatched"
+              }
+            }
+          }
+        }
+      }
+    },
+    "allow": false
+  }
+]

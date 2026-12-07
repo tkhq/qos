@@ -1,0 +1,51 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "accounts": [
+                {
+                  "account_key": "2jwjWeJbaEpehwpwr6ZcWaUeVyxr1Bxv7SRrwWKXWHfT"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "accounts": [
+                {
+                  "account_key": "different-value"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

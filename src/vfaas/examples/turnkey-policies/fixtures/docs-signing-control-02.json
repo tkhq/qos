@@ -1,0 +1,62 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet_account": {
+        "address": "0x29cf994cc9013ec48b2e16310ee6fa4e1385f772"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet_account": {
+        "address": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet_account": {
+        "address": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet_account": {
+        "address": "0x29CF994CC9013EC48B2E16310EE6FA4E1385F772"
+      }
+    },
+    "allow": true
+  }
+]

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "resource": "SECRET",
+        "action": "IMPORT"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,2917 @@
+[workspace]
+
+[package]
+name = "turnkey-policy-examples"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autoexamples = false
+
+[dependencies]
+vfaas-sdk = { path = "../../sdk" }
+borsh = { version = "1.5", features = ["std", "derive"] }
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4.44", default-features = false, features = ["std"] }
+chrono-tz = "0.10"
+cron = "0.15"
+
+[dev-dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[[example]]
+name = "docs-authentication-email-01"
+path = "examples/docs-authentication-email-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-authentication-email-02"
+path = "examples/docs-authentication-email-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-mfa-enforcement-and-recovery-01"
+path = "examples/docs-mfa-enforcement-and-recovery-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-authentication-otp-migration-guide-01"
+path = "examples/docs-authentication-otp-migration-guide-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-authentication-sms-01"
+path = "examples/docs-authentication-sms-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-networks-solana-rent-refunds-01"
+path = "examples/docs-networks-solana-rent-refunds-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-networks-solana-rent-refunds-02"
+path = "examples/docs-networks-solana-rent-refunds-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-delegated-access-agentic-wallets-01"
+path = "examples/docs-delegated-access-agentic-wallets-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-delegated-access-agentic-wallets-02"
+path = "examples/docs-delegated-access-agentic-wallets-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-delegated-access-agentic-wallets-03"
+path = "examples/docs-delegated-access-agentic-wallets-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-01"
+path = "examples/docs-access-control-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-02"
+path = "examples/docs-access-control-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-03"
+path = "examples/docs-access-control-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-04"
+path = "examples/docs-access-control-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-05"
+path = "examples/docs-access-control-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-06"
+path = "examples/docs-access-control-06.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-07"
+path = "examples/docs-access-control-07.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-08"
+path = "examples/docs-access-control-08.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-09"
+path = "examples/docs-access-control-09.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-10"
+path = "examples/docs-access-control-10.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-11"
+path = "examples/docs-access-control-11.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-12"
+path = "examples/docs-access-control-12.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-13"
+path = "examples/docs-access-control-13.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-14"
+path = "examples/docs-access-control-14.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-15"
+path = "examples/docs-access-control-15.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-access-control-16"
+path = "examples/docs-access-control-16.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-bitcoin-01"
+path = "examples/docs-bitcoin-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-bitcoin-02"
+path = "examples/docs-bitcoin-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-bitcoin-03"
+path = "examples/docs-bitcoin-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-bitcoin-04"
+path = "examples/docs-bitcoin-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-bitcoin-05"
+path = "examples/docs-bitcoin-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-01"
+path = "examples/docs-ethereum-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-02"
+path = "examples/docs-ethereum-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-03"
+path = "examples/docs-ethereum-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-04"
+path = "examples/docs-ethereum-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-05"
+path = "examples/docs-ethereum-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-06"
+path = "examples/docs-ethereum-06.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-07"
+path = "examples/docs-ethereum-07.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-08"
+path = "examples/docs-ethereum-08.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-09"
+path = "examples/docs-ethereum-09.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-10"
+path = "examples/docs-ethereum-10.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-11"
+path = "examples/docs-ethereum-11.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-12"
+path = "examples/docs-ethereum-12.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-13"
+path = "examples/docs-ethereum-13.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-14"
+path = "examples/docs-ethereum-14.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-15"
+path = "examples/docs-ethereum-15.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-16"
+path = "examples/docs-ethereum-16.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-17"
+path = "examples/docs-ethereum-17.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-ethereum-18"
+path = "examples/docs-ethereum-18.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-signing-control-01"
+path = "examples/docs-signing-control-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-signing-control-02"
+path = "examples/docs-signing-control-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-signing-control-03"
+path = "examples/docs-signing-control-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-01"
+path = "examples/docs-solana-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-02"
+path = "examples/docs-solana-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-03"
+path = "examples/docs-solana-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-04"
+path = "examples/docs-solana-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-05"
+path = "examples/docs-solana-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-06"
+path = "examples/docs-solana-06.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-07"
+path = "examples/docs-solana-07.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-08"
+path = "examples/docs-solana-08.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-09"
+path = "examples/docs-solana-09.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-10"
+path = "examples/docs-solana-10.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-11"
+path = "examples/docs-solana-11.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-12"
+path = "examples/docs-solana-12.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-13"
+path = "examples/docs-solana-13.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-14"
+path = "examples/docs-solana-14.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-15"
+path = "examples/docs-solana-15.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-16"
+path = "examples/docs-solana-16.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-17"
+path = "examples/docs-solana-17.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-solana-18"
+path = "examples/docs-solana-18.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-01"
+path = "examples/docs-spark-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-02"
+path = "examples/docs-spark-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-03"
+path = "examples/docs-spark-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-04"
+path = "examples/docs-spark-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-05"
+path = "examples/docs-spark-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-06"
+path = "examples/docs-spark-06.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-07"
+path = "examples/docs-spark-07.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-spark-08"
+path = "examples/docs-spark-08.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-01"
+path = "examples/docs-tempo-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-02"
+path = "examples/docs-tempo-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-03"
+path = "examples/docs-tempo-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-04"
+path = "examples/docs-tempo-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-05"
+path = "examples/docs-tempo-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-06"
+path = "examples/docs-tempo-06.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-07"
+path = "examples/docs-tempo-07.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-08"
+path = "examples/docs-tempo-08.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-09"
+path = "examples/docs-tempo-09.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-10"
+path = "examples/docs-tempo-10.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-11"
+path = "examples/docs-tempo-11.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-12"
+path = "examples/docs-tempo-12.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-13"
+path = "examples/docs-tempo-13.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-14"
+path = "examples/docs-tempo-14.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-15"
+path = "examples/docs-tempo-15.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-16"
+path = "examples/docs-tempo-16.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-17"
+path = "examples/docs-tempo-17.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-18"
+path = "examples/docs-tempo-18.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-19"
+path = "examples/docs-tempo-19.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-20"
+path = "examples/docs-tempo-20.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tempo-21"
+path = "examples/docs-tempo-21.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-time-based-policies-01"
+path = "examples/docs-time-based-policies-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-time-based-policies-02"
+path = "examples/docs-time-based-policies-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-time-based-policies-03"
+path = "examples/docs-time-based-policies-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-time-based-policies-04"
+path = "examples/docs-time-based-policies-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-time-based-policies-05"
+path = "examples/docs-time-based-policies-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tron-01"
+path = "examples/docs-tron-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tron-02"
+path = "examples/docs-tron-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-tron-03"
+path = "examples/docs-tron-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-language-01"
+path = "examples/docs-policies-language-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-language-02"
+path = "examples/docs-policies-language-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-overview-01"
+path = "examples/docs-policies-overview-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-quickstart-01"
+path = "examples/docs-policies-quickstart-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-smart-contract-interfaces-01"
+path = "examples/docs-policies-smart-contract-interfaces-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-smart-contract-interfaces-02"
+path = "examples/docs-policies-smart-contract-interfaces-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-smart-contract-interfaces-03"
+path = "examples/docs-policies-smart-contract-interfaces-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-time-based-policies-01"
+path = "examples/docs-policies-time-based-policies-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-time-based-policies-02"
+path = "examples/docs-policies-time-based-policies-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-time-based-policies-03"
+path = "examples/docs-policies-time-based-policies-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-time-based-policies-04"
+path = "examples/docs-policies-time-based-policies-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-policies-time-based-policies-05"
+path = "examples/docs-policies-time-based-policies-05.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-features-secrets-01"
+path = "examples/docs-features-secrets-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-users-best-practices-01"
+path = "examples/docs-users-best-practices-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-users-best-practices-02"
+path = "examples/docs-users-best-practices-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-agentic-payments-01"
+path = "examples/docs-company-wallets-agentic-payments-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-agentic-wallets-01"
+path = "examples/docs-company-wallets-agentic-wallets-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-agentic-wallets-02"
+path = "examples/docs-company-wallets-agentic-wallets-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-agentic-wallets-03"
+path = "examples/docs-company-wallets-agentic-wallets-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-agentic-wallets-04"
+path = "examples/docs-company-wallets-agentic-wallets-04.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-payment-orchestration-01"
+path = "examples/docs-company-wallets-payment-orchestration-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-smart-contract-management-01"
+path = "examples/docs-company-wallets-smart-contract-management-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-smart-contract-management-02"
+path = "examples/docs-company-wallets-smart-contract-management-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-company-wallets-smart-contract-management-03"
+path = "examples/docs-company-wallets-smart-contract-management-03.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-key-management-api-key-storage-01"
+path = "examples/docs-key-management-api-key-storage-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-key-management-api-key-storage-02"
+path = "examples/docs-key-management-api-key-storage-02.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-key-management-encryption-key-storage-01"
+path = "examples/docs-key-management-encryption-key-storage-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-key-management-mpc-keyshare-storage-01"
+path = "examples/docs-key-management-mpc-keyshare-storage-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-key-management-programmable-credential-access-01"
+path = "examples/docs-key-management-programmable-credential-access-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "docs-verifiable-cloud-custom-policy-enforcement-01"
+path = "examples/docs-verifiable-cloud-custom-policy-enforcement-01.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-001"
+path = "examples/mono-ethereum-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-002"
+path = "examples/mono-ethereum-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-003"
+path = "examples/mono-ethereum-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-004"
+path = "examples/mono-ethereum-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-005"
+path = "examples/mono-ethereum-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-006"
+path = "examples/mono-ethereum-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-007"
+path = "examples/mono-ethereum-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-008"
+path = "examples/mono-ethereum-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-009"
+path = "examples/mono-ethereum-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-001"
+path = "examples/mono-solana-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-002"
+path = "examples/mono-solana-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-003"
+path = "examples/mono-solana-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-004"
+path = "examples/mono-solana-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-005"
+path = "examples/mono-solana-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-010"
+path = "examples/mono-ethereum-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-011"
+path = "examples/mono-ethereum-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-012"
+path = "examples/mono-ethereum-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-013"
+path = "examples/mono-ethereum-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-014"
+path = "examples/mono-ethereum-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-015"
+path = "examples/mono-ethereum-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-016"
+path = "examples/mono-ethereum-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-017"
+path = "examples/mono-ethereum-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-018"
+path = "examples/mono-ethereum-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-019"
+path = "examples/mono-ethereum-019.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-006"
+path = "examples/mono-solana-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-001"
+path = "examples/mono-activity-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-002"
+path = "examples/mono-activity-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-003"
+path = "examples/mono-activity-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-007"
+path = "examples/mono-solana-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-008"
+path = "examples/mono-solana-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-009"
+path = "examples/mono-solana-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-010"
+path = "examples/mono-solana-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-011"
+path = "examples/mono-solana-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-020"
+path = "examples/mono-ethereum-020.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-012"
+path = "examples/mono-solana-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-001"
+path = "examples/mono-time-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-002"
+path = "examples/mono-time-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-004"
+path = "examples/mono-activity-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-003"
+path = "examples/mono-time-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-021"
+path = "examples/mono-ethereum-021.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-004"
+path = "examples/mono-time-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-001"
+path = "examples/mono-tron-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-022"
+path = "examples/mono-ethereum-022.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-001"
+path = "examples/mono-tempo-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-001"
+path = "examples/mono-bitcoin-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-002"
+path = "examples/mono-tempo-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-001"
+path = "examples/mono-access-001.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-002"
+path = "examples/mono-access-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-003"
+path = "examples/mono-access-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-004"
+path = "examples/mono-access-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-005"
+path = "examples/mono-access-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-006"
+path = "examples/mono-access-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-007"
+path = "examples/mono-access-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-008"
+path = "examples/mono-access-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-009"
+path = "examples/mono-access-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-010"
+path = "examples/mono-access-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-011"
+path = "examples/mono-access-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-012"
+path = "examples/mono-access-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-013"
+path = "examples/mono-access-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-014"
+path = "examples/mono-access-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-015"
+path = "examples/mono-access-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-016"
+path = "examples/mono-access-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-017"
+path = "examples/mono-access-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-018"
+path = "examples/mono-access-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-019"
+path = "examples/mono-access-019.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-020"
+path = "examples/mono-access-020.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-021"
+path = "examples/mono-access-021.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-022"
+path = "examples/mono-access-022.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-023"
+path = "examples/mono-access-023.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-024"
+path = "examples/mono-access-024.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-025"
+path = "examples/mono-access-025.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-026"
+path = "examples/mono-access-026.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-027"
+path = "examples/mono-access-027.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-028"
+path = "examples/mono-access-028.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-029"
+path = "examples/mono-access-029.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-030"
+path = "examples/mono-access-030.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-031"
+path = "examples/mono-access-031.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-032"
+path = "examples/mono-access-032.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-033"
+path = "examples/mono-access-033.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-034"
+path = "examples/mono-access-034.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-035"
+path = "examples/mono-access-035.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-036"
+path = "examples/mono-access-036.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-037"
+path = "examples/mono-access-037.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-038"
+path = "examples/mono-access-038.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-039"
+path = "examples/mono-access-039.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-040"
+path = "examples/mono-access-040.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-041"
+path = "examples/mono-access-041.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-042"
+path = "examples/mono-access-042.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-043"
+path = "examples/mono-access-043.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-044"
+path = "examples/mono-access-044.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-045"
+path = "examples/mono-access-045.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-046"
+path = "examples/mono-access-046.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-047"
+path = "examples/mono-access-047.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-048"
+path = "examples/mono-access-048.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-013"
+path = "examples/mono-solana-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-014"
+path = "examples/mono-solana-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-015"
+path = "examples/mono-solana-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-016"
+path = "examples/mono-solana-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-017"
+path = "examples/mono-solana-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-005"
+path = "examples/mono-time-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-time-006"
+path = "examples/mono-time-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-005"
+path = "examples/mono-activity-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-006"
+path = "examples/mono-activity-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-049"
+path = "examples/mono-access-049.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-050"
+path = "examples/mono-access-050.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-051"
+path = "examples/mono-access-051.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-007"
+path = "examples/mono-activity-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-008"
+path = "examples/mono-activity-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-009"
+path = "examples/mono-activity-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-010"
+path = "examples/mono-activity-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-011"
+path = "examples/mono-activity-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-052"
+path = "examples/mono-access-052.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-023"
+path = "examples/mono-ethereum-023.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-018"
+path = "examples/mono-solana-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-053"
+path = "examples/mono-access-053.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-012"
+path = "examples/mono-activity-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-013"
+path = "examples/mono-activity-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-014"
+path = "examples/mono-activity-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-015"
+path = "examples/mono-activity-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-016"
+path = "examples/mono-activity-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-017"
+path = "examples/mono-activity-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-018"
+path = "examples/mono-activity-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-019"
+path = "examples/mono-activity-019.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-020"
+path = "examples/mono-activity-020.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-021"
+path = "examples/mono-activity-021.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-024"
+path = "examples/mono-ethereum-024.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-025"
+path = "examples/mono-ethereum-025.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-026"
+path = "examples/mono-ethereum-026.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-027"
+path = "examples/mono-ethereum-027.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-028"
+path = "examples/mono-ethereum-028.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-029"
+path = "examples/mono-ethereum-029.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-030"
+path = "examples/mono-ethereum-030.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-031"
+path = "examples/mono-ethereum-031.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-032"
+path = "examples/mono-ethereum-032.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-033"
+path = "examples/mono-ethereum-033.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-034"
+path = "examples/mono-ethereum-034.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-035"
+path = "examples/mono-ethereum-035.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-036"
+path = "examples/mono-ethereum-036.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-037"
+path = "examples/mono-ethereum-037.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-038"
+path = "examples/mono-ethereum-038.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-039"
+path = "examples/mono-ethereum-039.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-040"
+path = "examples/mono-ethereum-040.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-041"
+path = "examples/mono-ethereum-041.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-042"
+path = "examples/mono-ethereum-042.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-043"
+path = "examples/mono-ethereum-043.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-019"
+path = "examples/mono-solana-019.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-020"
+path = "examples/mono-solana-020.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-021"
+path = "examples/mono-solana-021.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-022"
+path = "examples/mono-solana-022.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-023"
+path = "examples/mono-solana-023.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-024"
+path = "examples/mono-solana-024.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-025"
+path = "examples/mono-solana-025.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-026"
+path = "examples/mono-solana-026.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-027"
+path = "examples/mono-solana-027.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-028"
+path = "examples/mono-solana-028.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-029"
+path = "examples/mono-solana-029.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-030"
+path = "examples/mono-solana-030.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-031"
+path = "examples/mono-solana-031.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-032"
+path = "examples/mono-solana-032.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-033"
+path = "examples/mono-solana-033.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-034"
+path = "examples/mono-solana-034.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-035"
+path = "examples/mono-solana-035.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-036"
+path = "examples/mono-solana-036.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-037"
+path = "examples/mono-solana-037.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-038"
+path = "examples/mono-solana-038.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-039"
+path = "examples/mono-solana-039.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-040"
+path = "examples/mono-solana-040.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-041"
+path = "examples/mono-solana-041.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-042"
+path = "examples/mono-solana-042.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-043"
+path = "examples/mono-solana-043.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-044"
+path = "examples/mono-solana-044.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-045"
+path = "examples/mono-solana-045.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-002"
+path = "examples/mono-bitcoin-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-003"
+path = "examples/mono-bitcoin-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-004"
+path = "examples/mono-bitcoin-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-005"
+path = "examples/mono-bitcoin-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-006"
+path = "examples/mono-bitcoin-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-007"
+path = "examples/mono-bitcoin-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-054"
+path = "examples/mono-access-054.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-022"
+path = "examples/mono-activity-022.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-023"
+path = "examples/mono-activity-023.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-024"
+path = "examples/mono-activity-024.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-025"
+path = "examples/mono-activity-025.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-026"
+path = "examples/mono-activity-026.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-046"
+path = "examples/mono-solana-046.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-047"
+path = "examples/mono-solana-047.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-048"
+path = "examples/mono-solana-048.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-049"
+path = "examples/mono-solana-049.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-050"
+path = "examples/mono-solana-050.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-027"
+path = "examples/mono-activity-027.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-028"
+path = "examples/mono-activity-028.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-029"
+path = "examples/mono-activity-029.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-030"
+path = "examples/mono-activity-030.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-031"
+path = "examples/mono-activity-031.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-032"
+path = "examples/mono-activity-032.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-033"
+path = "examples/mono-activity-033.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-034"
+path = "examples/mono-activity-034.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-035"
+path = "examples/mono-activity-035.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-036"
+path = "examples/mono-activity-036.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-037"
+path = "examples/mono-activity-037.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-038"
+path = "examples/mono-activity-038.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-039"
+path = "examples/mono-activity-039.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-051"
+path = "examples/mono-solana-051.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-052"
+path = "examples/mono-solana-052.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-040"
+path = "examples/mono-activity-040.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-003"
+path = "examples/mono-tempo-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-041"
+path = "examples/mono-activity-041.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-042"
+path = "examples/mono-activity-042.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-043"
+path = "examples/mono-activity-043.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-044"
+path = "examples/mono-activity-044.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-045"
+path = "examples/mono-activity-045.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-046"
+path = "examples/mono-activity-046.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-047"
+path = "examples/mono-activity-047.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-048"
+path = "examples/mono-activity-048.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-049"
+path = "examples/mono-activity-049.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-050"
+path = "examples/mono-activity-050.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-044"
+path = "examples/mono-ethereum-044.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-055"
+path = "examples/mono-access-055.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-051"
+path = "examples/mono-activity-051.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-052"
+path = "examples/mono-activity-052.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-053"
+path = "examples/mono-activity-053.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-045"
+path = "examples/mono-ethereum-045.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-054"
+path = "examples/mono-activity-054.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-046"
+path = "examples/mono-ethereum-046.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-047"
+path = "examples/mono-ethereum-047.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-053"
+path = "examples/mono-solana-053.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-055"
+path = "examples/mono-activity-055.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-054"
+path = "examples/mono-solana-054.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-056"
+path = "examples/mono-activity-056.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-048"
+path = "examples/mono-ethereum-048.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-049"
+path = "examples/mono-ethereum-049.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-050"
+path = "examples/mono-ethereum-050.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-051"
+path = "examples/mono-ethereum-051.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-052"
+path = "examples/mono-ethereum-052.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-053"
+path = "examples/mono-ethereum-053.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-054"
+path = "examples/mono-ethereum-054.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-055"
+path = "examples/mono-ethereum-055.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-055"
+path = "examples/mono-solana-055.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-057"
+path = "examples/mono-activity-057.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-058"
+path = "examples/mono-activity-058.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-059"
+path = "examples/mono-activity-059.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-060"
+path = "examples/mono-activity-060.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-061"
+path = "examples/mono-activity-061.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-062"
+path = "examples/mono-activity-062.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-063"
+path = "examples/mono-activity-063.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-064"
+path = "examples/mono-activity-064.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-065"
+path = "examples/mono-activity-065.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-056"
+path = "examples/mono-ethereum-056.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-057"
+path = "examples/mono-ethereum-057.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-058"
+path = "examples/mono-ethereum-058.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-059"
+path = "examples/mono-ethereum-059.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-060"
+path = "examples/mono-ethereum-060.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-061"
+path = "examples/mono-ethereum-061.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-062"
+path = "examples/mono-ethereum-062.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-066"
+path = "examples/mono-activity-066.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-056"
+path = "examples/mono-solana-056.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-057"
+path = "examples/mono-solana-057.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-067"
+path = "examples/mono-activity-067.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-068"
+path = "examples/mono-activity-068.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-063"
+path = "examples/mono-ethereum-063.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-002"
+path = "examples/mono-tron-002.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-003"
+path = "examples/mono-tron-003.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-004"
+path = "examples/mono-tron-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-005"
+path = "examples/mono-tron-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-006"
+path = "examples/mono-tron-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-007"
+path = "examples/mono-tron-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-008"
+path = "examples/mono-tron-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-009"
+path = "examples/mono-tron-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-010"
+path = "examples/mono-tron-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-011"
+path = "examples/mono-tron-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-012"
+path = "examples/mono-tron-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-013"
+path = "examples/mono-tron-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-014"
+path = "examples/mono-tron-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-015"
+path = "examples/mono-tron-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-016"
+path = "examples/mono-tron-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-017"
+path = "examples/mono-tron-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tron-018"
+path = "examples/mono-tron-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-069"
+path = "examples/mono-activity-069.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-070"
+path = "examples/mono-activity-070.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-071"
+path = "examples/mono-activity-071.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-072"
+path = "examples/mono-activity-072.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-073"
+path = "examples/mono-activity-073.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-074"
+path = "examples/mono-activity-074.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-064"
+path = "examples/mono-ethereum-064.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-065"
+path = "examples/mono-ethereum-065.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-066"
+path = "examples/mono-ethereum-066.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-058"
+path = "examples/mono-solana-058.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-059"
+path = "examples/mono-solana-059.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-060"
+path = "examples/mono-solana-060.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-067"
+path = "examples/mono-ethereum-067.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-075"
+path = "examples/mono-activity-075.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-076"
+path = "examples/mono-activity-076.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-077"
+path = "examples/mono-activity-077.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-078"
+path = "examples/mono-activity-078.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-008"
+path = "examples/mono-bitcoin-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-bitcoin-009"
+path = "examples/mono-bitcoin-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-079"
+path = "examples/mono-activity-079.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-080"
+path = "examples/mono-activity-080.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-081"
+path = "examples/mono-activity-081.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-082"
+path = "examples/mono-activity-082.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-083"
+path = "examples/mono-activity-083.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-068"
+path = "examples/mono-ethereum-068.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-084"
+path = "examples/mono-activity-084.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-085"
+path = "examples/mono-activity-085.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-086"
+path = "examples/mono-activity-086.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-087"
+path = "examples/mono-activity-087.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-088"
+path = "examples/mono-activity-088.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-069"
+path = "examples/mono-ethereum-069.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-070"
+path = "examples/mono-ethereum-070.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-089"
+path = "examples/mono-activity-089.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-004"
+path = "examples/mono-tempo-004.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-005"
+path = "examples/mono-tempo-005.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-006"
+path = "examples/mono-tempo-006.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-007"
+path = "examples/mono-tempo-007.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-008"
+path = "examples/mono-tempo-008.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-009"
+path = "examples/mono-tempo-009.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-010"
+path = "examples/mono-tempo-010.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-011"
+path = "examples/mono-tempo-011.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-012"
+path = "examples/mono-tempo-012.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-013"
+path = "examples/mono-tempo-013.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-014"
+path = "examples/mono-tempo-014.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-015"
+path = "examples/mono-tempo-015.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-016"
+path = "examples/mono-tempo-016.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-017"
+path = "examples/mono-tempo-017.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-tempo-018"
+path = "examples/mono-tempo-018.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-071"
+path = "examples/mono-ethereum-071.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-061"
+path = "examples/mono-solana-061.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-056"
+path = "examples/mono-access-056.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-057"
+path = "examples/mono-access-057.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-058"
+path = "examples/mono-access-058.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-059"
+path = "examples/mono-access-059.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-060"
+path = "examples/mono-access-060.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-061"
+path = "examples/mono-access-061.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-062"
+path = "examples/mono-access-062.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-063"
+path = "examples/mono-access-063.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-activity-090"
+path = "examples/mono-activity-090.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-064"
+path = "examples/mono-access-064.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-065"
+path = "examples/mono-access-065.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-072"
+path = "examples/mono-ethereum-072.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-073"
+path = "examples/mono-ethereum-073.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-ethereum-074"
+path = "examples/mono-ethereum-074.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-062"
+path = "examples/mono-solana-062.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-066"
+path = "examples/mono-access-066.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-access-067"
+path = "examples/mono-access-067.rs"
+crate-type = ["cdylib"]
+test = false
+
+[[example]]
+name = "mono-solana-063"
+path = "examples/mono-solana-063.rs"
+crate-type = ["cdylib"]
+test = false

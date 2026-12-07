@@ -1,0 +1,51 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "solana": {
+        "tx": {
+          "instructions": [
+            "unmatched"
+          ],
+          "spl_transfers": [
+            {
+              "from": "AT1A3kTgfrJdVduVTtJvLjUKwMabA1ysTSnjRaaHNRQ4"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "solana": {
+        "tx": {
+          "instructions": [],
+          "spl_transfers": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "solana": {
+        "tx": {
+          "instructions": [],
+          "spl_transfers": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

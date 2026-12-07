@@ -1,0 +1,68 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet_account": {
+        "address": "0xf6c33dd0ac70325adc678023b2a31d0d16aacf76"
+      },
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "to": "0x8e373b51747b02f345bb84a9aeb9dd48428aa82e",
+              "input": "unmatchedxxxxxxxxxxxxxxxxxxxxxxxxx<RECIPIENT_ADDRESS_NO_0x_PREFIX>abcdefab"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet_account": {
+        "address": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet_account": {
+        "address": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "wallet_account": {
+        "address": "0xF6C33DD0AC70325ADC678023B2A31D0D16AACF76"
+      },
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "to": "0x8E373B51747B02F345BB84A9AEB9DD48428AA82E",
+              "input": "unmatchedxxxxxxxxxxxxxxxxxxxxxxxxx<RECIPIENT_ADDRESS_NO_0x_PREFIX>abcdefab"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  }
+]

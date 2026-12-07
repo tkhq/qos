@@ -1,0 +1,44 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "private_key": {
+        "id": "example_private_key_id"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "private_key": {
+        "id": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "private_key": {
+        "id": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,86 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_ops_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "kind": "SIGN_TRANSACTION"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x2ca17612ad76e58dc69898e34731db906ce732d8"
+        }
+      },
+      "time": {
+        "now": 1772460000
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched"
+        }
+      },
+      "time": {
+        "now": 0
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched"
+        }
+      },
+      "time": {
+        "now": 0
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_ops_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "kind": "SIGN_TRANSACTION"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x2CA17612AD76E58DC69898E34731DB906CE732D8"
+        }
+      },
+      "time": {
+        "now": 1772460000
+      }
+    },
+    "allow": true
+  }
+]

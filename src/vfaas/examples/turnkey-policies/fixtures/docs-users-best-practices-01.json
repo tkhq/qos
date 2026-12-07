@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        "unmatched",
+        "unmatched"
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_CREATE_POLICY_V3"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

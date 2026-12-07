@@ -1,0 +1,61 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 104
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 103
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

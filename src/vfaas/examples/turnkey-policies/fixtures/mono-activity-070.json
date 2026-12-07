@@ -1,0 +1,38 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_CREATE_WALLET_ACCOUNTS"
+      },
+      "wallet": {
+        "id": "example_a"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

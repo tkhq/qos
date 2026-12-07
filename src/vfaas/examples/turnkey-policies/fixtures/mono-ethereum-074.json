@@ -1,0 +1,78 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_a"
+          ]
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "example_b",
+          "to": "example_c"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_a"
+          ]
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "EXAMPLE_B",
+          "to": "EXAMPLE_C"
+        }
+      }
+    },
+    "allow": true
+  }
+]

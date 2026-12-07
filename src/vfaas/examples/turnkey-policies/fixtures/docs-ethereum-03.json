@@ -1,0 +1,47 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_name": "executeBatch",
+          "contract_call_args": {
+            "calls": [
+              "unmatched",
+              "unmatched"
+            ]
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_name": "unmatched",
+          "contract_call_args": {
+            "calls": []
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "tx": {
+          "function_name": "unmatched",
+          "contract_call_args": {
+            "calls": []
+          }
+        }
+      }
+    },
+    "allow": false
+  }
+]

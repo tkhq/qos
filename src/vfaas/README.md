@@ -1,5 +1,9 @@
 # vfaas — Verifiable Functions
 
+For runnable examples of Turnkey's policy rules, see the
+[Turnkey policy collection](examples/turnkey-policies/README.md), including
+sanitized application policies and test examples from `mono`.
+
 Three claims, one demo:
 
 1. **Shipping enclave logic becomes an artifact approval, not a deployment.**

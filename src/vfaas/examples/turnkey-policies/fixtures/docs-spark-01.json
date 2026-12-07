@@ -1,0 +1,74 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_delegated_user_id"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SPARK_PREPARE_TRANSFER",
+        "params": {
+          "sign_with": "0x3128927d66513dd9f77b2e1b52f3b147d7803e5f",
+          "transfer": {
+            "receiver_public_key": "example_receiver_public_key_1"
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "sign_with": "unmatched",
+          "transfer": {
+            "receiver_public_key": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "sign_with": "unmatched",
+          "transfer": {
+            "receiver_public_key": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_delegated_user_id"
+        }
+      ],
+      "activity": {
+        "type": "ACTIVITY_TYPE_SPARK_PREPARE_TRANSFER",
+        "params": {
+          "sign_with": "0x3128927D66513DD9F77B2E1B52F3B147D7803E5F",
+          "transfer": {
+            "receiver_public_key": "example_receiver_public_key_1"
+          }
+        }
+      }
+    },
+    "allow": true
+  }
+]

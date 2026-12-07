@@ -1,0 +1,100 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_ops_team_tag_id"
+          ]
+        },
+        {
+          "tags": [
+            "example_ops_team_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_omnibus_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0xaa8583554cda2c0f6c60466da1eea3647bafe926",
+          "data": "different-xxxxxxxxxxxxxxxxxxxxxxxx<COLD_WALLET_ADDRESS>abcdefabcdefabcdefa"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_ops_team_tag_id"
+          ]
+        },
+        {
+          "tags": [
+            "example_ops_team_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_omnibus_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0xAA8583554CDA2C0F6C60466DA1EEA3647BAFE926",
+          "data": "different-xxxxxxxxxxxxxxxxxxxxxxxx<COLD_WALLET_ADDRESS>abcdefabcdefabcdefa"
+        }
+      }
+    },
+    "allow": true
+  }
+]

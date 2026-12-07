@@ -1,0 +1,61 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": [
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 114
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": [
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 0
+            },
+            {
+              "amount": 115
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

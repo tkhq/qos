@@ -1,0 +1,38 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "version": "unmatched",
+          "priority_fee_lamports": 0
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "version": "example_a",
+          "priority_fee_lamports": 1004
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "version": "unmatched",
+          "priority_fee_lamports": 0
+        }
+      }
+    },
+    "allow": true
+  }
+]

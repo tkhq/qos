@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_user_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "resource": "USER",
+        "action": "CREATE"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

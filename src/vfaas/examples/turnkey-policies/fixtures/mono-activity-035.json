@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "params": {
+          "compute_unit_limit": 0
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "params": {
+          "compute_unit_limit": 54
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "params": {
+          "compute_unit_limit": 0
+        }
+      }
+    },
+    "allow": true
+  }
+]

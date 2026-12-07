@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "kind": "EXPORT_WALLET_ACCOUNT"
+      },
+      "wallet_account": {
+        "path_indexes": [
+          0,
+          60
+        ]
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "kind": "unmatched"
+      },
+      "wallet_account": {
+        "path_indexes": []
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "kind": "unmatched"
+      },
+      "wallet_account": {
+        "path_indexes": []
+      }
+    },
+    "allow": true
+  }
+]

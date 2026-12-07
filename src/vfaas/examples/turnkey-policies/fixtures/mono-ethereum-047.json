@@ -1,0 +1,62 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "example_a",
+          "to": "example_b"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "EXAMPLE_A",
+          "to": "EXAMPLE_B"
+        }
+      }
+    },
+    "allow": true
+  }
+]

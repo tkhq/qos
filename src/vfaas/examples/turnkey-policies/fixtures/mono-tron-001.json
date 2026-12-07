@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tron": {
+        "tx": {
+          "timestamp": 1928546220
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tron": {
+        "tx": {
+          "timestamp": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tron": {
+        "tx": {
+          "timestamp": 0
+        }
+      }
+    },
+    "allow": false
+  }
+]

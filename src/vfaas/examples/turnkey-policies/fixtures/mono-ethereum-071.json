@@ -1,0 +1,62 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "0xbb7d0cf1ee44aca0bcc0f739b77b935f13aec2fd",
+          "to": "0x6c9b19cb967b563d9d96b341ad4a89a74444c6f1"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "from": "unmatched",
+          "to": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2"
+      },
+      "eth": {
+        "tx": {
+          "from": "0xBB7D0CF1EE44ACA0BCC0F739B77B935F13AEC2FD",
+          "to": "0x6C9B19CB967B563D9D96B341AD4A89A74444C6F1"
+        }
+      }
+    },
+    "allow": true
+  }
+]

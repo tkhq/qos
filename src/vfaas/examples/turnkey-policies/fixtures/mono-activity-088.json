@@ -1,0 +1,29 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "kind": "SIGN_TRANSACTION"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "kind": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "kind": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

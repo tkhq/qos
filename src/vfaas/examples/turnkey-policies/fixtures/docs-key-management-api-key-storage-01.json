@@ -1,0 +1,54 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_trading_service_user_id"
+        }
+      ],
+      "secret": {
+        "static_properties": {
+          "kind": "exchangeApiKey",
+          "permissions": "trade"
+        }
+      },
+      "activity": {
+        "type": "ACTIVITY_TYPE_EXPORT_SECRETS"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "secret": {
+        "static_properties": {
+          "kind": "unmatched",
+          "permissions": "unmatched"
+        }
+      },
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "secret": {
+        "static_properties": {
+          "kind": "unmatched",
+          "permissions": "unmatched"
+        }
+      },
+      "activity": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "locktime": {
+            "amount": 3
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "locktime": {
+            "amount": 0
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "bitcoin": {
+        "tx": {
+          "locktime": {
+            "amount": 0
+          }
+        }
+      }
+    },
+    "allow": false
+  }
+]

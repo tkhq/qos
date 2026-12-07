@@ -1,0 +1,29 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched",
+        "unmatched"
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": []
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": []
+    },
+    "allow": false
+  }
+]

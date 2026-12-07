@@ -1,0 +1,86 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_minter_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_minter_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x6eb6414a38c9b8a3e739c6ff462bc1852a15e40b",
+          "data": "0x40c10f19"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_minter_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_minter_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0x6EB6414A38C9B8A3E739C6FF462BC1852A15E40B",
+          "data": "0x40c10f19"
+        }
+      }
+    },
+    "allow": true
+  }
+]

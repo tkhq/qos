@@ -1,0 +1,45 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "activity": {
+        "kind": "SIGN_TRANSACTION"
+      },
+      "time": {
+        "now": 1772460000
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "time": {
+        "now": 0
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "time": {
+        "now": 0
+      }
+    },
+    "allow": false
+  }
+]

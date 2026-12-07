@@ -1,0 +1,29 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "label": "example_a"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "label": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "label": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

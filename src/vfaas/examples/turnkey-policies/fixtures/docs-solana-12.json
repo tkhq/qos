@@ -1,0 +1,42 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": [
+            {
+              "to": "ADDRESS_TABLE_LOOKUP"
+            }
+          ],
+          "spl_transfers": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": [],
+          "spl_transfers": []
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "transfers": [],
+          "spl_transfers": []
+        }
+      }
+    },
+    "allow": true
+  }
+]

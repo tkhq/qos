@@ -1,0 +1,66 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "program_key": "example_a",
+              "parsed_instruction_data": {
+                "instruction_name": "example_b",
+                "program_call_args": {
+                  "in_amount": 70251,
+                  "maxOut": 0
+                }
+              }
+            },
+            {
+              "program_key": "example_c",
+              "parsed_instruction_data": {
+                "instruction_name": "example_d",
+                "program_call_args": {
+                  "in_amount": 0,
+                  "maxOut": 0
+                }
+              }
+            },
+            {
+              "program_key": "example_c",
+              "parsed_instruction_data": {
+                "instruction_name": "example_e",
+                "program_call_args": {
+                  "in_amount": 0,
+                  "maxOut": 12061
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

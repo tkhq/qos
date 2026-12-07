@@ -1,0 +1,53 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "activity": {
+        "kind": "EXPORT_WALLET_ACCOUNT"
+      },
+      "wallet_account": {
+        "path_indexes": [
+          8797555,
+          0,
+          3,
+          0
+        ],
+        "path_hardened": []
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "wallet_account": {
+        "path_indexes": [],
+        "path_hardened": []
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "kind": "unmatched"
+      },
+      "wallet_account": {
+        "path_indexes": [],
+        "path_hardened": []
+      }
+    },
+    "allow": false
+  }
+]

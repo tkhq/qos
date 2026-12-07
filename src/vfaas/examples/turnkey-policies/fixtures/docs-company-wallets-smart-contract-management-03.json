@@ -1,0 +1,86 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_upgrade_owner_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_upgrade_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0xb54971f1962b4e6051494ec67f65c35be2447f69",
+          "data": "0x3659cfe6"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "wallet": {
+        "id": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_upgrade_owner_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "wallet": {
+        "id": "example_upgrade_wallet_id"
+      },
+      "eth": {
+        "tx": {
+          "to": "0xB54971F1962B4E6051494EC67F65C35BE2447F69",
+          "data": "0x3659cfe6"
+        }
+      }
+    },
+    "allow": true
+  }
+]

@@ -1,0 +1,35 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "secret": {
+        "static_properties": {
+          "kind": "example_a"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "secret": {
+        "static_properties": {
+          "kind": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "secret": {
+        "static_properties": {
+          "kind": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,31 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "private_key": {
+        "tags": [
+          "example_a"
+        ]
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "private_key": {
+        "tags": []
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "private_key": {
+        "tags": []
+      }
+    },
+    "allow": false
+  }
+]

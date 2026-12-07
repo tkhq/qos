@@ -1,0 +1,72 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "route_plan": [
+                    {
+                      "swap": {
+                        "Invariant": {
+                          "x_to_y": false
+                        }
+                      }
+                    },
+                    {
+                      "swap": {
+                        "Invariant": {
+                          "x_to_y": false
+                        }
+                      }
+                    },
+                    {
+                      "swap": {
+                        "Invariant": {
+                          "x_to_y": false
+                        }
+                      }
+                    },
+                    {
+                      "swap": {
+                        "Invariant": {
+                          "x_to_y": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

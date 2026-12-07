@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
+        "params": {
+          "hash_function": "HASH_FUNCTION_NO_OP",
+          "encoding": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "hash_function": "unmatched",
+          "encoding": "unmatched"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "hash_function": "unmatched",
+          "encoding": "unmatched"
+        }
+      }
+    },
+    "allow": true
+  }
+]

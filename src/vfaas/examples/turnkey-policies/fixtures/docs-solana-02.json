@@ -1,0 +1,71 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_user_id"
+        }
+      ],
+      "wallet": {
+        "id": "example_wallet_id"
+      },
+      "solana": {
+        "tx": {
+          "version": "LEGACY",
+          "address_table_lookups": [],
+          "instructions": [
+            "unmatched"
+          ],
+          "program_keys": [],
+          "transfers": [
+            {
+              "from": "GFDGubVzG48kVpnhjUbwuBGkv3TiG5jTQ8ncVMHF7yCS",
+              "to": "9s8wxeQDDY9uF98LK4odNKM913LJTny6BGD8caRM8X4q",
+              "amount": 1
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "wallet": {
+        "id": "unmatched"
+      },
+      "solana": {
+        "tx": {
+          "version": "unmatched",
+          "address_table_lookups": [],
+          "instructions": [],
+          "program_keys": [],
+          "transfers": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "wallet": {
+        "id": "unmatched"
+      },
+      "solana": {
+        "tx": {
+          "version": "unmatched",
+          "address_table_lookups": [],
+          "instructions": [],
+          "program_keys": [],
+          "transfers": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

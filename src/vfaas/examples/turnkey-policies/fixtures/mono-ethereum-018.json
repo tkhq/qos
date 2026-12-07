@@ -1,0 +1,47 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "message": {
+            "random1": {
+              "random2": 203
+            }
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "message": {
+            "random1": {
+              "random2": 0
+            }
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "message": {
+            "random1": {
+              "random2": 0
+            }
+          }
+        }
+      }
+    },
+    "allow": false
+  }
+]

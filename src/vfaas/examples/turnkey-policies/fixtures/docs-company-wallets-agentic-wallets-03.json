@@ -1,0 +1,51 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_agent_user_id"
+        }
+      ],
+      "activity": {
+        "action": "SIGN"
+      },
+      "eth": {
+        "tx": {
+          "value": 500000000000000001
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "value": 0
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "action": "unmatched"
+      },
+      "eth": {
+        "tx": {
+          "value": 0
+        }
+      }
+    },
+    "allow": true
+  }
+]

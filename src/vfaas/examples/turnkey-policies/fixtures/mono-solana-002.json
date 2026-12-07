@@ -1,0 +1,93 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 4
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 0
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "program_call_args": {
+                  "test 2": 3
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

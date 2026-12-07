@@ -1,0 +1,50 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "resource": "SECRET",
+        "action": "EXPORT"
+      },
+      "secret": {
+        "id": "example_a",
+        "static_properties": {
+          "kind": "unmatched"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "secret": {
+        "id": "unmatched",
+        "static_properties": {
+          "kind": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "secret": {
+        "id": "unmatched",
+        "static_properties": {
+          "kind": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

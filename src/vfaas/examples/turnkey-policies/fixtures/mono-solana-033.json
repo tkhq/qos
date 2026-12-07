@@ -1,0 +1,63 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": [
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": [
+                192
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": [
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": []
+            },
+            {
+              "writable_indexes": []
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "address_table_lookups": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

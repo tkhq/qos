@@ -1,0 +1,47 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "activity": {
+        "params": {
+          "input_token": "example_b",
+          "input_amount": 0
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "activity": {
+        "params": {
+          "input_token": "unmatched",
+          "input_amount": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "activity": {
+        "params": {
+          "input_token": "unmatched",
+          "input_amount": 0
+        }
+      }
+    },
+    "allow": false
+  }
+]

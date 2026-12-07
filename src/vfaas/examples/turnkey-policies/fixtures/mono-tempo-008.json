@@ -1,0 +1,61 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "0xbb7d0cf1"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "unmatched"
+            },
+            {
+              "function_signature": "different-value"
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

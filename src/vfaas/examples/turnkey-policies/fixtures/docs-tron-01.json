@@ -1,0 +1,45 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "contract_address": "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+              "data": "a9059cbbd"
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": [
+            {
+              "contract_address": "different-value",
+              "data": "a9059cbbd"
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "tron": {
+        "tx": {
+          "contract": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

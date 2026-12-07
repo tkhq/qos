@@ -1,0 +1,51 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "tags": [
+            "example_security_tag_id"
+          ]
+        },
+        {
+          "tags": [
+            "example_ops_tag_id"
+          ]
+        },
+        {
+          "tags": [
+            "example_ops_tag_id"
+          ]
+        }
+      ],
+      "activity": {
+        "resource": "POLICY",
+        "action": "CREATE"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

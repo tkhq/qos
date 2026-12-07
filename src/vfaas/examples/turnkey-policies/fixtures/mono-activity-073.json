@@ -1,0 +1,27 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "credentials": [
+        {
+          "id": "example_a"
+        }
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "credentials": []
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "credentials": []
+    },
+    "allow": false
+  }
+]

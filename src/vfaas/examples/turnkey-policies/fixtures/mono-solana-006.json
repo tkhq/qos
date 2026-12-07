@@ -1,0 +1,93 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "example_a"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": [
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "unmatched"
+                }
+              }
+            },
+            {
+              "parsed_instruction_data": {
+                "named_accounts": {
+                  "Sending Address": "different-value"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "solana": {
+        "tx": {
+          "instructions": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

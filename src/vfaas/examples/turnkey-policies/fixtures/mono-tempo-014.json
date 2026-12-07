@@ -1,0 +1,69 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet_account": {
+        "address": "example_a"
+      },
+      "tempo": {
+        "tx": {
+          "calls": [
+            {
+              "input": "unmatched"
+            },
+            {
+              "input": "unmatched"
+            },
+            {
+              "input": "unmatched"
+            },
+            {
+              "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxexample-memberaaaaaaaaaaaaaaaaaaaaaaaaaaxxxxxxxxxxxxxxxxxxxxxxxxexample-memberaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        }
+      },
+      "wallet_memberships": [
+        {
+          "address": "example-memberaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "wallet_id": "example_b"
+        },
+        {
+          "address": "example-memberaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "wallet_id": "example_c"
+        }
+      ]
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet_account": {
+        "address": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      },
+      "wallet_memberships": []
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet_account": {
+        "address": "unmatched"
+      },
+      "tempo": {
+        "tx": {
+          "calls": []
+        }
+      },
+      "wallet_memberships": []
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,41 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "resource": "example_a",
+        "action": "example_b"
+      },
+      "credential": {
+        "type": "example_c"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "credential": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "resource": "unmatched",
+        "action": "unmatched"
+      },
+      "credential": {
+        "type": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]

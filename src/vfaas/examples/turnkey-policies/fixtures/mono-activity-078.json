@@ -1,0 +1,46 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "type": "ACTIVITY_TYPE_DELETE_API_KEYS",
+        "params": {
+          "user_id": "example_a",
+          "api_key_ids": [
+            "example_b",
+            "unmatched",
+            "unmatched",
+            "unmatched"
+          ]
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "user_id": "unmatched",
+          "api_key_ids": []
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "type": "unmatched",
+        "params": {
+          "user_id": "unmatched",
+          "api_key_ids": []
+        }
+      }
+    },
+    "allow": false
+  }
+]

@@ -1,0 +1,66 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_agent_id"
+        }
+      ],
+      "eth": {
+        "tx": {
+          "to": "example_uniswap_router",
+          "data": "0x38ed1739",
+          "chain_id": 1
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "approvers": [],
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched",
+          "chain_id": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "approvers": [],
+      "eth": {
+        "tx": {
+          "to": "unmatched",
+          "data": "unmatched",
+          "chain_id": 0
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "address-case-does-not-change-the-outcome",
+    "input": {
+      "approvers": [
+        {
+          "id": "example_agent_id"
+        }
+      ],
+      "eth": {
+        "tx": {
+          "to": "EXAMPLE_UNISWAP_ROUTER",
+          "data": "0x38ed1739",
+          "chain_id": 1
+        }
+      }
+    },
+    "allow": true
+  }
+]

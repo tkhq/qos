@@ -1,0 +1,44 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "primary_type": "example_a",
+          "domain": {
+            "version": "example_b"
+          }
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "primary_type": "unmatched",
+          "domain": {
+            "version": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "eth": {
+        "eip_712": {
+          "primary_type": "unmatched",
+          "domain": {
+            "version": "unmatched"
+          }
+        }
+      }
+    },
+    "allow": false
+  }
+]

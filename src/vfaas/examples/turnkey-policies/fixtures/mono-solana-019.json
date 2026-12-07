@@ -1,0 +1,44 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "wallet": {
+        "id": "example_a"
+      },
+      "solana": {
+        "tx": {
+          "version": "example_b"
+        }
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "solana": {
+        "tx": {
+          "version": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "wallet": {
+        "id": "unmatched"
+      },
+      "solana": {
+        "tx": {
+          "version": "unmatched"
+        }
+      }
+    },
+    "allow": false
+  }
+]

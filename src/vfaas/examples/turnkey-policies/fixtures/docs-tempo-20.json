@@ -1,0 +1,47 @@
+[
+  {
+    "name": "predicate-matches",
+    "input": {
+      "activity": {
+        "action": "SIGN",
+        "params": {
+          "type": "TRANSACTION_TYPE_TEMPO"
+        }
+      },
+      "wallet": {
+        "label": "tempo-production"
+      }
+    },
+    "allow": true
+  },
+  {
+    "name": "predicate-does-not-match",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "type": "unmatched"
+        }
+      },
+      "wallet": {
+        "label": "unmatched"
+      }
+    },
+    "allow": false
+  },
+  {
+    "name": "empty-collections-and-unmatched-fields",
+    "input": {
+      "activity": {
+        "action": "unmatched",
+        "params": {
+          "type": "unmatched"
+        }
+      },
+      "wallet": {
+        "label": "unmatched"
+      }
+    },
+    "allow": false
+  }
+]
