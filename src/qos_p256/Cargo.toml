@@ -22,6 +22,7 @@ serde = { workspace = true, features = ["alloc"] }
 sha2 = { workspace = true }
 getrandom = { workspace = true }
 p256 = { workspace = true, features = ["ecdh", "ecdsa", "std"] }
+ml-kem = { workspace = true }
 aes-gcm = { workspace = true }
 hmac = { workspace = true }
 hkdf = { workspace = true }

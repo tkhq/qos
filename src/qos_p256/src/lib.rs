@@ -27,6 +27,7 @@ pub const P256_SECRET_LEN: usize = 32;
 pub const MASTER_SEED_LEN: usize = 32;
 
 pub mod encrypt;
+pub mod hybrid;
 pub mod secret;
 pub mod sign;
 
