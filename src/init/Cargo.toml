@@ -2,7 +2,7 @@
 name = "init"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.97"
 publish = false
 
 [dependencies]
@@ -12,7 +12,7 @@ qos_aws = { path = "../qos_aws"}
 qos_system = { path = "../qos_system"}
 qos_core = { path = "../qos_core", default-features = false }
 qos_nsm = { path = "../qos_nsm", default-features = false }
-tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"], default-features = false }
+tokio = { version = "1.50.0", features = ["macros", "rt-multi-thread"], default-features = false }
 
 [[bin]]
 name = "init"
