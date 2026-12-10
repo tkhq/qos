@@ -1,0 +1,45 @@
+[package]
+name = "qos_key_set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Post-quantum keys for QOS: ML-DSA-87 signing and ML-KEM-1024 HPKE"
+repository = "https://github.com/tkhq/qos"
+keywords = ["quorumos", "ml-dsa", "ml-kem", "hpke", "post-quantum"]
+categories = ["cryptography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = { workspace = true }
+aws-lc-rs = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+hpke = { workspace = true }
+ml-kem = { workspace = true }
+qos_hex = { workspace = true }
+qos_json = { workspace = true }
+qos_p256 = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+sha3 = { workspace = true }
+shake = { workspace = true }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true, features = ["derive"] }
+
+[package.metadata.cargo-machete]
+# Listed only to turn on their zeroize features in ml-kem's and hpke's graph.
+ignored = ["aes-gcm", "sha3"]
+
+[dev-dependencies]
+qos_key_set = { path = ".", features = ["client", "test-vectors"] }
+serde_json = { workspace = true }
+
+[features]
+# Operator key holder, for qos_client
+client = []
+# Loads ML-KEM-1024 decapsulation keys from bytes, for known-answer and regression vectors only
+test-vectors = []
