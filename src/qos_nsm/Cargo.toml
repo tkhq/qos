@@ -28,7 +28,6 @@ p384 = { workspace = true }
 x509-cert = { workspace = true }
 
 [dev-dependencies]
-# 1.0.0 requires Rust edition 2024
 hex-literal = { workspace = true }
 
 [features]
