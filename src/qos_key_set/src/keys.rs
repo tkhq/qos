@@ -506,6 +506,15 @@ pub fn encrypt_to_attested_target(
 		return Err(Error::UserData);
 	}
 	let key = target.verify(&auth_key, ctx, manifest_hash)?;
-	let aad = [manifest_hash.as_slice(), id.to_string().as_bytes()].concat();
-	key.encrypt(&aad, plaintext)
+	key.encrypt(&target_aad(manifest_hash, &id), plaintext)
+}
+
+/// The AAD of a one-time target that `auth_key_id` signs for
+/// `manifest_hash`: `manifest_hash ‖ auth key id`.
+#[must_use]
+pub fn target_aad(
+	manifest_hash: &[u8; 32],
+	auth_key_id: &EphemeralKeyId,
+) -> Vec<u8> {
+	[manifest_hash.as_slice(), auth_key_id.to_string().as_bytes()].concat()
 }

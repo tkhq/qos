@@ -2,6 +2,49 @@
 
 Boot new QOS nodes without manually submitting Quorum Key shares to new nodes. Instead, a new QOS node should be able to receive a Quorum Key from another, already provisioned node after passing the cryptographic attestation check. The new QOS nodes must be in the same namespace as the ones they are requesting the Quorum Key from.
 
+## Transports
+
+The New Manifest's `key_forward_transport` selects how the Quorum Key is
+encrypted (see [Boot Standard](boot_standard.md#transports) for both values
+and the ephemeral keys a boot commits to). A manifest before v3 means
+`QOS-HPKE-P256-EPH-P256`, and the routine below runs as written.
+
+A key forward needs the same `key_forward_transport` on both nodes: the
+Original Node refuses a New Manifest whose value differs from its Local
+Manifest's (`KeyForwardTransportMismatch`). The first node on a manifest that
+changes `key_forward_transport` therefore boots standard.
+
+With `key_forward_transport = QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87` (v3
+manifests only):
+
+* In step 2 the New Node also makes a one-time ML-KEM-1024 target for
+  `qos/key-forward/v1`, bound to the New Manifest hash and signed by its setup
+  ephemeral auth key. It keeps the target's private key in memory only.
+  It answers with `BootKeyForwardAuthResponse`, which carries the auth key
+  JWK in `ephemeral_auth_key` and the signed target in `target`.
+* In step 3 the Client sends `ExportKeyToTargetRequest`, which carries the
+  same `ephemeral_auth_key` and `target`. With `qos_client`, pass `--ephemeral-auth-key-path` and
+  `--key-forward-target-path` to both `boot-key-fwd` and `export-key`.
+* In step 4 the Original Node checks the v2 setup commitment in PCR16. Before
+  it encrypts, it makes the sender checks: the attested auth key id is the id
+  of `ephemeral_auth_key` (`KeyForwardAuthKeyMismatch`), the auth key signed
+  the target (`InvalidKeyForwardTargetSignature`), and the target is for
+  `qos/key-forward/v1` and the New Manifest hash
+  (`KeyForwardTargetMismatch`). It then seals the Quorum Key seed to the
+  target with `aad = manifest hash ‖ auth key id`. `encrypted_quorum_key` holds
+  the envelope's JSON.
+* The signature type follows `namespace.quorum_key`. An ML-DSA-87 quorum key
+  signs `encrypted_quorum_key` under `qos/key-forward-auth/v1`, and
+  `signature` holds the JWS. A legacy P-256 quorum key signs it with
+  `qos_p256`; for a v3 New Manifest, `signature` holds the 130-byte P-256
+  quorum public key followed by that signature.
+* In step 6 the New Node verifies the signature before it opens anything: an
+  ML-DSA-87 signature with the quorum key from its own key table, and a P-256
+  signature with the public key carried in `signature`, once it checks that
+  this key's id is `namespace.quorum_key` (`WrongQuorumKey` otherwise). It
+  then opens the envelope with the one-time target, which then opens nothing
+  else, and checks that the seed derives `namespace.quorum_key`.
+
 ## New terms
 
 * **New Node**: The un-provisioned node, requesting a Quorum Key.
@@ -9,7 +52,7 @@ Boot new QOS nodes without manually submitting Quorum Key shares to new nodes. I
 * **Client**: An entity that can make arbitrary requests to QOS nodes. For the sake of having a concrete mental model in the below descriptions, we can think of the client as a script that takes as inputs a manifest and the IP address of the New Node + Original Node, and makes the necessary requests to complete the key forwarding process.
 * **New Manifest**: The manifest used to boot the New Node.
 * **Local Manifest**: The manifest used to boot the Original Node. It is local relative to the Original Node.
-* **Setup Ephemeral Key**: The New Node key used as the encryption target for the forwarded Quorum Key. Setup attestations commit this key and the New Manifest hash in PCR16.
+* **Setup Ephemeral Key**: The New Node key used as the encryption target for the forwarded Quorum Key, or that signs its one-time target (see Transports). Setup attestations commit this key and the New Manifest hash in PCR16.
 * **Live Ephemeral Key**: The New Node key installed after key injection. Live/app attestations commit this key and the New Manifest hash in PCR17.
 
 ## Other relevant terms

@@ -1,11 +1,15 @@
 //! Quorum protocol state machine
-use qos_nsm::NsmProvider;
-use qos_p256::P256Pair;
-
 use super::{
-	error::ProtocolError, msg::ProtocolMsg, services::provision::SecretBuilder,
+	error::ProtocolError,
+	msg::ProtocolMsg,
+	services::{
+		boot::EphemeralBootKeys,
+		provision::{SecretBuilder, ShareTargets},
+	},
 };
 use crate::handles::Handles;
+use qos_key_set::OneTimeKey;
+use qos_nsm::NsmProvider;
 
 /// Enclave phase
 #[derive(
@@ -73,6 +77,30 @@ impl ProtocolRoute {
 		// ignore transitions in special cases
 		if let Some(Ok(ProtocolMsg::ProvisionResponse { reconstructed })) = resp
 			&& !reconstructed
+		{
+			return resp;
+		}
+		// A share post that opened no share leaves the boot waiting for
+		// shares, so an honest holder can still fetch a new target.
+		if let ProtocolMsg::SharePostRequest { .. }
+		| ProtocolMsg::SharePostAuthRequest { .. } = msg
+			&& let Some(Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::NotShareSetMember
+				| ProtocolError::NoShareTarget
+				| ProtocolError::ShareTargetExpired
+				| ProtocolError::DecryptionFailed
+				| ProtocolError::ShareHolderUnauthenticated
+				| ProtocolError::NoShareTargets,
+			))) = resp
+		{
+			return resp;
+		}
+		// A provision request for a boot that takes shares at one-time
+		// targets leaves the boot waiting for shares.
+		if let ProtocolMsg::ProvisionRequest { .. } = msg
+			&& let Some(Err(ProtocolMsg::ProtocolErrorResponse(
+				ProtocolError::ShareTransportNotP256,
+			))) = resp
 		{
 			return resp;
 		}
@@ -151,6 +179,22 @@ impl ProtocolRoute {
 		)
 	}
 
+	pub fn share_target(current_phase: ProtocolPhase) -> Self {
+		ProtocolRoute::new(
+			Box::new(handlers::share_target),
+			current_phase,
+			current_phase,
+		)
+	}
+
+	pub fn share_post(_current_phase: ProtocolPhase) -> Self {
+		ProtocolRoute::new(
+			Box::new(handlers::share_post),
+			ProtocolPhase::QuorumKeyProvisioned,
+			ProtocolPhase::UnrecoverableError,
+		)
+	}
+
 	pub fn provision(_current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::provision),
@@ -189,7 +233,10 @@ pub(crate) struct ProtocolState {
 	pub provisioner: SecretBuilder,
 	pub attestor: Box<dyn NsmProvider>,
 	pub handles: Handles,
-	pending_live_ephemeral_key: Option<P256Pair>,
+	pub share_targets: Option<ShareTargets>,
+	/// The one-time key-forward target's key and the AAD its envelope binds.
+	pub key_forward_target: Option<(OneTimeKey, Vec<u8>)>,
+	pending_live_ephemeral_keys: Option<EphemeralBootKeys>,
 	phase: ProtocolPhase,
 }
 
@@ -213,7 +260,9 @@ impl ProtocolState {
 		Self {
 			attestor,
 			provisioner,
-			pending_live_ephemeral_key: None,
+			share_targets: None,
+			key_forward_target: None,
+			pending_live_ephemeral_keys: None,
 			phase: init_phase,
 			handles,
 		}
@@ -223,14 +272,28 @@ impl ProtocolState {
 		self.phase
 	}
 
-	pub(crate) fn set_pending_live_ephemeral_key(&mut self, key: P256Pair) {
-		self.pending_live_ephemeral_key = Some(key);
+	pub(crate) fn set_pending_live_ephemeral_keys(
+		&mut self,
+		keys: EphemeralBootKeys,
+	) {
+		self.pending_live_ephemeral_keys = Some(keys);
 	}
 
-	pub(crate) fn take_pending_live_ephemeral_key(
+	#[cfg(test)]
+	pub(crate) fn set_pending_live_ephemeral_key(
 		&mut self,
-	) -> Result<P256Pair, ProtocolError> {
-		self.pending_live_ephemeral_key
+		key: qos_p256::P256Pair,
+	) {
+		self.set_pending_live_ephemeral_keys(EphemeralBootKeys {
+			p256: Some(key),
+			auth: None,
+		});
+	}
+
+	pub(crate) fn take_pending_live_ephemeral_keys(
+		&mut self,
+	) -> Result<EphemeralBootKeys, ProtocolError> {
+		self.pending_live_ephemeral_keys
 			.take()
 			.ok_or(ProtocolError::MissingLiveEphemeralKey)
 	}
@@ -291,6 +354,8 @@ impl ProtocolState {
 					ProtocolRoute::manifest_envelope(self.phase),
 					// phase specific routes
 					ProtocolRoute::provision(self.phase),
+					ProtocolRoute::share_target(self.phase),
+					ProtocolRoute::share_post(self.phase),
 				]
 			}
 			ProtocolPhase::QuorumKeyProvisioned => {
@@ -369,7 +434,7 @@ impl ProtocolState {
 mod handlers {
 	use super::ProtocolRouteResponse;
 	use crate::protocol::{
-		ProtocolState,
+		ProtocolError, ProtocolState,
 		msg::ProtocolMsg,
 		services::{
 			attestation, boot, genesis, key, key::EncryptedQuorumKey, provision,
@@ -438,6 +503,57 @@ mod handlers {
 		}
 	}
 
+	pub(super) fn share_target(
+		req: &ProtocolMsg,
+		state: &mut ProtocolState,
+	) -> ProtocolRouteResponse {
+		if let ProtocolMsg::ShareTargetRequest { member } = req {
+			let result = provision::share_target(member, state)
+				.map(|(nsm_response, ephemeral_auth_key, target)| {
+					ProtocolMsg::ShareTargetResponse {
+						nsm_response,
+						ephemeral_auth_key,
+						target,
+					}
+				})
+				.map_err(ProtocolMsg::ProtocolErrorResponse);
+
+			Some(result)
+		} else {
+			None
+		}
+	}
+
+	pub(super) fn share_post(
+		req: &ProtocolMsg,
+		state: &mut ProtocolState,
+	) -> ProtocolRouteResponse {
+		match req {
+			ProtocolMsg::SharePostRequest { .. } => {
+				Some(Err(ProtocolMsg::ProtocolErrorResponse(
+					ProtocolError::ShareHolderUnauthenticated,
+				)))
+			}
+			ProtocolMsg::SharePostAuthRequest {
+				member,
+				envelope,
+				member_key,
+				signature,
+			} => {
+				let post =
+					provision::SharePost { envelope, member_key, signature };
+				let result = provision::post_share(member, &post, state)
+					.map(|reconstructed| ProtocolMsg::ProvisionResponse {
+						reconstructed,
+					})
+					.map_err(ProtocolMsg::ProtocolErrorResponse);
+
+				Some(result)
+			}
+			_ => None,
+		}
+	}
+
 	/// Handle `ProtocolMsg::BootStandardRequest`.
 	pub(super) fn boot_standard(
 		req: &ProtocolMsg,
@@ -455,9 +571,17 @@ mod handlers {
 		};
 
 		let result = boot::boot_standard(state, manifest_envelope, pivot)
-			.map(|nsm_response| ProtocolMsg::BootStandardResponse {
-				nsm_response,
-			})
+			.map(
+				|(nsm_response, ephemeral_auth_key)| match ephemeral_auth_key {
+					Some(ephemeral_auth_key) => {
+						ProtocolMsg::BootStandardAuthResponse {
+							nsm_response,
+							ephemeral_auth_key,
+						}
+					}
+					None => ProtocolMsg::BootStandardResponse { nsm_response },
+				},
+			)
 			.map_err(ProtocolMsg::ProtocolErrorResponse);
 
 		Some(result)
@@ -489,13 +613,21 @@ mod handlers {
 	) -> ProtocolRouteResponse {
 		if let ProtocolMsg::LiveAttestationDocRequest = req {
 			let result = attestation::live_attestation_doc(state)
-				.map(|nsm_response| ProtocolMsg::LiveAttestationDocResponse {
-					nsm_response,
-					manifest_envelope: state
-						.handles
-						.get_manifest_envelope()
-						.ok()
-						.map(Box::new),
+				.map(|(nsm_response, ephemeral_auth_key, manifest_envelope)| {
+					let manifest_envelope = Some(Box::new(manifest_envelope));
+					match ephemeral_auth_key {
+						Some(ephemeral_auth_key) => {
+							ProtocolMsg::LiveAttestationDocAuthResponse {
+								nsm_response,
+								ephemeral_auth_key,
+								manifest_envelope,
+							}
+						}
+						None => ProtocolMsg::LiveAttestationDocResponse {
+							nsm_response,
+							manifest_envelope,
+						},
+					}
 				})
 				.map_err(ProtocolMsg::ProtocolErrorResponse);
 
@@ -513,8 +645,19 @@ mod handlers {
 			req
 		{
 			let result = key::boot_key_forward(state, manifest_envelope, pivot)
-				.map(|nsm_response| ProtocolMsg::BootKeyForwardResponse {
-					nsm_response,
+				.map(|(nsm_response, ephemeral_auth_key, target)| {
+					match ephemeral_auth_key {
+						Some(ephemeral_auth_key) => {
+							ProtocolMsg::BootKeyForwardAuthResponse {
+								nsm_response,
+								ephemeral_auth_key,
+								target,
+							}
+						}
+						None => {
+							ProtocolMsg::BootKeyForwardResponse { nsm_response }
+						}
+					}
 				})
 				.map_err(ProtocolMsg::ProtocolErrorResponse);
 
@@ -528,30 +671,40 @@ mod handlers {
 		req: &ProtocolMsg,
 		state: &mut ProtocolState,
 	) -> ProtocolRouteResponse {
-		if let ProtocolMsg::ExportKeyRequest {
+		let (
 			manifest_envelope,
 			cose_sign1_attestation_doc,
-		} = req
-		{
-			let result = key::export_key(
-				state,
+			auth_key_and_target,
+		) = match req {
+			ProtocolMsg::ExportKeyRequest {
 				manifest_envelope,
 				cose_sign1_attestation_doc,
-			)
-			.map(|key| {
-				let EncryptedQuorumKey { encrypted_quorum_key, signature } =
-					key;
-				ProtocolMsg::ExportKeyResponse {
-					encrypted_quorum_key,
-					signature,
-				}
-			})
-			.map_err(ProtocolMsg::ProtocolErrorResponse);
+			} => (manifest_envelope, cose_sign1_attestation_doc, None),
+			ProtocolMsg::ExportKeyToTargetRequest {
+				manifest_envelope,
+				cose_sign1_attestation_doc,
+				ephemeral_auth_key,
+				target,
+			} => (
+				manifest_envelope,
+				cose_sign1_attestation_doc,
+				Some((ephemeral_auth_key.as_str(), target.as_str())),
+			),
+			_ => return None,
+		};
+		let result = key::export_key(
+			state,
+			manifest_envelope,
+			cose_sign1_attestation_doc,
+			auth_key_and_target,
+		)
+		.map(|key| {
+			let EncryptedQuorumKey { encrypted_quorum_key, signature } = key;
+			ProtocolMsg::ExportKeyResponse { encrypted_quorum_key, signature }
+		})
+		.map_err(ProtocolMsg::ProtocolErrorResponse);
 
-			Some(result)
-		} else {
-			None
-		}
+		Some(result)
 	}
 
 	pub(super) fn inject_key(

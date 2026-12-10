@@ -20,15 +20,16 @@ qos_hex = { workspace = true }
 qos_p256 = { workspace = true }
 qos_nsm = { workspace = true, default-features = false }
 qos_json = { workspace = true }
+qos_key_set = { path = "../qos_key_set", version = "0.17.0", features = ["client"] }
 
 # Third party
 ureq = { workspace = true }
 aws-nitro-enclaves-nsm-api = { workspace = true }
 borsh = { workspace = true}
-getrandom = { workspace = true, optional = true }
+getrandom = { workspace = true }
 zeroize = { workspace = true, features = ["alloc"] }
 rpassword = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 
 # yubikey 0.8 is built on the RustCrypto 0.13 line and takes these types in
 # its API, so the smartcard code keeps its own copies until yubikey 0.9.
@@ -46,4 +47,4 @@ qos_p256 = { workspace = true, features = ["mock"] }
 
 [features]
 default = ["smartcard"]
-smartcard = ["der_v07", "getrandom", "p256_v013", "x509_cert_v02", "yubikey"]
+smartcard = ["der_v07", "p256_v013", "x509_cert_v02", "yubikey"]

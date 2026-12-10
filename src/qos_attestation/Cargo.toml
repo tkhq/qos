@@ -26,6 +26,7 @@ tokio = { workspace = true, features = ["rt", "time"], default-features = false,
 [dev-dependencies]
 aws-nitro-enclaves-cose = { workspace = true }
 p384 = { workspace = true }
+qos_key_set = { path = "../qos_key_set" }
 qos_nsm = { workspace = true, features = ["mock"], default-features = false }
 serde_bytes = { workspace = true }
 sha2 = { workspace = true }

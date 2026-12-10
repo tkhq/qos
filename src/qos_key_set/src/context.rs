@@ -96,6 +96,10 @@ context_traits!(EncryptContext, EncryptionRole);
 /// Operator auth key signature on a manifest.
 pub const MANIFEST_APPROVAL: SignContext<Operator> =
 	SignContext::qos("qos/manifest-approval/v1");
+/// Share-set member signature binding a posted share envelope to the
+/// manifest and the one-time target it was encrypted to.
+pub const SHARE_POST_AUTH: SignContext<Operator> =
+	SignContext::qos("qos/share-post-auth/v1");
 /// Quorum key signature on a key-forward envelope.
 pub const KEY_FORWARD_AUTH: SignContext<Quorum> =
 	SignContext::qos("qos/key-forward-auth/v1");
@@ -123,6 +127,7 @@ const fn is_qos_label(label: &str) -> bool {
 
 const _: () = assert!(
 	is_qos_label(MANIFEST_APPROVAL.label)
+		&& is_qos_label(SHARE_POST_AUTH.label)
 		&& is_qos_label(KEY_FORWARD_AUTH.label)
 		&& is_qos_label(KEY_FORWARD.label)
 		&& is_qos_label(SHARE_POST.label)

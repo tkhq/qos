@@ -205,8 +205,8 @@ impl HostServer {
 			let manifest = m.clone().manifest();
 			serde_json::to_string(&EnclaveVitalStats {
 				phase,
-				namespace: manifest.namespace().name.clone(),
-				nonce: manifest.namespace().nonce,
+				namespace: manifest.namespace_name().to_string(),
+				nonce: manifest.namespace_nonce(),
 				pivot_hash: *manifest.pivot_hash(),
 				pcr0: manifest.enclave().pcr0.clone(),
 				pivot_args: manifest.args().to_vec(),
@@ -266,13 +266,13 @@ impl HostServer {
 async fn get_eph_key_from_attestation_doc(
 	enclave_client: &SocketClient,
 ) -> Option<String> {
-	use ProtocolMsg::LiveAttestationDocResponse;
-
 	let req = ProtocolMsg::LiveAttestationDocRequest.to_json_wire().ok()?;
 	let resp_bytes = enclave_client.call(&req).await.ok()?;
 	let resp = ProtocolMsg::from_wire_any(&resp_bytes).ok()?;
 
-	let LiveAttestationDocResponse { nsm_response, .. } = resp else {
+	let (ProtocolMsg::LiveAttestationDocResponse { nsm_response, .. }
+	| ProtocolMsg::LiveAttestationDocAuthResponse { nsm_response, .. }) = resp
+	else {
 		return None;
 	};
 

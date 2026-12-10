@@ -59,6 +59,12 @@ impl P256Public {
 	}
 }
 
+impl From<qos_p256::P256Public> for P256Public {
+	fn from(key: qos_p256::P256Public) -> Self {
+		Self::new(key)
+	}
+}
+
 impl fmt::Debug for P256Public {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("P256Public").field(&self.id).finish()

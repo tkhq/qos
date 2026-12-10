@@ -200,6 +200,66 @@ pub enum ProtocolError {
 	/// Genesis messages are only supported on the canonical JSON wire
 	/// encoding; legacy Borsh genesis is not supported.
 	LegacyGenesisNotSupported,
+	/// A v3 manifest envelope's key table is not canonical or does not hold
+	/// exactly the keys its manifest names.
+	InvalidKeyTable,
+	/// A v3 manifest approval does not verify under the member's key.
+	InvalidManifestApprovalSignature,
+	/// The share-set member holds no unused share-post target.
+	NoShareTarget,
+	/// The share-post target expired before a share was posted to it.
+	ShareTargetExpired,
+	/// The flow reads P-256 manifest fields, which a v3 manifest does not
+	/// have.
+	ManifestV3NotSupported,
+	/// The operating system random generator failed to make an ephemeral
+	/// seed.
+	FailedToGenerateEphemeralSeed,
+	/// The ephemeral auth key seed file is missing or is not an
+	/// `eph-seed-v1` file.
+	FailedToGetEphemeralAuthKey,
+	/// The boot issues no share-post targets: its manifest's
+	/// `share_post_transport` is not `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`.
+	NoShareTargets,
+	/// The share-set member's share already opened; a member posts one share.
+	SharePosted,
+	/// The two manifests of a key forward have different
+	/// `key_forward_transport` values.
+	KeyForwardTransportMismatch,
+	/// An ML-KEM-1024 key forward request lacks the ephemeral auth key or the
+	/// one-time target.
+	MissingKeyForwardTarget,
+	/// The ephemeral auth key of a key forward request is not a JWK of the
+	/// key whose id the attestation document holds.
+	KeyForwardAuthKeyMismatch,
+	/// The one-time key-forward target is not signed by the attested
+	/// ephemeral auth key.
+	InvalidKeyForwardTargetSignature,
+	/// The one-time key-forward target is malformed, or is for another
+	/// context or manifest hash.
+	KeyForwardTargetMismatch,
+	/// The enclave holds no unused key-forward target.
+	NoKeyForwardTarget,
+	/// A `ProvisionRequest` reached a boot whose `share_post_transport` is
+	/// not `QOS-HPKE-P256-EPH-P256`.
+	ShareTransportNotP256,
+	/// Deriving, signing or encrypting with a post-quantum key set key failed,
+	/// as when the operating system random generator fails.
+	KeySetCrypto,
+	/// A share post is not signed by the share-set member's key over the
+	/// manifest hash, the member's open target and the envelope.
+	ShareHolderUnauthenticated,
+	/// A v3 manifest set threshold is zero or exceeds the members.
+	InvalidManifestSetThreshold,
+	/// A v3 share set threshold is zero or exceeds the distinct members its
+	/// share post transport accepts shares from.
+	InvalidShareSetThreshold,
+	/// A v3 manifest sets pivot environment variables, which the enclave does
+	/// not pass to the pivot.
+	PivotEnvNotSupported,
+	/// The manifest has a client bridge but the enclave is built without
+	/// egress support.
+	EgressNotSupported,
 }
 
 impl From<std::io::Error> for ProtocolError {
@@ -409,6 +469,92 @@ impl std::fmt::Display for ProtocolError {
 					"genesis messages are only supported on the JSON wire encoding"
 				)
 			}
+			Self::InvalidKeyTable => write!(
+				f,
+				"key table is not a sorted canonical array of exactly the keys the manifest names"
+			),
+			Self::InvalidManifestApprovalSignature => {
+				write!(f, "manifest approval signature does not verify")
+			}
+			Self::NoShareTarget => write!(
+				f,
+				"share-set member holds no unused share-post target; fetch a new target"
+			),
+			Self::ShareTargetExpired => {
+				write!(f, "share-post target expired; fetch a new target")
+			}
+			Self::ShareTransportNotP256 => write!(
+				f,
+				"this boot takes shares at one-time targets; post shares with a SharePostAuthRequest"
+			),
+			Self::ManifestV3NotSupported => write!(
+				f,
+				"this flow does not accept a v3 manifest; use a v0, v1 or v2 manifest"
+			),
+			Self::FailedToGenerateEphemeralSeed => write!(
+				f,
+				"operating system random generator failed to make an ephemeral seed"
+			),
+			Self::FailedToGetEphemeralAuthKey => write!(
+				f,
+				"ephemeral auth key seed file is missing or is not an eph-seed-v1 file"
+			),
+			Self::NoShareTargets => write!(
+				f,
+				"this boot takes no share posts; post shares with a ProvisionRequest"
+			),
+			Self::SharePosted => {
+				write!(f, "this share-set member's share was already posted")
+			}
+			Self::KeyForwardTransportMismatch => write!(
+				f,
+				"the new manifest's key_forward_transport differs from this enclave's; boot the new node standard"
+			),
+			Self::MissingKeyForwardTarget => write!(
+				f,
+				"key forward request lacks the ephemeral auth key or target from the boot key forward response"
+			),
+			Self::KeyForwardAuthKeyMismatch => write!(
+				f,
+				"ephemeral auth key does not match the id in the attestation document"
+			),
+			Self::InvalidKeyForwardTargetSignature => write!(
+				f,
+				"key-forward target signature does not verify under the attested ephemeral auth key"
+			),
+			Self::KeyForwardTargetMismatch => write!(
+				f,
+				"key-forward target is malformed or is for another context or manifest hash"
+			),
+			Self::NoKeyForwardTarget => {
+				write!(f, "this enclave holds no unused key-forward target")
+			}
+			Self::KeySetCrypto => {
+				write!(
+					f,
+					"post-quantum key derivation, signing or encryption failed"
+				)
+			}
+			Self::ShareHolderUnauthenticated => write!(
+				f,
+				"share post lacks a valid share-set member signature over the manifest hash, target and envelope"
+			),
+			Self::InvalidManifestSetThreshold => write!(
+				f,
+				"manifest set threshold must be at least 1 and at most the number of members"
+			),
+			Self::InvalidShareSetThreshold => write!(
+				f,
+				"share set threshold must be at least 1 and at most the number of distinct members the share post transport accepts"
+			),
+			Self::PivotEnvNotSupported => write!(
+				f,
+				"v3 manifest pivot env is not supported; remove pivot.env"
+			),
+			Self::EgressNotSupported => write!(
+				f,
+				"manifest has a client bridge but this enclave is built without egress support"
+			),
 		}
 	}
 }

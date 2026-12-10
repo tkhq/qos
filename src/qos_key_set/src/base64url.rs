@@ -5,7 +5,7 @@
 
 use crate::Error;
 use core::fmt;
-use serde::{Deserializer, de};
+use serde::{Deserializer, Serializer, de};
 
 /// Encode bytes as base64url without padding.
 #[must_use]
@@ -97,6 +97,18 @@ pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
 		_ => return Err(Error::Base64Url),
 	}
 	Ok(out)
+}
+
+/// Serialize bytes as a base64url string.
+///
+/// # Errors
+///
+/// Returns the serializer's error.
+pub fn serialize<S: Serializer>(
+	bytes: &[u8],
+	serializer: S,
+) -> Result<S::Ok, S::Error> {
+	serializer.serialize_str(&encode(bytes))
 }
 
 /// Deserialize bytes from a strict base64url string.

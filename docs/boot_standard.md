@@ -48,6 +48,9 @@ or no source node exists:
   requires re-provisioning by the Share Set.
 * PCR3 changes, i.e. a new host IAM role or AWS account (`DifferentPcr3`).
 * Namespace name changes (`DifferentNamespaceName`).
+* `key_forward_transport` changes (`KeyForwardTransportMismatch`): a key
+  forward needs the same transport on both nodes, so the first node on a
+  manifest that changes it boots standard.
 * A manifest nonce lower than the source node's, or an equal nonce with a
   different manifest hash (`LowNonce`, `DifferentManifest`). A rollback can only
   be key-forwarded from a source node whose own nonce is low enough.
@@ -60,6 +63,61 @@ or no source node exists:
   treat any breaking change to `ProtocolMsg`, manifest encoding, or attestation
   verification as a potential Boot Standard event and verify Key Forward
   across the version boundary.
+
+## Transports
+
+A v3 manifest names how secrets reach the Node in two fields. A manifest of an
+older version has neither field and means `QOS-HPKE-P256-EPH-P256` for both.
+
+* `share_post_transport`: how a Share Holder posts a share (this document).
+* `key_forward_transport`: how a source node forwards the Quorum Key
+  ([Key Forward](key_forward.md)).
+
+| Value | Sender encrypts to | Ephemeral key the boot commits to |
+|---|---|---|
+| `QOS-HPKE-P256-EPH-P256` | The P-256 setup Ephemeral Key, with the `qos_p256` envelope | The P-256 Ephemeral Key |
+| `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87` | A one-time ML-KEM-1024 target signed by the ML-DSA-87 setup ephemeral auth key | The ML-DSA-87 ephemeral auth key |
+
+The two fields together decide which ephemeral keys the boot makes and commits
+to:
+
+* Both `QOS-HPKE-P256-EPH-P256`: a P-256 Ephemeral Key only. The `public_key`
+  field and the PCR16 and PCR17 commitments are the same as before v3.
+* Both `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`: an ML-DSA-87 ephemeral auth key
+  only. `public_key` holds its key id (53 bytes of text).
+* One of each: both keys. `public_key` holds the 130-byte P-256 public key
+  followed by the auth key id.
+
+When the boot makes an auth key, PCR16 and PCR17 use the v2 commitment domains
+(`qos-setup-manifest-pcr-commitment-v2`, `qos-live-manifest-pcr-commitment-v2`),
+and every response that carries an attestation document also carries the auth
+key JWK in `ephemeral_auth_key`. Only the JSON wire carries the new fields.
+
+With `share_post_transport = QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`, steps 4 to
+6 below change: each Share Holder sends a `ShareTargetRequest` and gets back
+the setup attestation document, the auth key and a one-time target for
+`qos/share-post/v1` signed by the auth key. The Share Holder makes the sender
+checks (the attested `public_key` is the id of the auth key, `user_data` is the
+manifest hash, the target's signature, context and manifest hash are right),
+then posts the share with a `SharePostAuthRequest`. The post carries the
+Share Holder's Share Set key and its signature over the manifest hash and the
+SHA-256 digests of the target and the envelope: an ML-DSA-87 key signs for
+`qos/share-post-auth/v1`, a P-256 key signs with `qos_p256`. The Node checks
+the key and the signature before it touches the target, and refuses the
+unsigned `SharePostRequest` (`ShareHolderUnauthenticated`). A
+`ShareTargetRequest` returns the member's open target until it expires. Each
+target opens one share and expires 15 minutes after it is issued. A share post
+that opens no share (`NotShareSetMember`, `NoShareTarget`,
+`ShareTargetExpired`, `DecryptionFailed`, `ShareHolderUnauthenticated`,
+`NoShareTargets`) leaves the Node waiting for shares, so the Share Holder can
+fetch a new target. Shares stay stored as before; only their transport
+changes.
+
+With a v3 manifest and `share_post_transport = QOS-HPKE-P256-EPH-P256`, steps
+4 to 6 run as below. The approval's P-256 key must be the key id of a Share
+Set member (with its alias), the Node does not record the approval, since a v3
+envelope holds no Share Set approvals, and the rebuilt seed must derive
+`namespace.quorum_key` of either type.
 
 ## New terms
 

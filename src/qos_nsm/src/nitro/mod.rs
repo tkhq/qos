@@ -69,6 +69,10 @@ const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-live-manifest-pcr-commitment-v1";
 const MANIFEST_ONLY_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-manifest-pcr-commitment-v1";
+const SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN_V2: &str =
+	"qos-setup-manifest-pcr-commitment-v2";
+const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN_V2: &str =
+	"qos-live-manifest-pcr-commitment-v2";
 
 mod private {
 	pub trait Sealed {}
@@ -103,6 +107,30 @@ impl private::Sealed for Live {}
 impl ManifestCommitmentKind for Live {
 	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
+}
+
+/// Setup key commitment for a boot that commits to an ML-DSA-87 ephemeral
+/// auth key: the committed value holds the auth key id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetupV2;
+
+impl private::Sealed for SetupV2 {}
+
+impl ManifestCommitmentKind for SetupV2 {
+	const PCR_INDEX: u16 = SETUP_MANIFEST_COMMITMENT_PCR_INDEX;
+	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
+}
+
+/// Live key commitment for a boot that commits to an ML-DSA-87 ephemeral
+/// auth key: the committed value holds the auth key id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveV2;
+
+impl private::Sealed for LiveV2 {}
+
+impl ManifestCommitmentKind for LiveV2 {
+	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
+	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
 }
 
 /// Commitment to only the manifest.

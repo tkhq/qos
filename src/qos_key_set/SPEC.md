@@ -454,6 +454,7 @@ A context is a text label that binds a signature or an envelope to one purpose. 
 | Context | Used by |
 |---|---|
 | `qos/manifest-approval/v1` | Operator auth key signature |
+| `qos/share-post-auth/v1` | Share Set member signature on a share post |
 | `qos/key-forward-auth/v1` | Quorum Key signature on a key-forward envelope |
 | `qos/encryption-target/v1` | Ephemeral or Operator auth key signature on a target |
 | `qos/key-forward/v1` | Encryption to a one-time target |

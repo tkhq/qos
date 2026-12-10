@@ -51,7 +51,7 @@ pub use keys::OperatorKeys;
 pub use keys::{
 	EncryptionKey, EphemeralKeys, OneTimeKey, QuorumKeys, SignedTarget,
 	VerifyingKey, attested_ephemeral, encrypt_to_attested_target, operator_key,
-	quorum_key,
+	quorum_key, target_aad,
 };
 pub use signature::Signature;
 
