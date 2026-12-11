@@ -14,14 +14,14 @@ use std::{
 use integration::{
 	LOCAL_HOST, QOS_CLIENT_PATH,
 	hosted_enclave::{
-		HostedEnclave, ShareHolder, approve, fresh_dir, ml_dsa_quorum_key,
-		operator, p256_quorum_key_id, v3_manifest,
+		HostedEnclave, PIVOT, ShareHolder, approve, fresh_dir,
+		ml_dsa_quorum_key, operator, p256_quorum_key_id, v3_manifest,
 	},
 };
 use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::{ProtocolMsg, ProtocolMsgEncoding},
-	services::boot::{RestartPolicy, Transport, VersionedManifestEnvelope},
+	services::boot::{Transport, VersionedManifestEnvelope},
 };
 use qos_key_set::{
 	EphemeralKeys, base64url,
@@ -36,7 +36,6 @@ use qos_nsm::{
 };
 
 const QUORUM_SEED: [u8; 32] = [9; 32];
-const PIVOT: &[u8] = b"key forward pivot";
 const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
 
 fn other_auth_key() -> EphemeralKeys {
@@ -81,8 +80,6 @@ fn envelope(
 	let manifest = v3_manifest(
 		quorum_key,
 		nonce,
-		PIVOT,
-		RestartPolicy::Always,
 		(2..=3)
 			.map(|byte| AnyKeyId::MlDsa87(operator(byte).auth_key().id()))
 			.collect(),

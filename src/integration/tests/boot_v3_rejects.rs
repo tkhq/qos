@@ -2,21 +2,20 @@
 //! its pivot before it commits to the manifest.
 
 use integration::hosted_enclave::{
-	HostedEnclave, approve, operator, p256_quorum_key_id, v3_manifest,
+	HostedEnclave, PIVOT, approve, operator, p256_quorum_key_id, v3_manifest,
 };
 use qos_core::protocol::{
 	ProtocolError,
 	msg::ProtocolMsg,
 	services::boot::{
-		BridgeConfig, EnvValue, EnvVar, EnvVars, ManifestV3, RestartPolicy,
-		ShareApprovalV3, Transport,
+		BridgeConfig, EnvValue, EnvVar, EnvVars, ManifestV3, ShareApprovalV3,
+		Transport,
 	},
 };
 use qos_key_set::legacy::AnyKeyId;
 use qos_nsm::mock::MockNsm;
 
 const QUORUM_SEED: [u8; 32] = [5; 32];
-const PIVOT: &[u8] = b"pivot";
 
 /// A manifest whose share set holds `operator(1..=3)`, so the approval's key
 /// table names exactly the manifest's keys.
@@ -24,8 +23,6 @@ fn manifest(share_post_transport: Transport) -> ManifestV3 {
 	v3_manifest(
 		p256_quorum_key_id(QUORUM_SEED),
 		1,
-		PIVOT,
-		RestartPolicy::Never,
 		(1..=3)
 			.map(|i| AnyKeyId::MlDsa87(operator(i).auth_key().id()))
 			.collect(),

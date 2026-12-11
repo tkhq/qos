@@ -6,14 +6,14 @@
 use std::ops::Deref;
 
 use integration::hosted_enclave::{
-	EncryptedShare, HostedEnclave, ShareHolder, approve, ml_dsa_quorum_key,
-	operator, p256_quorum_key_id, v3_manifest,
+	EncryptedShare, HostedEnclave, PIVOT, ShareHolder, approve,
+	ml_dsa_quorum_key, operator, p256_quorum_key_id, v3_manifest,
 };
 use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::ProtocolMsg,
 	services::boot::{
-		ManifestEnvelopeV3, RestartPolicy, Transport, VersionedManifestEnvelope,
+		ManifestEnvelopeV3, Transport, VersionedManifestEnvelope,
 	},
 };
 use qos_key_set::{base64url, legacy::AnyKeyId, role::Quorum};
@@ -24,7 +24,6 @@ use qos_nsm::{
 use zeroize::Zeroizing;
 
 const QUORUM_SEED: [u8; 32] = [9; 32];
-const PIVOT: &[u8] = b"share post pivot";
 const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
 const MAX_OPEN_TARGETS: u8 = 32;
 
@@ -46,8 +45,6 @@ fn envelope(
 	let manifest = v3_manifest(
 		quorum_key,
 		1,
-		PIVOT,
-		RestartPolicy::Never,
 		holders.iter().map(ShareHolder::id).collect(),
 		Transport::MlKem1024 {},
 		Transport::MlKem1024 {},

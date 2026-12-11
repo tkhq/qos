@@ -12,7 +12,7 @@ use std::{
 
 use integration::{
 	LOCAL_HOST, PCR3_PRE_IMAGE_PATH, QOS_CLIENT_PATH, QOS_DIST_DIR,
-	hosted_enclave::{HostedEnclave, fresh_dir},
+	hosted_enclave::{HostedEnclave, PIVOT, fresh_dir},
 };
 use qos_core::protocol::{
 	ProtocolPhase,
@@ -32,7 +32,6 @@ use zeroize::Zeroizing;
 const QUORUM_SEED: [u8; 32] = [7; 32];
 const ML_KEM: &str = "hpkeMlKem1024EphMlDsa87";
 const P256: &str = "hpkeP256EphP256";
-const PIVOT: &[u8] = b"client v3 pivot";
 
 fn client(args: &[&str]) -> Output {
 	Command::new(QOS_CLIENT_PATH).args(args).output().unwrap()
@@ -262,7 +261,7 @@ async fn operators_boot_and_post_shares(
 			"--namespace",
 			"pq",
 			"--restart-policy",
-			"never",
+			"always",
 			"--share-post-transport",
 			share_post_transport,
 			"--key-forward-transport",

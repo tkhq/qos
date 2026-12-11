@@ -40,6 +40,11 @@ use zeroize::Zeroizing;
 
 use crate::{wait_for_tcp_sock, wait_for_usock};
 
+/// A pivot the reaper can spawn on Linux and macOS, and that exits at once.
+/// A pivot that fails to spawn shuts the enclave down, and the manifests
+/// built here restart it always, so a provisioned enclave keeps serving.
+pub const PIVOT: &[u8] = b"#!/bin/sh\n";
+
 /// Remove `path` if it exists and create it as an empty directory that is
 /// removed again on drop.
 ///
@@ -107,14 +112,13 @@ fn nitro_config() -> NitroConfig {
 	}
 }
 
-/// A v3 manifest in namespace `pq` approved by `approver` alone, whose
-/// share set holds `share_set` as `holder0..` with a threshold of two.
+/// A v3 manifest in namespace `pq` running [`PIVOT`], approved by
+/// `approver` alone, whose share set holds `share_set` as `holder0..` with a
+/// threshold of two.
 #[must_use]
 pub fn v3_manifest(
 	quorum_key: AnyKeyId<Quorum>,
 	nonce: u32,
-	pivot: &[u8],
-	restart: RestartPolicy,
 	share_set: Vec<AnyKeyId<Operator>>,
 	share_post_transport: Transport,
 	key_forward_transport: Transport,
@@ -123,8 +127,8 @@ pub fn v3_manifest(
 		version: ManifestVersionV3::V3,
 		namespace: NamespaceV3 { name: "pq".to_string(), nonce, quorum_key },
 		pivot: PivotConfigV3 {
-			hash: qos_crypto::sha_256(pivot),
-			restart,
+			hash: qos_crypto::sha_256(PIVOT),
+			restart: RestartPolicy::Always,
 			bridge_config: vec![],
 			debug_mode: false,
 			args: vec![],
