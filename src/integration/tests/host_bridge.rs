@@ -28,7 +28,7 @@ async fn vsock_to_tcp_bridge_works() {
 	// streams to the pivot TCP address.
 	wait_for_tcp_sock(&format!("127.0.0.1:{port}")).await;
 
-	HostBridge::new(pool, host_addr).vsock_to_tcp();
+	HostBridge::new(pool, host_addr).unwrap().vsock_to_tcp().unwrap();
 	wait_for_socket_path(APP_USOCK).await;
 	let mut stream = Stream::new(&SocketAddress::new_unix(APP_USOCK));
 	let mut stream2 = Stream::new(&SocketAddress::new_unix(APP_USOCK));

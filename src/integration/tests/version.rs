@@ -95,7 +95,8 @@ async fn version_request_returns_version_and_commit() -> Result<(), io::Error> {
 			qos_core_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 		panic!("qos_core task ended prematurely");
 	});
 

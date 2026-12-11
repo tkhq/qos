@@ -330,17 +330,18 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 fn check_pcr_commitment<K: ManifestCommitmentKind>(
 	d: &Value,
 	manifest_hash: &[u8],
-	key_ids: &[u8],
+	public_key: &[u8],
 ) {
 	assert_eq!(text(&d["domain"]), K::DOMAIN);
-	let commitment = manifest_pcr_commitment::<K>(manifest_hash, key_ids);
+	let commitment =
+		manifest_pcr_commitment::<K>(manifest_hash, public_key).unwrap();
 	assert_eq!(
 		Sha384::digest(text(&d["input"]).as_bytes())[..],
 		commitment[..]
 	);
 	assert_eq!(commitment[..], hex(&d["commitment"]));
-	let pcr =
-		expected_manifest_commitment_pcr::<K>(manifest_hash, key_ids).unwrap();
+	let pcr = expected_manifest_commitment_pcr::<K>(manifest_hash, public_key)
+		.unwrap();
 	assert_eq!(pcr[..], hex(&d["pcr"]));
 }
 
@@ -354,8 +355,10 @@ fn the_spec_pcr_commitments_reproduce_for_both_domains() {
 		key_ids
 	);
 	let manifest_hash = hex(&v["manifest_hash"]);
-	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &key_ids);
-	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &key_ids);
+	let public_key =
+		[hex(&vectors()["p256_key_id"]["public_key"]), key_ids].concat();
+	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &public_key);
+	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &public_key);
 }
 
 #[test]

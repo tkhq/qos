@@ -54,6 +54,8 @@ pub enum IOError {
 	UnexpectedProxyConnection,
 	/// Proxy connection expected, e.g. not connected after processing
 	MissingProxyConnection,
+	/// A bridge's ports run past `u16::MAX`.
+	BridgePortOutOfRange,
 }
 
 impl From<nix::Error> for IOError {
@@ -179,17 +181,16 @@ impl SocketAddress {
 		}
 	}
 
-	/// Returns the `VsockAddr` if this is a VSOCK `SocketAddress`, panics otherwise
+	/// Returns the `VsockAddr` of a VSOCK `SocketAddress`.
 	///
-	/// # Panics
+	/// # Errors
 	///
-	/// Panics if the underlying `SocketAddress` is not a `Vsock` variant.
-	#[must_use]
+	/// Returns [`IOError::ConnectAddressInvalid`] for a `Unix` address.
 	#[cfg(not(target_os = "macos"))]
-	pub fn vsock(&self) -> &VsockAddr {
+	pub fn vsock(&self) -> Result<&VsockAddr, IOError> {
 		match self {
-			Self::Vsock(vsock) => vsock,
-			Self::Unix(_) => panic!("invalid socket address requested"),
+			Self::Vsock(vsock) => Ok(vsock),
+			Self::Unix(_) => Err(IOError::ConnectAddressInvalid),
 		}
 	}
 

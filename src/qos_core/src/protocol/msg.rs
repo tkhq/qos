@@ -263,6 +263,103 @@ pub enum ProtocolMsg {
 		/// Pivot binary.
 		pivot: Vec<u8>,
 	},
+
+	/// Request a one-time share-post target for a share-set member, when the
+	/// manifest's `share_post_transport` is `hpkeMlKem1024EphMlDsa87`. The
+	/// enclave returns the same target while it is open and unexpired.
+	ShareTargetRequest {
+		/// The share-set member's key id.
+		member: String,
+	},
+	/// Response to [`Self::ShareTargetRequest`].
+	ShareTargetResponse {
+		/// [`NsmResponse::Attestation`] carrying the setup attestation
+		/// document, whose `public_key` ends with the CBOR ephemeral key ids
+		/// record.
+		nsm_response: NsmResponse,
+		/// The setup ephemeral auth key that signed the target, as base64url of
+		/// a CBOR COSE key record.
+		ephemeral_auth_key: String,
+		/// The signed target as a base64url CBOR signed target record.
+		target: String,
+	},
+
+	/// Unsigned share post, which the enclave refuses with
+	/// [`ProtocolError::ShareHolderUnauthenticated`]; use
+	/// [`Self::SharePostAuthRequest`].
+	SharePostRequest {
+		/// The share-set member's key id.
+		member: String,
+		/// The share's encryption envelope as base64url CBOR.
+		envelope: String,
+	},
+
+	/// Response to [`Self::BootStandardRequest`] when the boot made an
+	/// ML-DSA-87 ephemeral auth key.
+	BootStandardAuthResponse {
+		/// [`NsmResponse::Attestation`] with the setup attestation document.
+		nsm_response: NsmResponse,
+		/// The ML-DSA-87 ephemeral auth key, as base64url of a CBOR COSE key
+		/// record. The attestation document's `public_key` ends with its id.
+		ephemeral_auth_key: String,
+	},
+	/// Response to [`Self::LiveAttestationDocRequest`] when the boot made an
+	/// ML-DSA-87 ephemeral auth key.
+	LiveAttestationDocAuthResponse {
+		/// COSE SIGN1 structure with Attestation Doc
+		nsm_response: NsmResponse,
+		/// The ML-DSA-87 ephemeral auth key, as base64url of a CBOR COSE key
+		/// record. The attestation document's `public_key` ends with its id.
+		ephemeral_auth_key: String,
+		/// The manifest envelope the enclave booted with.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		manifest_envelope: Option<Box<VersionedManifestEnvelope>>,
+	},
+	/// Response to [`Self::BootKeyForwardRequest`] when the boot made an
+	/// ML-DSA-87 setup ephemeral auth key.
+	BootKeyForwardAuthResponse {
+		/// [`NsmResponse::Attestation`] with the setup attestation document.
+		nsm_response: NsmResponse,
+		/// The ML-DSA-87 setup ephemeral auth key, as base64url of a CBOR COSE
+		/// key record. The attestation document's `public_key` ends with its id.
+		ephemeral_auth_key: String,
+		/// The one-time key-forward target, signed by the setup ephemeral auth
+		/// key, as a base64url CBOR signed target record, when the manifest's
+		/// `key_forward_transport` is `hpkeMlKem1024EphMlDsa87`.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		target: Option<String>,
+	},
+	/// [`Self::ExportKeyRequest`] for a new node that returned a
+	/// [`Self::BootKeyForwardAuthResponse`] with a target. The response is
+	/// [`Self::ExportKeyResponse`].
+	ExportKeyToTargetRequest {
+		/// Manifest Envelope of the enclave requesting the quorum key.
+		manifest_envelope: Box<VersionedManifestEnvelope>,
+		/// Attestation document from the enclave requesting the quorum key.
+		#[serde(with = "qos_hex::serde")]
+		cose_sign1_attestation_doc: Vec<u8>,
+		/// The [`Self::BootKeyForwardAuthResponse`] `ephemeral_auth_key`.
+		ephemeral_auth_key: String,
+		/// The [`Self::BootKeyForwardAuthResponse`] `target`.
+		target: String,
+	},
+	/// Post a quorum key share encrypted to the member's one-time target
+	/// under `qos/share-post/v1`, signed by the member's share-set key. The
+	/// response is [`Self::ProvisionResponse`].
+	SharePostAuthRequest {
+		/// The share-set member's key id.
+		member: String,
+		/// The share's encryption envelope as base64url CBOR.
+		envelope: String,
+		/// The member's public key: an ML-DSA-87 key as base64url of a CBOR COSE
+		/// key record, or the hex 130-byte legacy P-256 public key.
+		member_key: String,
+		/// The member's signature over
+		/// [`crate::protocol::services::provision::share_post_auth_record`]:
+		/// a base64url CBOR signature record for `qos/share-approval/v1` from an
+		/// ML-DSA-87 key, or a hex legacy P-256 signature.
+		signature: String,
+	},
 }
 
 impl ProtocolMsg {
@@ -363,6 +460,10 @@ impl ProtocolMsg {
 }
 
 impl std::fmt::Display for ProtocolMsg {
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one match arm per ProtocolMsg variant"
+	)]
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::ProtocolErrorResponse(_) => {
@@ -445,6 +546,30 @@ impl std::fmt::Display for ProtocolMsg {
 				write!(f, "ManifestEnvelopeResponse")
 			}
 			Self::VersionRequest => write!(f, "VersionRequest"),
+			Self::ShareTargetRequest { .. } => {
+				write!(f, "ShareTargetRequest")
+			}
+			Self::ShareTargetResponse { .. } => {
+				write!(f, "ShareTargetResponse")
+			}
+			Self::SharePostRequest { .. } => {
+				write!(f, "SharePostRequest")
+			}
+			Self::BootStandardAuthResponse { .. } => {
+				write!(f, "BootStandardAuthResponse")
+			}
+			Self::LiveAttestationDocAuthResponse { .. } => {
+				write!(f, "LiveAttestationDocAuthResponse")
+			}
+			Self::BootKeyForwardAuthResponse { .. } => {
+				write!(f, "BootKeyForwardAuthResponse")
+			}
+			Self::ExportKeyToTargetRequest { .. } => {
+				write!(f, "ExportKeyToTargetRequest")
+			}
+			Self::SharePostAuthRequest { .. } => {
+				write!(f, "SharePostAuthRequest")
+			}
 			Self::VersionResponse { version, commit } => {
 				write!(
 					f,

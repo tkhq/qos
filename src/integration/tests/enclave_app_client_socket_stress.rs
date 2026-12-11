@@ -88,7 +88,8 @@ async fn enclave_app_client_socket_stress() {
 			// works
 			Some(ProtocolPhase::QuorumKeyProvisioned),
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	// Make sure the pivot has some time to start up

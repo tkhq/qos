@@ -9,28 +9,42 @@ use std::{
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use borsh::BorshDeserialize;
 use qos_core::protocol::{
-	QosHash,
+	Hash256, QosHash,
 	msg::{JsonBytes, ProtocolMsg, ProtocolMsgEncoding},
 	services::{
 		boot::{
-			Approval, BridgeConfig, DnsConfig, Manifest as ManifestV1,
+			AnyKeyId, Approval, ApprovalV3, BridgeConfig, DnsConfig,
+			EphemeralKinds, KeyTableEntry, Manifest as ManifestV1,
 			ManifestBuilder, ManifestBuilderError,
 			ManifestEnvelope as ManifestEnvelopeV1, ManifestEnvelopeV0,
-			ManifestEnvelopeV2, ManifestSet, ManifestVersion, MemberPubKey,
-			Namespace, NitroConfig, PatchSet, PivotConfig as PivotConfigV1,
-			QuorumMember, RestartPolicy, ShareSet, VersionedManifest,
+			ManifestEnvelopeV2, ManifestEnvelopeV3, ManifestSet,
+			ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersion,
+			ManifestVersionV3, MemberPubKey, Namespace, NamespaceV3,
+			NitroConfig, PatchSet, PivotConfig as PivotConfigV1, PivotConfigV3,
+			QuorumMember, RestartPolicy, ShareSet, ShareSetMemberV3,
+			ShareSetV3, Transport, VersionedManifest,
 			VersionedManifestEnvelope,
 		},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
+		provision::share_post_auth_record,
 	},
 };
 use qos_crypto::{sha_256, sha_384, sha_512};
+use qos_key_set::{
+	CoseKey, KeyId, OperatorKeys, SignedTarget, TypedKeyId, VerifyingKey,
+	base64url,
+	context::{MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST},
+	encrypt_to_attested_target,
+	legacy::P256KeyId,
+	operator_key, quorum_key,
+	role::{Operator, Quorum, SigningRole},
+	seed::OperatorSeed,
+};
 use qos_nsm::{
 	nitro::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
 		cert_from_pem, unsafe_attestation_doc_from_der,
-		verify_attestation_doc_against_manifest_setup,
 		verify_attestation_doc_against_user_input,
 	},
 	types::NsmResponse,
@@ -108,6 +122,12 @@ pub enum Error {
 	/// Error trying to read a file that is supposed to contain attestation
 	/// doc.
 	FailedToReadAttestationDoc(std::io::Error),
+	/// Error trying to read the ephemeral auth key or the key-forward target
+	/// of a new node.
+	FailedToReadKeyForwardTarget(std::io::Error),
+	/// A key-forward target needs both `--ephemeral-auth-key-path` and
+	/// `--key-forward-target-path`, and one or both are missing.
+	MissingKeyForwardTargetPaths,
 	/// Error trying to the read a file that is supposed to contain attestation
 	/// approval.
 	FailedToReadAttestationApproval(std::io::Error),
@@ -167,6 +187,44 @@ pub enum Error {
 	ManifestBuilder(ManifestBuilderError),
 	/// The manifest schema is not supported by this client operation.
 	UnsupportedManifestVersion,
+	/// A v3 manifest envelope needs `--key-table-path`.
+	MissingKeyTablePath,
+	/// The manifest's `share_post_transport` is
+	/// `hpkeP256EphP256`; post the share with
+	/// `proxy-re-encrypt-share` and `post-share`.
+	SharePostTransportNotMlKem1024,
+	/// The manifest's `share_post_transport` is
+	/// `hpkeMlKem1024EphMlDsa87`; post the share with
+	/// `post-share-to-target`.
+	SharePostTransportNotP256,
+	/// The manifest's share post transport is weaker than
+	/// `--min-share-post-transport`.
+	SharePostTransportBelowMinimum,
+	/// The attestation document has no `public_key` or `user_data`.
+	AttestationDocMissingField,
+	/// A `qos_key_set` key, target, or envelope check failed.
+	KeySet(qos_key_set::Error),
+	/// A `.pub` file is not an ML-DSA-87 key record.
+	InvalidKeyRecordFile {
+		/// The file's path.
+		path: String,
+		/// Why the key record was refused.
+		error: qos_key_set::Error,
+	},
+	/// A v3 manifest transport flag is missing or names no known transport.
+	InvalidTransportArg {
+		/// The flag's name.
+		flag: String,
+		/// The value given, if any.
+		value: Option<String>,
+	},
+	/// The pivot hash file does not hold a 32-byte hash.
+	PivotHashNot256Bits,
+	/// The operating system random generator failed to make a seed.
+	FailedToGenerateSeed,
+	/// The system clock reads before the Unix epoch, so attestation document
+	/// certificates cannot be checked.
+	SystemClockBeforeUnixEpoch,
 	/// The PCR3 derived from the local PCR3 preimage file does not match the
 	/// PCR3 committed to in the manifest.
 	Pcr3PreimageDoesNotMatchManifest {
@@ -175,6 +233,34 @@ pub enum Error {
 		/// Hex encoded PCR3 derived from the local preimage file.
 		file_pcr3: String,
 	},
+	/// The approvals directory holds fewer valid approvals than the manifest
+	/// set threshold.
+	NotEnoughApprovals {
+		/// Number of valid approvals found.
+		found: usize,
+		/// The manifest set threshold.
+		threshold: u32,
+	},
+	/// The manifest forwards the quorum key over ML-KEM-1024, but the new
+	/// node's boot response carried no key-forward target.
+	MissingKeyForwardTarget,
+	/// The `quorum_threshold` file in this directory holds 0.
+	ZeroThreshold(PathBuf),
+	/// The directory does not hold exactly one `quorum_threshold` file.
+	QuorumThresholdFileCount {
+		/// The directory searched.
+		dir: PathBuf,
+		/// Number of `quorum_threshold` files found.
+		found: usize,
+	},
+	/// The first line of this `quorum_threshold` file is not a base 10
+	/// `u32`.
+	InvalidQuorumThreshold(PathBuf),
+	/// This PCR3 preimage file is empty.
+	EmptyPcr3PreimageFile(PathBuf),
+	/// An approval is from a member, named by alias, who is not in the
+	/// manifest set.
+	ApprovalMemberNotInManifestSet(String),
 }
 
 impl From<serde_json::Error> for Error {
@@ -199,6 +285,12 @@ impl From<ManifestBuilderError> for Error {
 impl From<crate::yubikey::YubiKeyError> for Error {
 	fn from(err: crate::yubikey::YubiKeyError) -> Self {
 		Error::YubiKey(err)
+	}
+}
+
+impl From<qos_key_set::Error> for Error {
+	fn from(err: qos_key_set::Error) -> Self {
+		Error::KeySet(err)
 	}
 }
 
@@ -336,27 +428,30 @@ impl PairOrYubi {
 }
 
 /// Generate a Setup Key for use in the Genesis ceremony.
-#[allow(clippy::missing_panics_doc)]
+///
+/// # Errors
+///
+/// Errors if the key cannot be generated or either file cannot be written.
 pub fn generate_file_key<P: AsRef<Path>>(
 	master_secret_path: P,
 	pub_key_path: P,
-) {
-	let share_key_pair =
-		P256Pair::generate().expect("unable to generate P256 keypair");
+) -> Result<(), Error> {
+	let share_key_pair = P256Pair::generate()?;
 
 	// Write the personal key secret
 	write_secret_with_msg(
 		master_secret_path.as_ref(),
 		&share_key_pair.to_master_seed_hex(),
 		"Master Seed",
-	);
+	)?;
 
 	// Write the setup key public key
 	write_with_msg(
 		pub_key_path.as_ref(),
 		&share_key_pair.public_key().to_hex_bytes(),
 		"File Key Public",
-	);
+	)?;
+	Ok(())
 }
 
 #[cfg(feature = "smartcard")]
@@ -397,7 +492,7 @@ pub(crate) fn provision_yubikey<P: AsRef<Path>>(
 		pub_path.as_ref(),
 		public_key_hex.as_bytes(),
 		"YubiKey encrypt+sign public key",
-	);
+	)?;
 
 	Ok(())
 }
@@ -502,7 +597,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		dr_key_path,
 	}: BootGenesisArgs<P>,
 ) -> Result<(), Error> {
-	let genesis_set = get_genesis_set(&share_set_dir);
+	let genesis_set = get_genesis_set(&share_set_dir)?;
 	let dr_key = if let Some(p) = dr_key_path {
 		let public =
 			P256Public::from_hex_file(p).map_err(Error::FailedToReadDrKey)?;
@@ -530,8 +625,12 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 	}
 	let quorum_key =
 		P256Public::from_bytes(&genesis_output.quorum_key).unwrap();
-	let attestation_doc =
-		extract_attestation_doc(&cose_sign1, unsafe_skip_attestation, None);
+	let attestation_doc = extract_attestation_doc(
+		&cose_sign1,
+		unsafe_skip_attestation,
+		None,
+		None,
+	)?;
 
 	let qos_pcrs = extract_qos_pcrs(qos_release_dir_path);
 
@@ -558,7 +657,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 			&qos_pcrs.pcr0,
 			&qos_pcrs.pcr1,
 			&qos_pcrs.pcr2,
-			&extract_pcr3(pcr3_preimage_path),
+			&extract_pcr3(pcr3_preimage_path)?,
 		)?;
 	}
 
@@ -577,7 +676,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		&dr_artifacts_path,
 		dr_artifacts.as_bytes(),
 		"Genesis DR Artifacts",
-	);
+	)?;
 
 	// Write the attestation doc
 	let attestation_doc_path =
@@ -586,7 +685,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		&attestation_doc_path,
 		&cose_sign1,
 		"COSE Sign1 Attestation Doc",
-	);
+	)?;
 
 	// Write the genesis output
 	let genesis_output_path = namespace_dir.as_ref().join(GENESIS_OUTPUT_FILE);
@@ -594,7 +693,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		&genesis_output_path,
 		&borsh::to_vec(&*genesis_output).unwrap(),
 		"`GenesisOutput`",
-	);
+	)?;
 
 	// Write the quorum public key
 	let quorum_key_path = namespace_dir.as_ref().join("quorum_key.pub");
@@ -602,7 +701,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		&quorum_key_path,
 		&quorum_key.to_hex_bytes(),
 		"quorum_key.pub",
-	);
+	)?;
 
 	if let Some(dr_wrapped_quorum_key) =
 		genesis_output.dr_key_wrapped_quorum_key
@@ -613,7 +712,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 			&dr_wrapped_quorum_key_path,
 			&dr_wrapped_quorum_key,
 			"DR Wrapped Quorum Key",
-		);
+		)?;
 	}
 
 	Ok(())
@@ -729,7 +828,8 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 		&cose_sign1,
 		unsafe_skip_attestation,
 		validation_time_override,
-	);
+		None,
+	)?;
 
 	// Read in the genesis output from the genesis directory
 	let genesis_output = GenesisOutput::try_from_slice(
@@ -753,7 +853,7 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 			&qos_pcrs.pcr0,
 			&qos_pcrs.pcr1,
 			&qos_pcrs.pcr2,
-			&extract_pcr3(pcr3_preimage_path),
+			&extract_pcr3(pcr3_preimage_path)?,
 		)?;
 	}
 
@@ -785,7 +885,7 @@ pub(crate) fn after_genesis<P: AsRef<Path>>(
 		share_path.as_ref(),
 		&member_output.encrypted_quorum_key_share,
 		"Encrypted Quorum Share",
-	);
+	)?;
 
 	Ok(())
 }
@@ -834,17 +934,17 @@ pub(crate) fn generate_manifest<P: AsRef<Path>>(
 	}
 
 	let nitro_config =
-		extract_nitro_config(qos_release_dir_path, pcr3_preimage_path);
-	let pivot_hash = extract_pivot_hash(pivot_hash_path);
+		extract_nitro_config(qos_release_dir_path, pcr3_preimage_path)?;
+	let pivot_hash = extract_pivot_hash(pivot_hash_path)?;
 
 	// Get manifest set keys & threshold
-	let manifest_set = get_manifest_set(manifest_set_dir);
+	let manifest_set = get_manifest_set(manifest_set_dir)?;
 	// Get share set keys & threshold
-	let share_set = get_share_set(share_set_dir);
+	let share_set = get_share_set(share_set_dir)?;
 	let Some(patch_set_dir) = patch_set_dir else {
 		return Err(Error::ManifestV1RequiresPatchSet);
 	};
-	let patch_set = get_patch_set(patch_set_dir);
+	let patch_set = get_patch_set(patch_set_dir)?;
 	// Get quorum key from namespaces dir
 	let quorum_key = P256Public::from_hex_file(&quorum_key_path)
 		.map_err(Error::FailedToReadQuorumPublicKey)?;
@@ -856,7 +956,7 @@ pub(crate) fn generate_manifest<P: AsRef<Path>>(
 			nonce,
 			quorum_key: quorum_key.to_bytes(),
 		})
-		.pivot_hash(pivot_hash.try_into().expect("pivot hash was not 256 bits"))
+		.pivot_hash(pivot_hash)
 		.restart_policy(restart_policy)
 		.pivot_args(pivot_args)
 		.bridge_config(bridge_config)
@@ -870,7 +970,7 @@ pub(crate) fn generate_manifest<P: AsRef<Path>>(
 		manifest_path.as_ref(),
 		&manifest.to_storage_vec().expect("failed to serialize manifest"),
 		"Manifest",
-	);
+	)?;
 
 	Ok(())
 }
@@ -901,10 +1001,10 @@ pub(crate) fn generate_manifest_v2<P: AsRef<Path>>(
 	}
 
 	let nitro_config =
-		extract_nitro_config(qos_release_dir_path, pcr3_preimage_path);
-	let pivot_hash = extract_pivot_hash(pivot_hash_path);
-	let manifest_set = get_manifest_set(manifest_set_dir);
-	let share_set = get_share_set(share_set_dir);
+		extract_nitro_config(qos_release_dir_path, pcr3_preimage_path)?;
+	let pivot_hash = extract_pivot_hash(pivot_hash_path)?;
+	let manifest_set = get_manifest_set(manifest_set_dir)?;
+	let share_set = get_share_set(share_set_dir)?;
 	let quorum_key = P256Public::from_hex_file(&quorum_key_path)
 		.map_err(Error::FailedToReadQuorumPublicKey)?;
 
@@ -915,7 +1015,7 @@ pub(crate) fn generate_manifest_v2<P: AsRef<Path>>(
 			nonce,
 			quorum_key: quorum_key.to_bytes(),
 		})
-		.pivot_hash(pivot_hash.try_into().expect("pivot hash was not 256 bits"))
+		.pivot_hash(pivot_hash)
 		.restart_policy(restart_policy)
 		.pivot_args(pivot_args)
 		.bridge_config(bridge_config)
@@ -933,7 +1033,7 @@ pub(crate) fn generate_manifest_v2<P: AsRef<Path>>(
 		manifest_path.as_ref(),
 		&qos_json::to_vec(&manifest).expect("failed to serialize manifest"),
 		"Manifest",
-	);
+	)?;
 
 	Ok(())
 }
@@ -941,18 +1041,18 @@ pub(crate) fn generate_manifest_v2<P: AsRef<Path>>(
 fn extract_nitro_config<P: AsRef<Path>>(
 	qos_release_dir_path: P,
 	pcr3_preimage_path: P,
-) -> NitroConfig {
-	let pcr3 = extract_pcr3(pcr3_preimage_path);
+) -> Result<NitroConfig, Error> {
+	let pcr3 = extract_pcr3(pcr3_preimage_path)?;
 	let QosPcrs { pcr0, pcr1, pcr2 } = extract_qos_pcrs(&qos_release_dir_path);
 
-	NitroConfig {
+	Ok(NitroConfig {
 		pcr0,
 		pcr1,
 		pcr2,
 		pcr3,
 		qos_commit: String::new(),
 		aws_root_certificate: cert_from_pem(AWS_ROOT_CERT_PEM).unwrap(),
-	}
+	})
 }
 
 pub(crate) struct ApproveManifestArgs<P: AsRef<Path>> {
@@ -996,17 +1096,17 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 			return Err(Error::ManifestV2DoesNotSupportPatchSet);
 		}
 		(VersionedManifest::V2(_), None) => None,
-		(_, Some(patch_set_dir)) => Some(get_patch_set(patch_set_dir)),
+		(_, Some(patch_set_dir)) => Some(get_patch_set(patch_set_dir)?),
 		(_, None) => return Err(Error::ManifestV1RequiresPatchSet),
 	};
 
 	if !approve_manifest_programmatic_verifications(
 		&manifest,
-		&get_manifest_set(manifest_set_dir),
-		&get_share_set(share_set_dir),
+		&get_manifest_set(manifest_set_dir)?,
+		&get_share_set(share_set_dir)?,
 		patch_set.as_ref(),
-		&extract_nitro_config(qos_release_dir_path, pcr3_preimage_path),
-		&extract_pivot_hash(pivot_hash_path),
+		&extract_nitro_config(qos_release_dir_path, pcr3_preimage_path)?,
+		&extract_pivot_hash(pivot_hash_path)?,
 		&quorum_key,
 	) {
 		eprintln!("Exiting early without approving manifest");
@@ -1036,15 +1136,40 @@ pub(crate) fn approve_manifest<P: AsRef<Path>>(
 	let approval_path = manifest_approvals_dir.as_ref().join(format!(
 		"{}-{}-{}.{}",
 		alias,
-		manifest.namespace().name.replace('/', "-"),
-		manifest.namespace().nonce,
+		manifest.namespace_name().replace('/', "-"),
+		manifest.namespace_nonce(),
 		APPROVAL_EXT
 	));
+	// v3 approvals written before they had their own file name may share
+	// this path.
+	let refuse = |error: String| Error::FailedToWrite {
+		path: approval_path.display().to_string(),
+		error,
+	};
+	match fs::read(&approval_path) {
+		Ok(bytes)
+			if serde_json::from_slice::<serde_json::Value>(&bytes)
+				.is_ok_and(|approval| is_v3_approval(&approval)) =>
+		{
+			return Err(refuse(
+				"the file holds a v3 approval; move it or use another \
+					approvals directory"
+					.to_string(),
+			));
+		}
+		Ok(_) => {}
+		Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+		Err(e) => {
+			return Err(refuse(format!(
+				"cannot check the existing file for a v3 approval: {e}"
+			)));
+		}
+	}
 	write_with_msg(
 		&approval_path,
-		&serde_json::to_vec(&approval).expect("Failed to serialize approval"),
+		&serde_json::to_vec(&approval)?,
 		"Manifest Approval",
-	);
+	)?;
 
 	drop(pair);
 
@@ -1061,13 +1186,13 @@ fn approve_manifest_programmatic_verifications(
 	quorum_key: &P256Public,
 ) -> bool {
 	// Verify manifest set composition
-	if manifest.manifest_set() != manifest_set {
+	if manifest.manifest_set() != Some(manifest_set) {
 		eprintln!("Manifest Set composition does not match");
 		return false;
 	}
 
 	// Verify share set composition
-	if manifest.share_set() != share_set {
+	if manifest.share_set() != Some(share_set) {
 		eprintln!("Share Set composition does not match");
 		return false;
 	}
@@ -1106,7 +1231,10 @@ fn approve_manifest_programmatic_verifications(
 	}
 
 	// Verify the intended Quorum Key is being used
-	if manifest.namespace().quorum_key != quorum_key.to_bytes() {
+	if manifest
+		.namespace()
+		.is_none_or(|namespace| namespace.quorum_key != quorum_key.to_bytes())
+	{
 		eprintln!("Quorum public key does not match");
 		return false;
 	}
@@ -1137,7 +1265,7 @@ where
 	{
 		let prompt = format!(
 			"Is this the correct namespace name: {}? (y/n)",
-			manifest.namespace().name
+			manifest.namespace_name()
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1148,7 +1276,7 @@ where
 	{
 		let prompt = format!(
 			"Is this the correct namespace nonce: {}? (y/n)",
-			manifest.namespace().nonce
+			manifest.namespace_nonce()
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1200,8 +1328,8 @@ where
 	}
 
 	// Check DNS resolvers for manifests that support DNS configuration
-	if let VersionedManifest::V2(v2_manifest) = manifest {
-		let prompt = match &v2_manifest.dns {
+	if matches!(manifest, VersionedManifest::V2(_) | VersionedManifest::V3(_)) {
+		let prompt = match manifest.dns_config() {
 			None =>
 				"Is this the correct DNS configuration: absent? (y/n)".to_string(),
 			Some(dns) if dns.resolvers.is_empty() =>
@@ -1224,32 +1352,63 @@ pub(crate) fn generate_manifest_envelope<P: AsRef<Path>>(
 	manifest_approvals_dir: P,
 	manifest_path: P,
 	maybe_manifest_envelope_path: Option<String>,
+	maybe_key_table_path: Option<String>,
 ) -> Result<(), Error> {
 	let manifest = read_manifest_compat(&manifest_path)?;
-	let approvals = find_approvals(&manifest_approvals_dir, &manifest);
+	let manifest_hash = manifest.manifest_hash();
 
 	// Create manifest envelope
 	let manifest_envelope = match manifest {
 		VersionedManifest::V2(manifest) => {
 			VersionedManifestEnvelope::V2(ManifestEnvelopeV2 {
+				manifest_set_approvals: find_approvals(
+					&manifest_approvals_dir,
+					&manifest_hash,
+					&manifest.manifest_set,
+				)?,
 				manifest,
-				manifest_set_approvals: approvals,
 				share_set_approvals: vec![],
 			})
 		}
 		VersionedManifest::V1(manifest) => {
 			VersionedManifestEnvelope::V1(ManifestEnvelopeV1 {
+				manifest_set_approvals: find_approvals(
+					&manifest_approvals_dir,
+					&manifest_hash,
+					&manifest.manifest_set,
+				)?,
 				manifest,
-				manifest_set_approvals: approvals,
 				share_set_approvals: vec![],
 			})
 		}
 		VersionedManifest::V0(manifest) => {
 			VersionedManifestEnvelope::V0(ManifestEnvelopeV0 {
+				manifest_set_approvals: find_approvals(
+					&manifest_approvals_dir,
+					&manifest_hash,
+					&manifest.manifest_set,
+				)?,
 				manifest,
-				manifest_set_approvals: approvals,
 				share_set_approvals: vec![],
 			})
+		}
+		VersionedManifest::V3(manifest) => {
+			let key_table_path =
+				maybe_key_table_path.ok_or(Error::MissingKeyTablePath)?;
+			let key_table = read_file_string(Path::new(&key_table_path))?;
+			let mut envelope = ManifestEnvelopeV3 {
+				manifest_set_approvals: find_approvals_v3(
+					&manifest_approvals_dir,
+				)?,
+				manifest,
+				key_table: serde_json::from_str(&key_table)?,
+				share_set_approvals: vec![],
+			};
+			if let Err(e) = envelope.retain_valid_approvals() {
+				eprintln!("Error with approvals: {e:?}");
+				std::process::exit(1);
+			}
+			VersionedManifestEnvelope::V3(envelope)
 		}
 		_ => return Err(Error::UnsupportedManifestVersion),
 	};
@@ -1269,7 +1428,7 @@ pub(crate) fn generate_manifest_envelope<P: AsRef<Path>>(
 			.to_storage_vec()
 			.expect("Failed to serialize manifest envelope"),
 		"Manifest Envelope",
-	);
+	)?;
 
 	Ok(())
 }
@@ -1279,33 +1438,66 @@ pub(crate) fn boot_key_fwd<P: AsRef<Path>>(
 	manifest_envelope_path: P,
 	pivot_path: P,
 	attestation_doc_path: P,
+	key_forward_target_paths: Option<(String, String)>,
 ) -> Result<(), Error> {
 	let pivot =
 		fs::read(pivot_path.as_ref()).map_err(Error::FailedToReadPivot)?;
 	let manifest_envelope =
 		read_manifest_envelope_compat(manifest_envelope_path)?;
+	let ml_kem = manifest_envelope.transports().1 == (Transport::MlKem1024 {});
+	if ml_kem && key_forward_target_paths.is_none() {
+		return Err(Error::MissingKeyForwardTargetPaths);
+	}
 	let encodings = manifest_envelope_protocol_encodings(&manifest_envelope);
 
 	let req = ProtocolMsg::BootKeyForwardRequest {
 		manifest_envelope: Box::new(manifest_envelope),
 		pivot,
 	};
-	let cose_sign1 =
+	let (cose_sign1, auth_key_and_target) =
 		post_request_with_encoding_fallback(uri, &req, encodings, |resp| {
 			match resp {
 				ProtocolMsg::BootKeyForwardResponse {
 					nsm_response: NsmResponse::Attestation { document },
-				} => Ok(document),
+				} => Ok((document, None)),
+				ProtocolMsg::BootKeyForwardAuthResponse {
+					nsm_response: NsmResponse::Attestation { document },
+					ephemeral_auth_key,
+					target,
+				} => Ok((document, target.map(|t| (ephemeral_auth_key, t)))),
 				r => Err(format!("{r:?}")),
 			}
 		})
 		.map_err(Error::UnexpectedProtocolMsgResponse)?;
+	let auth_key_and_target =
+		match (auth_key_and_target, key_forward_target_paths) {
+			(None, _) if ml_kem => return Err(Error::MissingKeyForwardTarget),
+			(None, _) => None,
+			(Some(key_and_target), Some(paths)) => {
+				Some((key_and_target, paths))
+			}
+			(Some(_), None) => return Err(Error::MissingKeyForwardTargetPaths),
+		};
 
 	write_with_msg(
 		attestation_doc_path.as_ref(),
 		&cose_sign1,
 		"COSE Sign1 Attestation Doc",
-	);
+	)?;
+	if let Some(((auth_key, target), (auth_key_path, target_path))) =
+		auth_key_and_target
+	{
+		write_with_msg(
+			auth_key_path.as_ref(),
+			auth_key.as_bytes(),
+			"Ephemeral Auth Key",
+		)?;
+		write_with_msg(
+			target_path.as_ref(),
+			target.as_bytes(),
+			"Key Forward Target",
+		)?;
+	}
 
 	Ok(())
 }
@@ -1315,16 +1507,28 @@ pub(crate) fn export_key<P: AsRef<Path>>(
 	manifest_envelope_path: P,
 	attestation_doc_path: P,
 	encrypted_quorum_key_path: P,
+	key_forward_target_paths: Option<(String, String)>,
 ) -> Result<(), Error> {
 	let manifest_envelope =
 		read_manifest_envelope_compat(manifest_envelope_path)?;
 	let encodings = manifest_envelope_protocol_encodings(&manifest_envelope);
 	let cose_sign1_attestation_doc = fs::read(attestation_doc_path.as_ref())
 		.map_err(Error::FailedToReadAttestationDoc)?;
-
-	let req = ProtocolMsg::ExportKeyRequest {
-		manifest_envelope: Box::new(manifest_envelope),
-		cose_sign1_attestation_doc,
+	let req = match key_forward_target_paths {
+		Some((auth_key_path, target_path)) => {
+			ProtocolMsg::ExportKeyToTargetRequest {
+				manifest_envelope: Box::new(manifest_envelope),
+				cose_sign1_attestation_doc,
+				ephemeral_auth_key: fs::read_to_string(auth_key_path)
+					.map_err(Error::FailedToReadKeyForwardTarget)?,
+				target: fs::read_to_string(target_path)
+					.map_err(Error::FailedToReadKeyForwardTarget)?,
+			}
+		}
+		None => ProtocolMsg::ExportKeyRequest {
+			manifest_envelope: Box::new(manifest_envelope),
+			cose_sign1_attestation_doc,
+		},
 	};
 
 	let encrypted_quorum_key =
@@ -1343,7 +1547,7 @@ pub(crate) fn export_key<P: AsRef<Path>>(
 		encrypted_quorum_key_path.as_ref(),
 		&serde_json::to_vec(&encrypted_quorum_key).expect("valid borsh. qed."),
 		"Encrypted Quorum Key",
-	);
+	)?;
 
 	Ok(())
 }
@@ -1388,7 +1592,9 @@ fn manifest_envelope_protocol_encodings(
 	manifest_envelope: &VersionedManifestEnvelope,
 ) -> &'static [ProtocolMsgEncoding] {
 	match manifest_envelope {
-		VersionedManifestEnvelope::V2(_) => &[ProtocolMsgEncoding::Json],
+		VersionedManifestEnvelope::V3(_) | VersionedManifestEnvelope::V2(_) => {
+			&[ProtocolMsgEncoding::Json]
+		}
 		VersionedManifestEnvelope::V1(_) | VersionedManifestEnvelope::V0(_) => {
 			&[ProtocolMsgEncoding::Borsh, ProtocolMsgEncoding::Json]
 		}
@@ -1427,6 +1633,8 @@ pub(crate) struct BootStandardArgs<P: AsRef<Path>> {
 	pub manifest_envelope_path: P,
 	pub pcr3_preimage_path: P,
 	pub unsafe_skip_attestation: bool,
+	pub validation_time_override: Option<u64>,
+	pub unsafe_attestation_root_cert_path: Option<String>,
 }
 
 fn boot_standard_attestation_doc_with_fallback(
@@ -1438,9 +1646,15 @@ fn boot_standard_attestation_doc_with_fallback(
 		manifest_envelope: Box::new(JsonBytes::new(manifest_envelope)),
 		pivot,
 	};
-	if let Ok(ProtocolMsg::BootStandardResponse {
-		nsm_response: NsmResponse::Attestation { document },
-	}) = request::post_borsh(uri, &req)
+	if let Ok(
+		ProtocolMsg::BootStandardResponse {
+			nsm_response: NsmResponse::Attestation { document },
+		}
+		| ProtocolMsg::BootStandardAuthResponse {
+			nsm_response: NsmResponse::Attestation { document },
+			..
+		},
+	) = request::post_borsh(uri, &req)
 	{
 		return Ok(document);
 	}
@@ -1474,6 +1688,8 @@ pub(crate) fn boot_standard<P: AsRef<Path>>(
 		manifest_envelope_path,
 		pcr3_preimage_path,
 		unsafe_skip_attestation,
+		validation_time_override,
+		unsafe_attestation_root_cert_path,
 	}: BootStandardArgs<P>,
 ) -> Result<(), Error> {
 	// Read in pivot binary
@@ -1484,6 +1700,7 @@ pub(crate) fn boot_standard<P: AsRef<Path>>(
 	let manifest_envelope =
 		read_manifest_envelope_compat(manifest_envelope_path)?;
 	let manifest = manifest_envelope.clone().manifest();
+	let kinds = EphemeralKinds::of(&manifest_envelope);
 
 	// Broadcast boot standard instruction and extract the attestation doc from
 	// the response.
@@ -1493,35 +1710,30 @@ pub(crate) fn boot_standard<P: AsRef<Path>>(
 		pivot,
 	)?;
 
-	let attestation_doc =
-		extract_attestation_doc(&cose_sign1, unsafe_skip_attestation, None);
+	let attestation_doc = extract_attestation_doc(
+		&cose_sign1,
+		unsafe_skip_attestation,
+		validation_time_override,
+		unsafe_attestation_root_cert_path,
+	)?;
 
 	// Verify attestation document
 	if unsafe_skip_attestation {
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
-		check_pcr3_preimage_against_manifest(
-			&find_pcr3(&pcr3_preimage_path),
-			&manifest.enclave().pcr3,
-		)?;
-
-		verify_attestation_doc_against_manifest_setup(
+		verify_setup(
+			kinds,
 			&attestation_doc,
-			ManifestAttestationInput {
-				manifest_hash: &manifest.manifest_hash(),
-				pcr0: &manifest.enclave().pcr0,
-				pcr1: &manifest.enclave().pcr1,
-				pcr2: &manifest.enclave().pcr2,
-				pcr3: &manifest.enclave().pcr3,
-			},
+			&find_pcr3(&pcr3_preimage_path)?,
+			manifest.enclave(),
+			&manifest.manifest_hash(),
 		)?;
 
-		// Sanity check the ephemeral key is valid
-		let eph_pub_bytes = attestation_doc
+		let public_key = attestation_doc
 			.public_key
-			.expect("No ephemeral key in the attestation doc");
-		P256Public::from_bytes(&eph_pub_bytes)
-			.expect("Ephemeral key not valid public key");
+			.ok_or(Error::AttestationDocMissingField)?;
+		let (p256_key, _) = kinds.split_public_key(&public_key);
+		P256Public::from_bytes(p256_key)?;
 	}
 
 	Ok(())
@@ -1531,35 +1743,53 @@ pub(crate) fn get_attestation_doc<P: AsRef<Path>>(
 	uri: &str,
 	attestation_doc_path: P,
 	manifest_envelope_path: P,
-) {
+) -> Result<(), Error> {
 	let (cose_sign1, manifest_envelope) = match request::post(
 		uri,
 		&ProtocolMsg::LiveAttestationDocRequest,
 	) {
-		Ok(ProtocolMsg::LiveAttestationDocResponse {
-			nsm_response: NsmResponse::Attestation { document },
-			manifest_envelope: Some(manifest_envelope),
-		}) => (document, manifest_envelope),
-		Ok(ProtocolMsg::LiveAttestationDocResponse {
-			nsm_response: _,
-			manifest_envelope: None,
-		}) => panic!(
-			"ManifestEnvelope does not exist in enclave - likely waiting for boot instruction"
-		),
-		r => panic!("Unexpected response: {r:?}"),
+		Ok(
+			ProtocolMsg::LiveAttestationDocResponse {
+				nsm_response: NsmResponse::Attestation { document },
+				manifest_envelope: Some(manifest_envelope),
+			}
+			| ProtocolMsg::LiveAttestationDocAuthResponse {
+				nsm_response: NsmResponse::Attestation { document },
+				manifest_envelope: Some(manifest_envelope),
+				..
+			},
+		) => (document, manifest_envelope),
+		Ok(
+			ProtocolMsg::LiveAttestationDocResponse {
+				manifest_envelope: None,
+				..
+			}
+			| ProtocolMsg::LiveAttestationDocAuthResponse {
+				manifest_envelope: None,
+				..
+			},
+		) => {
+			return Err(Error::UnexpectedProtocolMsgResponse(
+				"ManifestEnvelope does not exist in enclave - likely waiting for boot instruction".to_string(),
+			));
+		}
+		Ok(r) => {
+			return Err(Error::UnexpectedProtocolMsgResponse(format!("{r:?}")));
+		}
+		Err(e) => return Err(Error::UnexpectedProtocolMsgResponse(e)),
 	};
 
 	write_with_msg(
 		attestation_doc_path.as_ref(),
 		&cose_sign1,
 		"COSE Sign1 Attestation Doc",
-	);
+	)?;
 	write_with_msg(
 		manifest_envelope_path.as_ref(),
-		&serde_json::to_vec(&manifest_envelope)
-			.expect("manifest enevelope is valid json"),
+		&serde_json::to_vec(&manifest_envelope)?,
 		"Manifest envelope",
-	);
+	)?;
+	Ok(())
 }
 
 pub(crate) struct ProxyReEncryptShareArgs<P: AsRef<Path>> {
@@ -1575,6 +1805,7 @@ pub(crate) struct ProxyReEncryptShareArgs<P: AsRef<Path>> {
 	pub unsafe_skip_attestation: bool,
 	pub unsafe_eph_path_override: Option<String>,
 	pub unsafe_auto_confirm: bool,
+	pub min_share_post_transport: Transport,
 }
 
 // Verifications in this focus around ensuring
@@ -1596,36 +1827,35 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 		unsafe_skip_attestation,
 		unsafe_eph_path_override,
 		unsafe_auto_confirm,
+		min_share_post_transport,
 	}: ProxyReEncryptShareArgs<P>,
 ) -> Result<(), Error> {
 	let manifest_envelope =
 		read_manifest_envelope_compat(&manifest_envelope_path)?;
+	if min_share_post_transport == (Transport::MlKem1024 {})
+		&& manifest_envelope.transports().0 == (Transport::P256 {})
+	{
+		return Err(Error::SharePostTransportBelowMinimum);
+	}
 	let attestation_doc =
 		read_attestation_doc(&attestation_doc_path, unsafe_skip_attestation)?;
 	let encrypted_share = std::fs::read(share_path)
 		.map_err(|e| Error::ReadShare(e.to_string()))?;
 
-	let pcr3_preimage = find_pcr3(&pcr3_preimage_path);
+	let pcr3_preimage = find_pcr3(&pcr3_preimage_path)?;
 	let manifest = manifest_envelope.clone().manifest();
+	let kinds = EphemeralKinds::of(&manifest_envelope);
 
 	// Verify the attestation doc matches up with the pcrs in the manifest
 	if unsafe_skip_attestation {
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
-		check_pcr3_preimage_against_manifest(
-			&pcr3_preimage,
-			&manifest.enclave().pcr3,
-		)?;
-
-		verify_attestation_doc_against_manifest_setup(
+		verify_setup(
+			kinds,
 			&attestation_doc,
-			ManifestAttestationInput {
-				manifest_hash: &manifest_envelope.manifest_hash(),
-				pcr0: &manifest.enclave().pcr0,
-				pcr1: &manifest.enclave().pcr1,
-				pcr2: &manifest.enclave().pcr2,
-				pcr3: &manifest.enclave().pcr3,
-			},
+			&pcr3_preimage,
+			manifest.enclave(),
+			&manifest_envelope.manifest_hash(),
 		)?;
 	}
 
@@ -1637,37 +1867,23 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 			.unwrap_or_else(|e| panic!("proxy_re_encrypt_share: Could not read ephemeral key from {eph_path:?}: {e:?}"))
 			.public_key()
 	} else {
-		P256Public::from_bytes(&attestation_doc.public_key.expect(
-			"proxy_re_encrypt_share: No ephemeral key in the attestation doc",
-		))
-		.expect("proxy_re_encrypt_share: Ephemeral key not valid public key")
+		let public_key = attestation_doc
+			.public_key
+			.ok_or(Error::AttestationDocMissingField)?;
+		P256Public::from_bytes(kinds.split_public_key(&public_key).0)?
 	};
 
 	let member = QuorumMember { pub_key: pair.public_key_bytes()?, alias };
 
-	if !proxy_re_encrypt_share_programmatic_verifications(
+	if !proxy_re_encrypt_share_verifications(
 		&manifest_envelope,
-		&get_manifest_set(manifest_set_dir),
 		&member,
-	) {
+		&manifest_set_dir,
+		&pcr3_preimage,
+		unsafe_auto_confirm,
+	)? {
 		eprintln!("Exiting early without re-encrypting / approving");
 		std::process::exit(1);
-	}
-
-	if !unsafe_auto_confirm {
-		let stdin = io::stdin();
-		let stdin_locked = stdin.lock();
-		let mut prompter =
-			Prompter { reader: stdin_locked, writer: io::stdout() };
-		if !proxy_re_encrypt_share_human_verifications(
-			&manifest_envelope,
-			&pcr3_preimage,
-			&mut prompter,
-		) {
-			eprintln!("Exiting early without re-encrypting / approving");
-			std::process::exit(1);
-		}
-		drop(prompter);
 	}
 
 	let share = {
@@ -1685,17 +1901,63 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 	})
 	.expect("Could not serialize Approval");
 
-	write_with_msg(approval_path.as_ref(), &approval, "Share Set Approval");
+	write_with_msg(approval_path.as_ref(), &approval, "Share Set Approval")?;
 
 	write_with_msg(
 		eph_wrapped_share_path.as_ref(),
 		&share,
 		"Ephemeral key wrapped share",
-	);
+	)?;
 
 	drop(pair);
 
 	Ok(())
+}
+
+/// Check that a v3 manifest takes P-256 share posts and `member` is in its
+/// share set, or run the legacy checks for an older manifest.
+fn proxy_re_encrypt_share_verifications<P: AsRef<Path>>(
+	manifest_envelope: &VersionedManifestEnvelope,
+	member: &QuorumMember,
+	manifest_set_dir: P,
+	pcr3_preimage: &str,
+	unsafe_auto_confirm: bool,
+) -> Result<bool, Error> {
+	if let VersionedManifestEnvelope::V3(envelope) = manifest_envelope {
+		if envelope.manifest.share_post_transport != (Transport::P256 {}) {
+			return Err(Error::SharePostTransportNotP256);
+		}
+		let member = ShareSetMemberV3 {
+			alias: member.alias.clone(),
+			key_id: AnyKeyId::P256(P256KeyId::from_public_key(
+				&P256Public::from_bytes(&member.pub_key)?,
+			)),
+		};
+		return post_share_to_target_verifications(
+			envelope,
+			&member,
+			manifest_set_dir,
+			pcr3_preimage,
+			unsafe_auto_confirm,
+		);
+	}
+	if !proxy_re_encrypt_share_programmatic_verifications(
+		manifest_envelope,
+		&get_manifest_set(manifest_set_dir)?,
+		member,
+	) {
+		return Ok(false);
+	}
+	if unsafe_auto_confirm {
+		return Ok(true);
+	}
+	let stdin = io::stdin();
+	let mut prompter = Prompter { reader: stdin.lock(), writer: io::stdout() };
+	Ok(proxy_re_encrypt_share_human_verifications(
+		manifest_envelope,
+		pcr3_preimage,
+		&mut prompter,
+	))
 }
 
 fn proxy_re_encrypt_share_programmatic_verifications(
@@ -1710,14 +1972,14 @@ fn proxy_re_encrypt_share_programmatic_verifications(
 		return false;
 	}
 
-	if *manifest.manifest_set() != *manifest_set {
+	if manifest.manifest_set() != Some(manifest_set) {
 		eprintln!(
 			"Manifest's manifest set does not match locally found Manifest Set"
 		);
 		return false;
 	}
 
-	if !manifest.share_set().members.contains(member) {
+	if !manifest.share_set().is_some_and(|set| set.members.contains(member)) {
 		eprintln!(
 			"The provided share set key and alias are not part of the Share Set"
 		);
@@ -1742,7 +2004,7 @@ where
 	{
 		let prompt = format!(
 			"Is this the correct namespace name: {}? (y/n)",
-			manifest.namespace().name
+			manifest.namespace_name()
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1753,7 +2015,7 @@ where
 	{
 		let prompt = format!(
 			"Is this the correct namespace nonce: {}? (y/n)",
-			manifest.namespace().nonce
+			manifest.namespace_nonce()
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1773,6 +2035,7 @@ where
 	{
 		let mut approvers = manifest_envelope
 			.manifest_set_approvals()
+			.unwrap_or_default()
 			.iter()
 			.cloned()
 			.map(|m| m.member.alias)
@@ -1816,6 +2079,653 @@ pub(crate) fn post_share<P: AsRef<Path>>(
 	}
 
 	Ok(())
+}
+
+/// Generate an operator seed file at `seed_path` and write the operator's
+/// ML-DSA-87 auth key as a CBOR COSE key record to `pub_path`, for the key
+/// table of v3 manifests.
+pub(crate) fn generate_operator_seed<P: AsRef<Path>>(
+	seed_path: P,
+	pub_path: P,
+) -> Result<(), Error> {
+	let mut seed = Zeroizing::new([0u8; 32]);
+	getrandom::fill(&mut *seed).map_err(|_| Error::FailedToGenerateSeed)?;
+	let contents = Zeroizing::new(format!(
+		"op-seed-v1:{}\n",
+		*Zeroizing::new(qos_hex::encode(&*seed))
+	));
+	let operator = OperatorSeed::from_file_contents(&contents)
+		.and_then(OperatorKeys::from_seed)?;
+	write_secret_with_msg(
+		seed_path.as_ref(),
+		contents.as_bytes(),
+		"Operator Seed",
+	)?;
+	write_with_msg(
+		pub_path.as_ref(),
+		&operator.auth_key().to_cbor(),
+		"Operator Auth Key",
+	)?;
+	println!("Operator auth key id: {}", operator.auth_key().id());
+	Ok(())
+}
+
+/// Check a `.pub` file's key record as written by `generate-operator-seed`
+/// and take its key id, which `pin` checks against the role.
+fn pin_key_record<T>(
+	path: &Path,
+	record: &[u8],
+	pin: impl FnOnce(KeyId, &[u8]) -> Result<T, qos_key_set::Error>,
+) -> Result<T, Error> {
+	CoseKey::from_cbor(record)
+		.and_then(|key| pin(key.key_id(), record))
+		.map_err(|error| Error::InvalidKeyRecordFile {
+			path: path.display().to_string(),
+			error,
+		})
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, Error> {
+	fs::read(path).map_err(|e| Error::FailedToRead {
+		path: path.display().to_string(),
+		error: e.to_string(),
+	})
+}
+
+fn read_file_string(path: &Path) -> Result<String, Error> {
+	fs::read_to_string(path).map_err(|e| Error::FailedToRead {
+		path: path.display().to_string(),
+		error: e.to_string(),
+	})
+}
+
+fn pin_operator_key(
+	path: &Path,
+	record: &[u8],
+) -> Result<VerifyingKey<Operator>, Error> {
+	pin_key_record(path, record, |id, record| {
+		operator_key(&id.try_into()?, record)
+	})
+}
+
+/// A set directory's operator keys by alias, sorted by alias.
+fn read_operator_keys<P: AsRef<Path>>(
+	dir: P,
+) -> Result<Vec<(String, VerifyingKey<Operator>)>, Error> {
+	find_pub_files(dir)
+		.into_iter()
+		.map(|(alias, path)| {
+			let record = read_file(&path)?;
+			Ok((alias, pin_operator_key(&path, &record)?))
+		})
+		.collect()
+}
+
+/// A `.pub` file's key: a binary key record or a hex P-256 public key.
+enum PubFile {
+	KeyRecord(Vec<u8>),
+	P256(P256Public),
+}
+
+fn read_pub_file(path: &Path) -> Result<PubFile, Error> {
+	// A key record is a CBOR map, whose first byte is never valid UTF-8.
+	match String::from_utf8(read_file(path)?) {
+		Err(record) => Ok(PubFile::KeyRecord(record.into_bytes())),
+		Ok(hex) => Ok(PubFile::P256(P256Public::from_bytes(
+			&qos_hex::decode(hex.trim())?,
+		)?)),
+	}
+}
+
+/// A key table entry and the `id` text the table is sorted by.
+fn key_table_entry<R: SigningRole>(key: &VerifyingKey<R>) -> (String, String) {
+	(key.id().key_id().digest_text(), key.key_table_entry())
+}
+
+/// A set directory's `.pub` files by alias, sorted by alias.
+fn find_pub_files<P: AsRef<Path>>(dir: P) -> Vec<(String, PathBuf)> {
+	let mut files: Vec<_> = find_file_paths(&dir)
+		.into_iter()
+		.filter_map(|path| {
+			let file_name = split_file_name(&path);
+			if file_name.last().is_none_or(|s| s.as_str() != PUB_EXT) {
+				return None;
+			}
+			Some((file_name.into_iter().next()?, path))
+		})
+		.collect();
+	files.sort();
+	files
+}
+
+pub(crate) struct ManifestV3Inputs<P: AsRef<Path>> {
+	pub qos_release_dir_path: P,
+	pub pcr3_preimage_path: P,
+	pub pivot_hash_path: P,
+	pub quorum_key_path: P,
+	pub manifest_set_dir: P,
+	pub share_set_dir: P,
+}
+
+/// The v3 sets, quorum key, enclave and pivot hash read from local files,
+/// with the key table of the ML-DSA-87 keys and the legacy P-256 quorum key
+/// among them.
+struct LocalManifestV3 {
+	quorum_key: AnyKeyId<Quorum>,
+	manifest_set: ManifestSetV3,
+	share_set: ShareSetV3,
+	enclave: NitroConfig,
+	pivot_hash: [u8; 32],
+	key_table: String,
+}
+
+impl<P: AsRef<Path>> ManifestV3Inputs<P> {
+	fn read(self) -> Result<LocalManifestV3, Error> {
+		let mut table = Vec::new();
+		let quorum_path = self.quorum_key_path.as_ref();
+		let quorum_key = match read_pub_file(quorum_path)? {
+			PubFile::KeyRecord(bytes) => {
+				let key: VerifyingKey<Quorum> =
+					pin_key_record(quorum_path, &bytes, |id, record| {
+						quorum_key(&id.try_into()?, record)
+					})?;
+				table.push(key_table_entry(&key));
+				AnyKeyId::MlDsa87(key.id())
+			}
+			PubFile::P256(public) => {
+				let key = public.to_bytes();
+				let id = P256KeyId::from_public_key(&public);
+				let entry =
+					KeyTableEntry::P256LegacyKey { id: *id.key_id(), key };
+				table.push((
+					id.key_id().digest_text(),
+					qos_json::to_string(&entry)?,
+				));
+				AnyKeyId::P256(id)
+			}
+		};
+
+		let members = read_operator_keys(&self.manifest_set_dir)?
+			.into_iter()
+			.map(|(alias, key)| {
+				table.push(key_table_entry(&key));
+				ManifestSetMemberV3 { alias, key_id: key.id() }
+			})
+			.collect();
+		let manifest_set = ManifestSetV3 {
+			threshold: nonzero_threshold(&self.manifest_set_dir)?,
+			members,
+		};
+
+		let members = find_pub_files(&self.share_set_dir)
+			.into_iter()
+			.map(|(alias, path)| {
+				let key_id = match read_pub_file(&path)? {
+					PubFile::KeyRecord(bytes) => {
+						let key = pin_operator_key(&path, &bytes)?;
+						table.push(key_table_entry(&key));
+						AnyKeyId::MlDsa87(key.id())
+					}
+					PubFile::P256(public) => {
+						AnyKeyId::P256(P256KeyId::from_public_key(&public))
+					}
+				};
+				Ok(ShareSetMemberV3 { alias, key_id })
+			})
+			.collect::<Result<_, Error>>()?;
+		let share_set = ShareSetV3 {
+			threshold: nonzero_threshold(&self.share_set_dir)?,
+			members,
+		};
+
+		table.sort();
+		table.dedup();
+		let key_table = format!(
+			"[{}]",
+			table
+				.into_iter()
+				.map(|(_, entry)| entry)
+				.collect::<Vec<_>>()
+				.join(",")
+		);
+
+		Ok(LocalManifestV3 {
+			quorum_key,
+			manifest_set,
+			share_set,
+			enclave: extract_nitro_config(
+				self.qos_release_dir_path,
+				self.pcr3_preimage_path,
+			)?,
+			pivot_hash: extract_pivot_hash(self.pivot_hash_path)?,
+			key_table,
+		})
+	}
+}
+
+pub(crate) struct GenerateManifestV3Args<P: AsRef<Path>> {
+	pub args: GenerateManifestArgs<P>,
+	pub share_post_transport: Transport,
+	pub key_forward_transport: Transport,
+	pub key_table_path: P,
+}
+
+pub(crate) fn generate_manifest_v3<P: AsRef<Path>>(
+	GenerateManifestV3Args {
+		args,
+		share_post_transport,
+		key_forward_transport,
+		key_table_path,
+	}: GenerateManifestV3Args<P>,
+) -> Result<(), Error> {
+	if args.patch_set_dir.is_some() {
+		return Err(Error::ManifestV2DoesNotSupportPatchSet);
+	}
+	let local = ManifestV3Inputs {
+		qos_release_dir_path: args.qos_release_dir_path,
+		pcr3_preimage_path: args.pcr3_preimage_path,
+		pivot_hash_path: args.pivot_hash_path,
+		quorum_key_path: args.quorum_key_path,
+		manifest_set_dir: args.manifest_set_dir,
+		share_set_dir: args.share_set_dir,
+	}
+	.read()?;
+	let manifest = ManifestV3 {
+		version: ManifestVersionV3::V3,
+		namespace: NamespaceV3 {
+			name: args.namespace,
+			nonce: args.nonce,
+			quorum_key: local.quorum_key,
+		},
+		pivot: PivotConfigV3 {
+			hash: local.pivot_hash,
+			restart: args.restart_policy,
+			bridge_config: args.bridge_config,
+			debug_mode: args.debug_mode,
+			args: args.pivot_args,
+			env: None,
+		},
+		manifest_set: local.manifest_set,
+		share_set: local.share_set,
+		share_post_transport,
+		key_forward_transport,
+		enclave: local.enclave,
+		dns: args.dns_resolvers.map(|resolvers| DnsConfig { resolvers }),
+	};
+
+	write_with_msg(
+		args.manifest_path.as_ref(),
+		&qos_json::to_vec(&manifest)?,
+		"Manifest",
+	)?;
+	write_with_msg(
+		key_table_path.as_ref(),
+		local.key_table.as_bytes(),
+		"Key Table",
+	)?;
+	Ok(())
+}
+
+pub(crate) struct ApproveManifestV3Args<P: AsRef<Path>> {
+	pub operator_seed_path: P,
+	pub manifest_path: P,
+	pub manifest_approvals_dir: P,
+	pub inputs: ManifestV3Inputs<P>,
+	pub alias: String,
+	pub unsafe_auto_confirm: bool,
+}
+
+/// Check a v3 manifest against the local sets, quorum key, enclave and pivot
+/// hash, and sign it with the operator's ML-DSA-87 auth key.
+pub(crate) fn approve_manifest_v3<P: AsRef<Path>>(
+	args: ApproveManifestV3Args<P>,
+) -> Result<(), Error> {
+	let versioned = read_manifest_compat(&args.manifest_path)?;
+	let VersionedManifest::V3(manifest) = &versioned else {
+		return Err(Error::UnsupportedManifestVersion);
+	};
+	let operator = OperatorSeed::from_file(&args.operator_seed_path)
+		.and_then(OperatorKeys::from_seed)?;
+	let member = ManifestSetMemberV3 {
+		alias: args.alias,
+		key_id: operator.auth_key().id(),
+	};
+	let local = args.inputs.read()?;
+
+	let mismatches = [
+		(manifest.namespace.quorum_key != local.quorum_key, "quorum key"),
+		(manifest.manifest_set != local.manifest_set, "manifest set"),
+		(manifest.share_set != local.share_set, "share set"),
+		(manifest.enclave != local.enclave, "enclave config"),
+		(manifest.pivot.hash != local.pivot_hash, "pivot hash"),
+		(!manifest.manifest_set.members.contains(&member), "approver"),
+	];
+	for (_, what) in mismatches.iter().filter(|(mismatch, _)| *mismatch) {
+		eprintln!("The manifest's {what} does not match the local {what}");
+	}
+	if mismatches.iter().any(|(mismatch, _)| *mismatch) {
+		eprintln!("Exiting early without approving manifest");
+		std::process::exit(1);
+	}
+
+	if !args.unsafe_auto_confirm {
+		let stdin = io::stdin();
+		let mut prompter =
+			Prompter { reader: stdin.lock(), writer: io::stdout() };
+		let transports = [
+			format!(
+				"Is this the correct share post transport: {:?}? (y/n)",
+				manifest.share_post_transport
+			),
+			format!(
+				"Is this the correct key forward transport: {:?}? (y/n)",
+				manifest.key_forward_transport
+			),
+		];
+		if !approve_manifest_human_verifications(&versioned, &mut prompter)
+			|| !transports.iter().all(|p| prompter.prompt_is_yes(p))
+		{
+			eprintln!("Exiting early without approving manifest");
+			std::process::exit(1);
+		}
+	}
+
+	let approval = ApprovalV3 {
+		signature: operator
+			.sign(MANIFEST_APPROVAL, &manifest.manifest_hash())?,
+		member,
+	};
+	let approval_path = args.manifest_approvals_dir.as_ref().join(format!(
+		"{}-{}-{}.v3.{}",
+		approval.member.alias,
+		manifest.namespace.name.replace('/', "-"),
+		manifest.namespace.nonce,
+		APPROVAL_EXT
+	));
+	write_with_msg(
+		&approval_path,
+		&serde_json::to_vec(&approval)?,
+		"Manifest Approval",
+	)?;
+	Ok(())
+}
+
+fn find_approvals_v3<P: AsRef<Path>>(dir: P) -> Result<Vec<ApprovalV3>, Error> {
+	let mut approvals: Vec<ApprovalV3> = read_approval_files(dir, |b| {
+		let approval: serde_json::Value = serde_json::from_slice(b)?;
+		if !is_v3_approval(&approval) {
+			serde_json::from_value::<Approval>(approval)?;
+			return Ok(None);
+		}
+		serde_json::from_value(approval).map(Some)
+	})?
+	.into_iter()
+	.flatten()
+	.collect();
+	approvals.sort_by(|a, b| a.member.alias.cmp(&b.member.alias));
+	Ok(approvals)
+}
+
+pub(crate) struct PostShareToTargetArgs<P: AsRef<Path>> {
+	pub uri: String,
+	pub pair: PairOrYubi,
+	pub share_path: P,
+	pub manifest_envelope_path: P,
+	pub pcr3_preimage_path: P,
+	pub manifest_set_dir: P,
+	pub alias: String,
+	pub operator_seed_path: Option<String>,
+	pub unsafe_skip_attestation: bool,
+	pub unsafe_auto_confirm: bool,
+	pub validation_time_override: Option<u64>,
+	pub unsafe_attestation_root_cert_path: Option<String>,
+}
+
+/// Post the operator's share to the one-time target the enclave issues them,
+/// for a v3 manifest whose `share_post_transport` is
+/// `hpkeMlKem1024EphMlDsa87`.
+pub(crate) fn post_share_to_target<P: AsRef<Path>>(
+	PostShareToTargetArgs {
+		uri,
+		mut pair,
+		share_path,
+		manifest_envelope_path,
+		pcr3_preimage_path,
+		manifest_set_dir,
+		alias,
+		operator_seed_path,
+		unsafe_skip_attestation,
+		unsafe_auto_confirm,
+		validation_time_override,
+		unsafe_attestation_root_cert_path,
+	}: PostShareToTargetArgs<P>,
+) -> Result<(), Error> {
+	let manifest_envelope =
+		read_manifest_envelope_compat(&manifest_envelope_path)?;
+	let kinds = EphemeralKinds::of(&manifest_envelope);
+	let VersionedManifestEnvelope::V3(envelope) = manifest_envelope else {
+		return Err(Error::UnsupportedManifestVersion);
+	};
+	let manifest = &envelope.manifest;
+	if manifest.share_post_transport != (Transport::MlKem1024 {}) {
+		return Err(Error::SharePostTransportNotMlKem1024);
+	}
+	let holder = share_holder(operator_seed_path.as_deref(), &mut pair)?;
+	let member_id = holder.member_id();
+	let pcr3_preimage = find_pcr3(&pcr3_preimage_path)?;
+	if !post_share_to_target_verifications(
+		&envelope,
+		&ShareSetMemberV3 { alias, key_id: member_id },
+		&manifest_set_dir,
+		&pcr3_preimage,
+		unsafe_auto_confirm,
+	)? {
+		eprintln!("Exiting early without posting the share");
+		std::process::exit(1);
+	}
+
+	let (document, ephemeral_auth_key, target) =
+		fetch_share_target(&uri, &member_id)?;
+
+	let manifest_hash = manifest.manifest_hash();
+	let attestation_doc = extract_attestation_doc(
+		&document,
+		unsafe_skip_attestation,
+		validation_time_override,
+		unsafe_attestation_root_cert_path,
+	)?;
+	if unsafe_skip_attestation {
+		println!("**WARNING:** Skipping attestation document verification.");
+	} else {
+		verify_setup(
+			kinds,
+			&attestation_doc,
+			&pcr3_preimage,
+			&manifest.enclave,
+			&manifest_hash,
+		)?;
+	}
+	let (Some(public_key), Some(user_data)) =
+		(attestation_doc.public_key, attestation_doc.user_data)
+	else {
+		return Err(Error::AttestationDocMissingField);
+	};
+
+	let encrypted_share =
+		fs::read(share_path).map_err(|e| Error::ReadShare(e.to_string()))?;
+	let target = SignedTarget::from_cbor(&base64url::decode(&target)?)?;
+	let envelope = encrypt_to_attested_target(
+		kinds.split_public_key(&public_key).1,
+		&user_data,
+		&base64url::decode(&ephemeral_auth_key)?,
+		&target,
+		SHARE_POST,
+		&manifest_hash,
+		&pair.decrypt(&encrypted_share)?,
+	)?;
+	let envelope = base64url::encode(&envelope.to_cbor());
+
+	let (member_key, signature) = sign_share_post(
+		&holder,
+		&mut pair,
+		&share_post_auth_record(&manifest_hash, &target, &envelope),
+	)?;
+	let request = ProtocolMsg::SharePostAuthRequest {
+		member: member_id.to_string(),
+		envelope,
+		member_key,
+		signature,
+	};
+	match request::post_json(&uri, &request) {
+		Ok(ProtocolMsg::ProvisionResponse { reconstructed: true }) => {
+			println!("The quorum key has been reconstructed.");
+		}
+		Ok(ProtocolMsg::ProvisionResponse { reconstructed: false }) => {
+			println!("The quorum key has *not* been reconstructed.");
+		}
+		Ok(r) => {
+			return Err(Error::UnexpectedProtocolMsgResponse(format!("{r:?}")));
+		}
+		Err(e) => return Err(Error::UnexpectedProtocolMsgResponse(e)),
+	}
+	Ok(())
+}
+
+/// The share-set member that posts a share: the P-256 key of the pair, or
+/// the ML-DSA-87 operator keys from an operator seed.
+enum ShareHolder {
+	P256(P256Public),
+	MlDsa87(OperatorKeys),
+}
+
+impl ShareHolder {
+	fn member_id(&self) -> AnyKeyId<Operator> {
+		match self {
+			Self::P256(public) => {
+				AnyKeyId::P256(P256KeyId::from_public_key(public))
+			}
+			Self::MlDsa87(operator) => {
+				AnyKeyId::MlDsa87(operator.auth_key().id())
+			}
+		}
+	}
+}
+
+/// The ML-DSA-87 operator keys from `operator_seed_path`, when given,
+/// otherwise the P-256 key id of `pair`.
+fn share_holder(
+	operator_seed_path: Option<&str>,
+	pair: &mut PairOrYubi,
+) -> Result<ShareHolder, Error> {
+	let Some(path) = operator_seed_path else {
+		let key = pair.public_key_bytes()?;
+		return Ok(ShareHolder::P256(P256Public::from_bytes(&key)?));
+	};
+	OperatorSeed::from_file(path)
+		.and_then(OperatorKeys::from_seed)
+		.map(ShareHolder::MlDsa87)
+		.map_err(Error::from)
+}
+
+/// Request `member`'s share target: the setup attestation document, the
+/// auth key as a base64url CBOR COSE key and the signed target.
+fn fetch_share_target(
+	uri: &str,
+	member: &AnyKeyId<Operator>,
+) -> Result<(Vec<u8>, String, String), Error> {
+	let request =
+		ProtocolMsg::ShareTargetRequest { member: member.to_string() };
+	match request::post_json(uri, &request) {
+		Ok(ProtocolMsg::ShareTargetResponse {
+			nsm_response: NsmResponse::Attestation { document },
+			ephemeral_auth_key,
+			target,
+		}) => Ok((document, ephemeral_auth_key, target)),
+		Ok(r) => Err(Error::UnexpectedProtocolMsgResponse(format!("{r:?}"))),
+		Err(e) => Err(Error::UnexpectedProtocolMsgResponse(e)),
+	}
+}
+
+/// The share-set member's public key and signature over a share post
+/// `record`: with the ML-DSA-87 operator key of `holder`, otherwise with
+/// the P-256 key of `pair`.
+fn sign_share_post(
+	holder: &ShareHolder,
+	pair: &mut PairOrYubi,
+	record: &str,
+) -> Result<(String, String), Error> {
+	Ok(match holder {
+		ShareHolder::MlDsa87(operator) => (
+			base64url::encode(&operator.auth_key().to_cbor()),
+			base64url::encode(
+				&operator.sign(SHARE_APPROVAL, record.as_bytes())?.to_cbor(),
+			),
+		),
+		ShareHolder::P256(public) => (
+			qos_hex::encode(&public.to_bytes()),
+			qos_hex::encode(&pair.sign(record.as_bytes())?),
+		),
+	})
+}
+
+fn post_share_to_target_verifications<P: AsRef<Path>>(
+	envelope: &ManifestEnvelopeV3,
+	member: &ShareSetMemberV3,
+	manifest_set_dir: P,
+	pcr3_preimage: &str,
+	unsafe_auto_confirm: bool,
+) -> Result<bool, Error> {
+	let manifest = &envelope.manifest;
+	let local_members: Vec<_> = read_operator_keys(&manifest_set_dir)?
+		.into_iter()
+		.map(|(alias, key)| ManifestSetMemberV3 { alias, key_id: key.id() })
+		.collect();
+	if let Err(e) = envelope.check_approvals() {
+		eprintln!("Manifest envelope did not have valid approvals: {e:?}");
+		return Ok(false);
+	}
+	if manifest.manifest_set.members != local_members
+		|| manifest.manifest_set.threshold != find_threshold(&manifest_set_dir)?
+	{
+		eprintln!(
+			"Manifest's manifest set does not match locally found Manifest Set"
+		);
+		return Ok(false);
+	}
+	if !manifest.share_set.members.contains(member) {
+		eprintln!(
+			"The provided share set key and alias are not part of the Share Set"
+		);
+		return Ok(false);
+	}
+	if unsafe_auto_confirm {
+		return Ok(true);
+	}
+
+	let mut approvers: Vec<_> = envelope
+		.manifest_set_approvals
+		.iter()
+		.map(|a| format!("\talias: {}", a.member.alias))
+		.collect();
+	approvers.sort();
+	let stdin = io::stdin();
+	let mut prompter = Prompter { reader: stdin.lock(), writer: io::stdout() };
+	Ok([
+		format!("Is this the correct namespace name: {}?", manifest.namespace.name),
+		format!(
+			"Is this the correct namespace nonce: {}?",
+			manifest.namespace.nonce
+		),
+		format!(
+			"Does this AWS IAM role belong to the intended organization: {pcr3_preimage}?"
+		),
+		format!(
+			"The following manifest set members approved:\n{}\nIs this ok?",
+			approvers.join("\n")
+		),
+	]
+	.iter()
+	.all(|prompt| prompter.prompt_is_yes(&format!("{prompt} (y/n)"))))
 }
 
 #[cfg(feature = "smartcard")]
@@ -1881,7 +2791,7 @@ pub(crate) fn p256_sign<P: AsRef<Path>>(
 		signature_path.as_ref(),
 		signature.as_bytes(),
 		"p256 signature",
-	);
+	)?;
 
 	Ok(())
 }
@@ -1896,7 +2806,7 @@ pub(crate) fn p256_asymmetric_encrypt<P: AsRef<Path>>(
 
 	let ciphertext = public.encrypt(&plaintext)?;
 
-	write_with_msg(ciphertext_path.as_ref(), &ciphertext, "Ciphertext");
+	write_with_msg(ciphertext_path.as_ref(), &ciphertext, "Ciphertext")?;
 
 	Ok(())
 }
@@ -1917,7 +2827,11 @@ pub(crate) fn p256_asymmetric_decrypt<P: AsRef<Path>>(
 		plaintext
 	};
 
-	write_secret_with_msg(plaintext_path.as_ref(), &file_contents, "Plaintext");
+	write_secret_with_msg(
+		plaintext_path.as_ref(),
+		&file_contents,
+		"Plaintext",
+	)?;
 
 	Ok(())
 }
@@ -1925,20 +2839,16 @@ pub(crate) fn p256_asymmetric_decrypt<P: AsRef<Path>>(
 pub(crate) fn get_ephemeral_key_hex<P: AsRef<Path>>(
 	attestation_doc_path: P,
 	ephemeral_key_path: P,
-) {
+) -> Result<(), Error> {
 	let bytes = fs::read(attestation_doc_path)
-		.unwrap_or_else(|e| panic!("Failed reading attestation doc: {e:?}"));
+		.map_err(Error::FailedToReadAttestationDoc)?;
 	let attestation_doc: AttestationDoc =
-		extract_attestation_doc(bytes.as_ref(), true, None);
-	let ephemeral_key = P256Public::from_bytes(
-		&attestation_doc
-			.public_key
-			.expect("No ephemeral key in the attestation doc"),
-	)
-	.expect("Ephemeral key not valid public key");
-	ephemeral_key.to_hex_file(ephemeral_key_path).unwrap_or_else(|e| {
-		panic!("Failed to encode ephemeral key to hex: {e:?}")
-	});
+		extract_attestation_doc(bytes.as_ref(), true, None, None)?;
+	let public_key =
+		attestation_doc.public_key.ok_or(Error::AttestationDocMissingField)?;
+	let (p256, _) = EphemeralKinds { auth: true }.split_public_key(&public_key);
+	P256Public::from_bytes(p256)?.to_hex_file(ephemeral_key_path)?;
+	Ok(())
 }
 
 pub(crate) fn display<P: AsRef<Path>>(
@@ -2019,7 +2929,7 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	args: Vec<String>,
 	host_config: Vec<BridgeConfig>,
 	unsafe_eph_path_override: Option<&str>,
-) {
+) -> Result<(), Error> {
 	// Generate a quorum key
 	let quorum_pair = P256Pair::generate().expect("Failed P256 key gen");
 	let quorum_public_der = quorum_pair.public_key().to_bytes();
@@ -2104,7 +3014,7 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 		pivot,
 	)
 	.unwrap();
-	let attestation_doc = extract_attestation_doc(&document, true, None);
+	let attestation_doc = extract_attestation_doc(&document, true, None, None)?;
 
 	// Pull out the ephemeral key or use the override
 	let eph_pub: P256Public = if let Some(eph_path) = unsafe_eph_path_override {
@@ -2163,6 +3073,7 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	));
 
 	println!("Enclave is provisioned!");
+	Ok(())
 }
 
 pub(crate) fn shamir_split(
@@ -2181,7 +3092,7 @@ pub(crate) fn shamir_split(
 	for (i, share) in shares.iter().enumerate() {
 		let file_name = format!("{}.share", i + 1);
 		let file_path = PathBuf::from(&output_dir).join(&file_name);
-		write_secret_with_msg(&file_path, &share[..], &file_name);
+		write_secret_with_msg(&file_path, &share[..], &file_name)?;
 	}
 
 	Ok(())
@@ -2207,7 +3118,7 @@ pub(crate) fn shamir_reconstruct(
 		output_path.as_ref(),
 		&secret,
 		"Reconstructed secret",
-	);
+	)?;
 
 	Ok(())
 }
@@ -2234,48 +3145,47 @@ fn find_file_paths<P: AsRef<Path>>(dir: P) -> Vec<PathBuf> {
 		.collect()
 }
 
-fn find_threshold<P: AsRef<Path>>(dir: P) -> u32 {
+fn nonzero_threshold<P: AsRef<Path>>(dir: P) -> Result<u32, Error> {
+	match find_threshold(&dir)? {
+		0 => Err(Error::ZeroThreshold(dir.as_ref().to_path_buf())),
+		threshold => Ok(threshold),
+	}
+}
+
+fn find_threshold<P: AsRef<Path>>(dir: P) -> Result<u32, Error> {
 	// We expect the threshold file to be named `quorum_threshold` and contain a
 	// single line with just the a base 10 number. It should live in the
 	// directory containing the keys in the set.
 
-	let mut probably_threshold: Vec<u32> = find_file_paths(&dir)
+	let probably_threshold: Vec<u32> = find_file_paths(&dir)
 		.iter()
-		.filter_map(|path| {
+		.filter(|path| {
 			let file_name = split_file_name(path);
-			if file_name.len() != 1
-				|| file_name
+			file_name.len() == 1
+				&& file_name
 					.first()
-					.is_none_or(|s| s.as_str() != QUORUM_THRESHOLD_FILE)
-			{
-				return None;
-			}
-
-			let file =
-				File::open(path).expect("failed to open quorum_threshold file");
-			let threshold: u32 = std::io::BufReader::new(file)
+					.is_some_and(|s| s.as_str() == QUORUM_THRESHOLD_FILE)
+		})
+		.map(|path| {
+			let contents = read_file_string(path)?;
+			contents
 				.lines()
 				.next() // First line
-				.unwrap()
-				.unwrap()
-				.trim() // Trim any whitespace just to be sure
-				.parse() // Parse into a u32
-				.expect("Could not parse threshold into u32");
-
-			Some(threshold)
+				.and_then(|line| line.trim().parse().ok())
+				.ok_or_else(|| Error::InvalidQuorumThreshold(path.clone()))
 		})
-		.collect();
+		.collect::<Result<_, Error>>()?;
 
-	assert_eq!(
-		probably_threshold.len(),
-		1,
-		"Did not find exactly 1 threshold."
-	);
-
-	probably_threshold.remove(0)
+	match probably_threshold.as_slice() {
+		[threshold] => Ok(*threshold),
+		found => Err(Error::QuorumThresholdFileCount {
+			dir: dir.as_ref().to_path_buf(),
+			found: found.len(),
+		}),
+	}
 }
 
-fn get_share_set<P: AsRef<Path>>(dir: P) -> ShareSet {
+fn get_share_set<P: AsRef<Path>>(dir: P) -> Result<ShareSet, Error> {
 	let mut members: Vec<_> = find_file_paths(&dir)
 		.iter()
 		.filter_map(|path| {
@@ -2300,10 +3210,10 @@ fn get_share_set<P: AsRef<Path>>(dir: P) -> ShareSet {
 	// We want to try and build the same manifest regardless of the OS.
 	members.sort();
 
-	ShareSet { members, threshold: find_threshold(dir) }
+	Ok(ShareSet { members, threshold: find_threshold(dir)? })
 }
 
-fn get_manifest_set<P: AsRef<Path>>(dir: P) -> ManifestSet {
+fn get_manifest_set<P: AsRef<Path>>(dir: P) -> Result<ManifestSet, Error> {
 	let mut members: Vec<_> = find_file_paths(&dir)
 		.iter()
 		.filter_map(|path| {
@@ -2328,10 +3238,10 @@ fn get_manifest_set<P: AsRef<Path>>(dir: P) -> ManifestSet {
 	// We want to try and build the same manifest regardless of the OS.
 	members.sort();
 
-	ManifestSet { members, threshold: find_threshold(dir) }
+	Ok(ManifestSet { members, threshold: find_threshold(dir)? })
 }
 
-fn get_patch_set<P: AsRef<Path>>(dir: P) -> PatchSet {
+fn get_patch_set<P: AsRef<Path>>(dir: P) -> Result<PatchSet, Error> {
 	let mut members: Vec<_> = find_file_paths(&dir)
 		.iter()
 		.filter_map(|path| {
@@ -2353,10 +3263,10 @@ fn get_patch_set<P: AsRef<Path>>(dir: P) -> PatchSet {
 	// We want to try and build the same manifest regardless of the OS.
 	members.sort();
 
-	PatchSet { members, threshold: find_threshold(dir) }
+	Ok(PatchSet { members, threshold: find_threshold(dir)? })
 }
 
-fn get_genesis_set<P: AsRef<Path>>(dir: P) -> GenesisSet {
+fn get_genesis_set<P: AsRef<Path>>(dir: P) -> Result<GenesisSet, Error> {
 	let mut members: Vec<_> = find_file_paths(&dir)
 		.iter()
 		.filter_map(|path| {
@@ -2384,56 +3294,68 @@ fn get_genesis_set<P: AsRef<Path>>(dir: P) -> GenesisSet {
 	// We want to try and build the same manifest regardless of the OS.
 	members.sort();
 
-	GenesisSet { members, threshold: find_threshold(dir) }
+	Ok(GenesisSet { members, threshold: find_threshold(dir)? })
 }
 
 fn find_approvals<P: AsRef<Path>>(
 	boot_dir: P,
-	manifest: &VersionedManifest,
-) -> Vec<Approval> {
-	let manifest_hash = manifest.manifest_hash();
-	let approvals: Vec<_> = find_file_paths(&boot_dir)
+	manifest_hash: &Hash256,
+	manifest_set: &ManifestSet,
+) -> Result<Vec<Approval>, Error> {
+	let approvals: Vec<Approval> = read_approval_files(boot_dir, |b| {
+		let approval: serde_json::Value = serde_json::from_slice(b)?;
+		if is_v3_approval(&approval) {
+			return Ok(None);
+		}
+		serde_json::from_value(approval).map(Some)
+	})?
+	.into_iter()
+	.flatten()
+	.map(|approval: Approval| {
+		if !manifest_set.members.contains(&approval.member) {
+			return Err(Error::ApprovalMemberNotInManifestSet(
+				approval.member.alias,
+			));
+		}
+
+		let pub_key = P256Public::from_bytes(&approval.member.pub_key)
+			.map_err(Error::P256)?;
+		pub_key
+			.verify(manifest_hash, &approval.signature)
+			.map_err(|_| Error::InvalidSignature)?;
+
+		Ok(approval)
+	})
+	.collect::<Result<_, Error>>()?;
+	if approvals.len() < manifest_set.threshold as usize {
+		return Err(Error::NotEnoughApprovals {
+			found: approvals.len(),
+			threshold: manifest_set.threshold,
+		});
+	}
+
+	Ok(approvals)
+}
+
+/// A v3 approval is a JSON object with a `type` member; a pre-v3 approval
+/// has none.
+fn is_v3_approval(approval: &serde_json::Value) -> bool {
+	approval.get("type").is_some()
+}
+
+fn read_approval_files<T>(
+	dir: impl AsRef<Path>,
+	parse: impl Fn(&[u8]) -> serde_json::Result<T>,
+) -> Result<Vec<T>, Error> {
+	find_file_paths(&dir)
 		.iter()
-		.filter_map(|path| {
-			let file_name = split_file_name(path);
-			// Only look at files with the approval extension
-			if file_name.last().is_none_or(|s| s.as_str() != APPROVAL_EXT) {
-				return None;
-			}
-
-			let approval: Approval =
-				serde_json::from_slice(&fs::read(path).unwrap_or_else(|e| {
-					panic!(
-						"find_approvals: Could not read approval from {}: {e}",
-						path.display()
-					)
-				}))
-				.unwrap_or_else(|e| {
-					panic!(
-						"find_approvals: Could not deserialize approval from {}: {e}",
-						path.display()
-					)
-				});
-
-			assert!(
-				manifest.manifest_set().members.contains(&approval.member),
-				"Found approval from member ({:?}) not included in the Manifest Set",
-				approval.member.alias
-			);
-
-			let pub_key = P256Public::from_bytes(&approval.member.pub_key)
-				.expect("Failed to interpret pub key");
-			assert!(
-				pub_key.verify(&manifest_hash, &approval.signature).is_ok(),
-				"Approval signature could not be verified against manifest"
-			);
-
-			Some(approval)
+		.filter(|path| {
+			split_file_name(path)
+				.last()
+				.is_some_and(|s| s.as_str() == APPROVAL_EXT)
 		})
-		.collect();
-	assert!(approvals.len() >= manifest.manifest_set().threshold as usize);
-
-	approvals
+		.map(|path| Ok(parse(&read_file(path)?)?))
+		.collect()
 }
 
 fn read_manifest_compat<P: AsRef<Path>>(
@@ -2461,11 +3383,12 @@ fn read_attestation_doc<P: AsRef<Path>>(
 	let cose_sign1_der =
 		fs::read(path).map_err(Error::FailedToReadAttestationDoc)?;
 
-	Ok(extract_attestation_doc(
+	extract_attestation_doc(
 		cose_sign1_der.as_ref(),
 		unsafe_skip_attestation,
 		None,
-	))
+		None,
+	)
 }
 
 fn read_manifest_envelope_compat<P: AsRef<Path>>(
@@ -2481,6 +3404,9 @@ fn read_manifest_envelope_v1_compat<P: AsRef<Path>>(
 	file: P,
 ) -> Result<ManifestEnvelopeV1, Error> {
 	match read_manifest_envelope_compat(file)? {
+		VersionedManifestEnvelope::V3(_) => {
+			Err(Error::UnsupportedManifestVersion)
+		}
 		VersionedManifestEnvelope::V2(_) => {
 			Err(Error::ManifestV2NotConvertibleToBorsh)
 		}
@@ -2548,14 +3474,14 @@ fn extract_qos_pcrs<P: AsRef<Path>>(qos_release_dir_path: P) -> QosPcrs {
 	}
 }
 
-fn find_pcr3<P: AsRef<Path>>(file_path: P) -> String {
-	let file = File::open(file_path).expect("failed to open pcr3 preimage");
-	let mut lines = std::io::BufReader::new(file)
+fn find_pcr3<P: AsRef<Path>>(file_path: P) -> Result<String, Error> {
+	let path = file_path.as_ref();
+	let contents = read_file_string(path)?;
+	contents
 		.lines()
-		.collect::<Result<Vec<_>, _>>()
-		.unwrap();
-
-	lines.remove(0)
+		.next()
+		.map(str::to_string)
+		.ok_or_else(|| Error::EmptyPcr3PreimageFile(path.to_path_buf()))
 }
 
 fn pcr3_from_preimage(role_arn: &str) -> Vec<u8> {
@@ -2569,8 +3495,31 @@ fn pcr3_from_preimage(role_arn: &str) -> Vec<u8> {
 	sha_384(&preimage).to_vec()
 }
 
-fn extract_pcr3<P: AsRef<Path>>(file_path: P) -> Vec<u8> {
-	pcr3_from_preimage(&find_pcr3(file_path))
+fn extract_pcr3<P: AsRef<Path>>(file_path: P) -> Result<Vec<u8>, Error> {
+	Ok(pcr3_from_preimage(&find_pcr3(file_path)?))
+}
+
+/// Check `pcr3_preimage` against the manifest's PCR3, then the setup
+/// attestation document against `enclave` and `manifest_hash`.
+fn verify_setup(
+	kinds: EphemeralKinds,
+	attestation_doc: &AttestationDoc,
+	pcr3_preimage: &str,
+	enclave: &NitroConfig,
+	manifest_hash: &[u8],
+) -> Result<(), Error> {
+	check_pcr3_preimage_against_manifest(pcr3_preimage, &enclave.pcr3)?;
+	kinds.verify_setup_attestation(
+		attestation_doc,
+		ManifestAttestationInput {
+			manifest_hash,
+			pcr0: &enclave.pcr0,
+			pcr1: &enclave.pcr1,
+			pcr2: &enclave.pcr2,
+			pcr3: &enclave.pcr3,
+		},
+	)?;
+	Ok(())
 }
 
 fn check_pcr3_preimage_against_manifest(
@@ -2588,52 +3537,51 @@ fn check_pcr3_preimage_against_manifest(
 	}
 }
 
-fn extract_pivot_hash<P: AsRef<Path>>(file_path: P) -> Vec<u8> {
-	let file = File::open(file_path)
-		.expect("failed to open qos build fingerprints file");
-	let lines = std::io::BufReader::new(file)
+fn extract_pivot_hash<P: AsRef<Path>>(file_path: P) -> Result<Hash256, Error> {
+	let path = file_path.as_ref();
+	let read_error = |e: std::io::Error| Error::FailedToRead {
+		path: path.display().to_string(),
+		error: e.to_string(),
+	};
+	let line = std::io::BufReader::new(File::open(path).map_err(read_error)?)
 		.lines()
-		.collect::<Result<Vec<_>, _>>()
-		.unwrap();
-
-	qos_hex::decode(&lines[0]).expect("Failed to decode pivot hash as hex")
+		.next()
+		.ok_or(Error::PivotHashNot256Bits)?
+		.map_err(read_error)?;
+	qos_hex::decode(&line)?.try_into().map_err(|_| Error::PivotHashNot256Bits)
 }
 
 /// Extract the attestation doc from a COSE Sign1 structure. Validates the cert
 /// chain and basic semantics.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if extraction or validation fails.
+/// Errors if extraction or validation fails, the root certificate override
+/// cannot be read, or the system clock reads before the Unix epoch.
 pub(crate) fn extract_attestation_doc(
 	cose_sign1_der: &[u8],
 	unsafe_skip_attestation: bool,
 	// in seconds since unix epoch
 	validation_time_override: Option<u64>,
-) -> AttestationDoc {
+	root_cert_path_override: Option<String>,
+) -> Result<AttestationDoc, Error> {
 	if unsafe_skip_attestation {
-		unsafe_attestation_doc_from_der(cose_sign1_der)
-			.expect("Failed to extract attestation doc")
-	} else {
-		let validation_time = if let Some(t) = validation_time_override {
-			t
-		} else {
-			std::time::SystemTime::now()
-				.duration_since(std::time::UNIX_EPOCH)
-				.unwrap()
-				.as_secs()
-		};
-
-		attestation_doc_from_der(
-			cose_sign1_der,
-			&cert_from_pem(AWS_ROOT_CERT_PEM)
-				.expect("AWS ROOT CERT is not valid PEM"),
-			validation_time,
-		)
-		.expect("Failed to extract and verify attestation doc")
+		return Ok(unsafe_attestation_doc_from_der(cose_sign1_der)?);
 	}
+	let validation_time = if let Some(t) = validation_time_override {
+		t
+	} else {
+		std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.map_err(|_| Error::SystemClockBeforeUnixEpoch)?
+			.as_secs()
+	};
+	let root_cert = match root_cert_path_override {
+		Some(path) => read_file(Path::new(&path))?,
+		None => cert_from_pem(AWS_ROOT_CERT_PEM)?,
+	};
+	Ok(attestation_doc_from_der(cose_sign1_der, &root_cert, validation_time)?)
 }
-
 /// Get the file name from a path and split on `"."`.
 fn split_file_name(p: &Path) -> Vec<String> {
 	let file_name =
@@ -2643,18 +3591,23 @@ fn split_file_name(p: &Path) -> Vec<String> {
 
 /// Write `buf` to the file specified by `path` and write to stdout that
 /// `item_name` was written to `path`.
-fn write_with_msg(path: &Path, buf: &[u8], item_name: &str) {
-	let path_str = path.as_os_str().to_string_lossy();
-	fs::write(path, buf).unwrap_or_else(|e| {
-		panic!("Failed writing {} to file: {:?}", path_str.clone(), e)
-	});
-	println!("{item_name} written to: {path_str}");
+fn write_with_msg(
+	path: &Path,
+	buf: &[u8],
+	item_name: &str,
+) -> Result<(), Error> {
+	fs::write(path, buf).map_err(|e| failed_to_write(path, &e))?;
+	println!("{item_name} written to: {}", path.display());
+	Ok(())
 }
 
-fn write_secret_with_msg(path: &Path, buf: &[u8], item_name: &str) {
+fn write_secret_with_msg(
+	path: &Path,
+	buf: &[u8],
+	item_name: &str,
+) -> Result<(), Error> {
 	use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
-	let path_str = path.as_os_str().to_string_lossy();
 	fs::OpenOptions::new()
 		.write(true)
 		.create(true)
@@ -2665,10 +3618,16 @@ fn write_secret_with_msg(path: &Path, buf: &[u8], item_name: &str) {
 			file.set_permissions(fs::Permissions::from_mode(0o600))?;
 			file.write_all(buf)
 		})
-		.unwrap_or_else(|e| {
-			panic!("Failed writing {} to file: {:?}", path_str.clone(), e)
-		});
-	println!("{item_name} written to: {path_str}");
+		.map_err(|e| failed_to_write(path, &e))?;
+	println!("{item_name} written to: {}", path.display());
+	Ok(())
+}
+
+fn failed_to_write(path: &Path, error: &io::Error) -> Error {
+	Error::FailedToWrite {
+		path: path.display().to_string(),
+		error: error.to_string(),
+	}
 }
 
 struct Prompter<R, W> {

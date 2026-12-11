@@ -6,10 +6,12 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use qos_key_set::{EphemeralKeys, seed::EphemeralSeed};
 use qos_p256::P256Pair;
 
 use crate::protocol::{
-	ProtocolError, services::boot::VersionedManifestEnvelope,
+	ProtocolError,
+	services::boot::{EphemeralBootKeys, VersionedManifestEnvelope},
 };
 
 /// Handle for accessing the quorum key.
@@ -138,15 +140,63 @@ impl Handles {
 			Err(ProtocolError::CannotRotateNonExistentEphemeralKey)?;
 		}
 
-		fs::remove_file(path).map_err(|e| {
+		Self::replace_read_only(path, &new_pair.to_master_seed_hex())
+	}
+
+	fn replace_read_only<P: AsRef<Path>>(
+		path: P,
+		buf: &[u8],
+	) -> Result<(), ProtocolError> {
+		fs::remove_file(&path).map_err(|e| {
 			ProtocolError::CannotDeleteEphemeralKey(e.to_string())
 		})?;
-
 		Self::write_as_read_only(
 			path,
-			&new_pair.to_master_seed_hex(),
+			buf,
 			ProtocolError::FailedToPutEphemeralKey,
 		)
+	}
+
+	fn ephemeral_seed_path(&self) -> PathBuf {
+		ephemeral_auth_seed_path(Path::new(&self.ephemeral.ephemeral_key_path))
+	}
+
+	pub(crate) fn put_ephemeral_keys(
+		&self,
+		keys: &EphemeralBootKeys,
+	) -> Result<(), ProtocolError> {
+		self.put_ephemeral_key(&keys.p256)?;
+		if let Some((seed_file, _)) = &keys.auth {
+			Self::write_as_read_only(
+				self.ephemeral_seed_path(),
+				seed_file.as_bytes(),
+				ProtocolError::FailedToPutEphemeralKey,
+			)?;
+		}
+		Ok(())
+	}
+
+	/// Replace the ephemeral keys a boot made with the live keys.
+	pub(crate) fn rotate_ephemeral_keys(
+		&self,
+		keys: &EphemeralBootKeys,
+	) -> Result<(), ProtocolError> {
+		self.rotate_ephemeral_key(&keys.p256)?;
+		if let Some((seed_file, _)) = &keys.auth {
+			Self::replace_read_only(
+				self.ephemeral_seed_path(),
+				seed_file.as_bytes(),
+			)?;
+		}
+		Ok(())
+	}
+
+	pub(crate) fn get_ephemeral_keys(
+		&self,
+	) -> Result<EphemeralKeys, ProtocolError> {
+		let seed = EphemeralSeed::from_file(self.ephemeral_seed_path())
+			.map_err(|_| ProtocolError::FailedToGetEphemeralAuthKey)?;
+		EphemeralKeys::from_seed(seed).map_err(|_| ProtocolError::KeySetCrypto)
 	}
 
 	/// Get the Quorum Key pair.
@@ -326,6 +376,23 @@ impl Handles {
 
 		Ok(())
 	}
+}
+
+/// The file beside `ephemeral_key_path` that holds the ephemeral auth key
+/// seed: `-auth` goes before a `.key` extension, as in
+/// `/qos.ephemeral-auth.key` beside `/qos.ephemeral.key`, or after the
+/// whole file name otherwise, so the two paths always differ.
+#[must_use]
+pub fn ephemeral_auth_seed_path(ephemeral_key_path: &Path) -> PathBuf {
+	let name = ephemeral_key_path
+		.file_name()
+		.map(|name| name.to_string_lossy().into_owned())
+		.unwrap_or_default();
+	let auth_name = match name.strip_suffix(".key") {
+		Some(stem) => format!("{stem}-auth.key"),
+		None => format!("{name}-auth"),
+	};
+	ephemeral_key_path.with_file_name(auth_name)
 }
 
 #[cfg(test)]

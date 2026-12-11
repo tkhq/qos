@@ -9,6 +9,8 @@ use qos_core::{
 use std::{path::Path, time::Duration};
 use tokio::net::{TcpStream, ToSocketAddrs};
 
+pub mod hosted_enclave;
+
 /// Path to the file `pivot_ok` writes on success for tests.
 pub const PIVOT_OK_SUCCESS_FILE: &str = "./pivot_ok_works";
 /// Path to the file `pivot_ok2` writes on success for tests.

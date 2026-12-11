@@ -2,25 +2,39 @@ use std::{collections::BTreeSet, ops::Deref as _};
 
 use qos_nsm::{
 	NsmProvider,
-	nitro::{self, Live, ManifestCommitmentKind, PcrCommitment, Setup},
+	nitro::{self, ManifestCommitmentKind, PcrCommitment},
 	types::{NsmDigest, NsmRequest, NsmResponse},
 };
 
-use crate::protocol::{ProtocolError, ProtocolState};
+use crate::protocol::{
+	ProtocolError, ProtocolState,
+	services::boot::{
+		EphemeralKinds, VersionedManifestEnvelope, encode_auth_key,
+		ephemeral_commitment,
+	},
+};
 
 pub(in crate::protocol) fn live_attestation_doc(
 	state: &mut ProtocolState,
-) -> Result<NsmResponse, ProtocolError> {
-	let ephemeral_public_key =
-		state.handles.get_ephemeral_key()?.public_key().to_bytes();
-	let manifest_hash =
-		state.handles.get_manifest_envelope()?.manifest_hash().to_vec();
+) -> Result<
+	(NsmResponse, Option<String>, VersionedManifestEnvelope),
+	ProtocolError,
+> {
+	let manifest_envelope = state.handles.get_manifest_envelope()?;
+	let kinds = EphemeralKinds::of(&manifest_envelope);
+	let p256 = state.handles.get_ephemeral_key()?.public_key();
+	let auth_keys =
+		kinds.auth.then(|| state.handles.get_ephemeral_keys()).transpose()?;
+	let auth = auth_keys.as_ref().map(qos_key_set::EphemeralKeys::auth_key);
+	let ephemeral_public_key = ephemeral_commitment(&p256, auth);
+	let ephemeral_auth_key = auth.map(encode_auth_key);
 
-	Ok(get_post_boot_attestation_doc(
+	let nsm_response = get_post_boot_attestation_doc(
 		&*state.attestor,
 		ephemeral_public_key,
-		manifest_hash,
-	))
+		manifest_envelope.manifest_hash().to_vec(),
+	);
+	Ok((nsm_response, ephemeral_auth_key, manifest_envelope))
 }
 
 pub(super) fn get_post_boot_attestation_doc(
@@ -37,7 +51,10 @@ pub(super) fn get_post_boot_attestation_doc(
 	attestor.nsm_process_request(request)
 }
 
-pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
+pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank<
+	S: ManifestCommitmentKind,
+	L: ManifestCommitmentKind,
+>(
 	attestor: &dyn NsmProvider,
 	manifest_hash: &[u8],
 	setup_ephemeral_public_key: &[u8],
@@ -57,19 +74,19 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 	}
 
 	let expected_setup_pcr = {
-		let commitment = nitro::manifest_pcr_commitment::<Setup>(
+		let commitment = nitro::manifest_pcr_commitment::<S>(
 			manifest_hash,
 			setup_ephemeral_public_key,
-		);
+		)?;
 
 		extend_commitment_pcr(attestor, max_pcrs, &locked_pcrs, &commitment)
 	}?;
 
 	let expected_live_pcr = {
-		let commitment = nitro::manifest_pcr_commitment::<Live>(
+		let commitment = nitro::manifest_pcr_commitment::<L>(
 			manifest_hash,
 			live_ephemeral_public_key,
-		);
+		)?;
 
 		extend_commitment_pcr(attestor, max_pcrs, &locked_pcrs, &commitment)
 	}?;
@@ -98,8 +115,8 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 	}
 	require_all_pcrs_locked(max_pcrs, &post_lock_locked_pcrs)?;
 
-	verify_locked_commitment_pcr::<Setup>(attestor, &expected_setup_pcr)?;
-	verify_locked_commitment_pcr::<Live>(attestor, &expected_live_pcr)?;
+	verify_locked_commitment_pcr::<S>(attestor, &expected_setup_pcr)?;
+	verify_locked_commitment_pcr::<L>(attestor, &expected_live_pcr)?;
 	verify_locked_commitment_pcr::<nitro::ManifestOnly>(
 		attestor,
 		&expected_manifest_only_pcr,
@@ -259,7 +276,7 @@ mod tests {
 		let setup_ephemeral_public_key = [2u8; 65];
 		let live_ephemeral_public_key = [3u8; 65];
 
-		lock_manifest_commitment_pcr_bank(
+		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
 			&attestor,
 			&manifest_hash,
 			&setup_ephemeral_public_key,
@@ -311,7 +328,7 @@ mod tests {
 		let manifest_hash = [1u8; 32];
 
 		let first = MockNsm::new();
-		lock_manifest_commitment_pcr_bank(
+		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
 			&first,
 			&manifest_hash,
 			&[2u8; 65],
@@ -320,7 +337,7 @@ mod tests {
 		.unwrap();
 
 		let second = MockNsm::new();
-		lock_manifest_commitment_pcr_bank(
+		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
 			&second,
 			&manifest_hash,
 			&[4u8; 65],

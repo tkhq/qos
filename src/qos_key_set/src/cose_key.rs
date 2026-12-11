@@ -35,11 +35,22 @@ impl CoseKey {
 	/// that fails the FIPS 203 check, and [`Error::KeyId`] if the key does
 	/// not hash to `pinned`.
 	pub fn parse(record: &[u8], pinned: &KeyId) -> Result<Self, Error> {
-		let key = Self::from_value(&cbor::decode(record)?)?;
+		let key = Self::from_cbor(record)?;
 		if key.key_id() != *pinned {
 			return Err(Error::KeyId);
 		}
 		Ok(key)
+	}
+
+	/// Parse a key record without a pinned id, as an operator reads their
+	/// own `.pub` file to learn its id. Trust a key parsed this way only
+	/// through an id that a trusted source pins.
+	///
+	/// # Errors
+	///
+	/// Returns the errors of [`Self::parse`] other than [`Error::KeyId`].
+	pub fn from_cbor(record: &[u8]) -> Result<Self, Error> {
+		Self::from_value(&cbor::decode(record)?)
 	}
 
 	pub(crate) fn from_value(record: &Value<'_>) -> Result<Self, Error> {
@@ -184,6 +195,13 @@ impl KeyId {
 			self.suite.text_name(),
 			base64url::encode(&self.digest)
 		)
+	}
+
+	/// The digest as base64url: the `id` of a JSON key id node, and the text
+	/// a key table is sorted by.
+	#[must_use]
+	pub fn digest_text(&self) -> String {
+		base64url::encode(&self.digest)
 	}
 
 	/// Parse the text form.

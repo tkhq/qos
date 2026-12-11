@@ -6,7 +6,7 @@
 use crate::Error;
 use base64ct::{Base64UrlUnpadded, Encoding};
 use core::fmt;
-use serde::{Deserializer, de};
+use serde::{Deserializer, Serializer, de};
 
 /// Encode bytes as base64url without padding.
 #[must_use]
@@ -23,6 +23,18 @@ pub fn encode(bytes: &[u8]) -> String {
 /// string has exactly one accepted text form.
 pub fn decode(text: &str) -> Result<Vec<u8>, Error> {
 	Base64UrlUnpadded::decode_vec(text).map_err(|_| Error::Base64Url)
+}
+
+/// Serialize bytes as a base64url string.
+///
+/// # Errors
+///
+/// Returns the serializer's error.
+pub fn serialize<S: Serializer>(
+	bytes: &[u8],
+	serializer: S,
+) -> Result<S::Ok, S::Error> {
+	serializer.serialize_str(&encode(bytes))
 }
 
 /// Deserialize bytes from a strict base64url string.

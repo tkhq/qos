@@ -2,12 +2,30 @@
 
 use std::{collections::HashSet, fmt};
 
+use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use qos_crypto::sha_256;
-use qos_nsm::types::NsmResponse;
+use qos_key_set::{
+	EphemeralKeyIds, EphemeralKeys, VerifyingKey, legacy::P256KeyId,
+	role::Ephemeral, seed::EphemeralSeed,
+};
+use qos_nsm::{
+	NsmProvider,
+	nitro::{
+		AttestError, Live, LiveV2, ManifestAttestationInput, P256_PUBLIC_LEN,
+		Setup, SetupV2, verify_attestation_doc_against_manifest,
+		verify_attestation_doc_against_manifest_setup,
+	},
+	types::NsmResponse,
+};
 use qos_p256::{P256Pair, P256Public};
+use zeroize::Zeroizing;
 
-use crate::protocol::{
-	Hash256, ProtocolError, ProtocolState, QosHash, services::attestation,
+use crate::{
+	io::bridge_ports_fit,
+	protocol::{
+		Hash256, ProtocolError, ProtocolState, QosHash,
+		services::{attestation, provision::ShareTargets},
+	},
 };
 
 pub mod env;
@@ -18,6 +36,12 @@ pub use env::{
 };
 pub use manifest::v2::{
 	DnsConfig, ManifestEnvelopeV2, ManifestV2, PivotConfigV2,
+};
+pub use manifest::v3::{
+	AnyKeyId, ApprovalV3, EnvValue, EnvVar, EnvVars, KeyTableEntry,
+	ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
+	ManifestVersionV3, NamespaceV3, PivotConfigV3, ShareApprovalV3,
+	ShareSetMemberV3, ShareSetV3, Transport,
 };
 pub use manifest::{
 	ManifestBuilder, ManifestBuilderError, ManifestVersion, VersionedManifest,
@@ -722,16 +746,190 @@ impl ManifestEnvelope {
 	}
 }
 
+/// Which ephemeral keys a boot makes and commits to: always a P-256 key, and
+/// an ML-DSA-87 auth key as well if either transport is
+/// [`Transport::MlKem1024 {}`].
+#[derive(Clone, Copy)]
+pub struct EphemeralKinds {
+	/// The boot makes an ML-DSA-87 ephemeral auth key.
+	pub auth: bool,
+}
+
+impl EphemeralKinds {
+	/// The ephemeral keys a boot with `manifest_envelope` makes.
+	#[must_use]
+	pub fn of(manifest_envelope: &VersionedManifestEnvelope) -> Self {
+		let (share_post, key_forward) = manifest_envelope.transports();
+		Self {
+			auth: share_post == (Transport::MlKem1024 {})
+				|| key_forward == (Transport::MlKem1024 {}),
+		}
+	}
+
+	/// Split an attested `public_key` into the P-256 public key and the CBOR
+	/// ephemeral key ids record, which is empty when the boot does not make an
+	/// auth key.
+	#[must_use]
+	pub fn split_public_key(self, public_key: &[u8]) -> (&[u8], &[u8]) {
+		public_key.split_at(if self.auth {
+			P256_PUBLIC_LEN.min(public_key.len())
+		} else {
+			public_key.len()
+		})
+	}
+
+	/// Verify a setup attestation document against the commitment domain
+	/// the boot locks PCR16 with: [`SetupV2`] when it makes an auth key,
+	/// [`Setup`](qos_nsm::nitro::Setup) otherwise.
+	///
+	/// # Errors
+	///
+	/// Returns [`AttestError`] if validation fails.
+	pub fn verify_setup_attestation(
+		self,
+		attestation_doc: &AttestationDoc,
+		expected: ManifestAttestationInput<'_>,
+	) -> Result<(), AttestError> {
+		if self.auth {
+			verify_attestation_doc_against_manifest::<SetupV2>(
+				attestation_doc,
+				expected,
+			)
+		} else {
+			verify_attestation_doc_against_manifest_setup(
+				attestation_doc,
+				expected,
+			)
+		}
+	}
+
+	/// Extend and lock the setup and live manifest commitment PCRs with the
+	/// commitment domains [`Self::verify_setup_attestation`] checks:
+	/// [`SetupV2`] and [`LiveV2`] when the boot makes an auth key, [`Setup`]
+	/// and [`Live`] otherwise.
+	fn lock_manifest_commitment_pcr_bank(
+		self,
+		attestor: &dyn NsmProvider,
+		manifest_hash: &[u8],
+		setup_ephemeral_public_key: &[u8],
+		live_ephemeral_public_key: &[u8],
+	) -> Result<(), ProtocolError> {
+		if self.auth {
+			attestation::lock_manifest_commitment_pcr_bank::<SetupV2, LiveV2>(
+				attestor,
+				manifest_hash,
+				setup_ephemeral_public_key,
+				live_ephemeral_public_key,
+			)
+		} else {
+			attestation::lock_manifest_commitment_pcr_bank::<Setup, Live>(
+				attestor,
+				manifest_hash,
+				setup_ephemeral_public_key,
+				live_ephemeral_public_key,
+			)
+		}
+	}
+}
+
+/// The ephemeral keys of one boot stage (setup or live): a P-256 key pair and,
+/// optionally, an ML-DSA-87 auth key seed as `eph-seed-v1` file contents.
+pub(crate) struct EphemeralBootKeys {
+	pub(crate) p256: P256Pair,
+	pub(crate) auth: Option<(Zeroizing<String>, EphemeralKeys)>,
+}
+
+impl EphemeralBootKeys {
+	fn generate(kinds: EphemeralKinds) -> Result<Self, ProtocolError> {
+		let p256 = P256Pair::generate()?;
+		let auth = kinds
+			.auth
+			.then(|| {
+				let mut seed = qos_p256::SecretBytes::<32>::zeroed();
+				getrandom::fill(&mut seed[..]).map_err(|_| {
+					ProtocolError::FailedToGenerateEphemeralSeed
+				})?;
+				let hex = Zeroizing::new(qos_hex::encode(&seed[..]));
+				let file =
+					Zeroizing::new(["eph-seed-v1:", hex.as_str()].concat());
+				let keys = EphemeralSeed::from_file_contents(&file)
+					.and_then(EphemeralKeys::from_seed)
+					.map_err(|_| ProtocolError::KeySetCrypto)?;
+				Ok::<_, ProtocolError>((file, keys))
+			})
+			.transpose()?;
+		Ok(Self { p256, auth })
+	}
+
+	fn commitment(&self) -> Vec<u8> {
+		ephemeral_commitment(
+			&self.p256.public_key(),
+			self.auth.as_ref().map(|(_, keys)| keys.auth_key()),
+		)
+	}
+}
+
+/// The value a boot commits to in PCR16 or PCR17 and attests in
+/// `public_key`: the P-256 public key followed, when the boot made an auth
+/// key, by the ephemeral key ids record of both keys.
+pub(crate) fn ephemeral_commitment(
+	p256: &P256Public,
+	auth: Option<&VerifyingKey<Ephemeral>>,
+) -> Vec<u8> {
+	let mut committed = p256.to_bytes();
+	if let Some(key) = auth {
+		let p256_id = P256KeyId::from_public_key(p256);
+		committed.extend(EphemeralKeyIds::new(p256_id, key.id()).to_cbor());
+	}
+	committed
+}
+
+/// An ephemeral auth key as base64url of its CBOR COSE key record.
+pub(crate) fn encode_auth_key(key: &VerifyingKey<Ephemeral>) -> String {
+	qos_key_set::base64url::encode(&key.to_cbor())
+}
+
+/// Reject a client bridge when `client_bridges` is false, since the enclave
+/// could never start it, and a server bridge on a port the enclave cannot
+/// bridge.
+fn check_bridge_support(
+	manifest_envelope: &VersionedManifestEnvelope,
+	client_bridges: bool,
+) -> Result<(), ProtocolError> {
+	let bridges = match manifest_envelope {
+		VersionedManifestEnvelope::V3(e) => &e.manifest.pivot.bridge_config,
+		VersionedManifestEnvelope::V2(e) => &e.manifest.pivot.bridge_config,
+		VersionedManifestEnvelope::V1(e) => &e.manifest.pivot.bridge_config,
+		VersionedManifestEnvelope::V0(_) => return Ok(()),
+	};
+	let has_client =
+		bridges.iter().any(|b| matches!(b, BridgeConfig::Client { .. }));
+	if has_client && !client_bridges {
+		return Err(ProtocolError::EgressNotSupported);
+	}
+	// The reaper bridges each server port with a one-stream pool.
+	if bridges.iter().any(|b| {
+		matches!(b, BridgeConfig::Server { port, .. } if !bridge_ports_fit(1, *port))
+	}) {
+		return Err(ProtocolError::BridgePortOutOfRange);
+	}
+	Ok(())
+}
+
 pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	state: &mut ProtocolState,
 	manifest_envelope: &VersionedManifestEnvelope,
 	pivot: &[u8],
-) -> Result<NsmResponse, ProtocolError> {
+) -> Result<(NsmResponse, Option<EphemeralKeys>, Hash256), ProtocolError> {
 	// 1. Check signatures over the manifest envelope.
 	manifest_envelope.check_approvals()?;
-	if !manifest_envelope.share_set_approvals().is_empty() {
+	if manifest_envelope.has_share_set_approvals() {
 		return Err(ProtocolError::BadShareSetApprovals);
 	}
+	if let VersionedManifestEnvelope::V3(envelope) = manifest_envelope {
+		envelope.manifest.check_pivot_env()?;
+	}
+	check_bridge_support(manifest_envelope, state.client_bridges)?;
 	let actual_hash = sha_256(pivot);
 	let expected_hash = *manifest_envelope.pivot_hash();
 	if actual_hash != expected_hash {
@@ -741,56 +939,73 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 		});
 	}
 
-	// 2. Generate the setup key and the post-provision live key.
-	let setup_ephemeral_key = P256Pair::generate()?;
-	let live_ephemeral_key = P256Pair::generate()?;
-	let setup_ephemeral_public_key =
-		setup_ephemeral_key.public_key().to_bytes();
-	let live_ephemeral_public_key = live_ephemeral_key.public_key().to_bytes();
-	let manifest_hash = manifest_envelope.manifest_hash().to_vec();
+	// 2. Generate the setup keys and the post-provision live keys.
+	let kinds = EphemeralKinds::of(manifest_envelope);
+	let setup_ephemeral_keys = EphemeralBootKeys::generate(kinds)?;
+	let live_ephemeral_keys = EphemeralBootKeys::generate(kinds)?;
+	let setup_ephemeral_public_key = setup_ephemeral_keys.commitment();
+	let live_ephemeral_public_key = live_ephemeral_keys.commitment();
+	let manifest_hash = manifest_envelope.manifest_hash();
 
 	// 3. Finalize PCR state before publishing boot files.
-	attestation::lock_manifest_commitment_pcr_bank(
+	kinds.lock_manifest_commitment_pcr_bank(
 		&*state.attestor,
 		&manifest_hash,
 		&setup_ephemeral_public_key,
 		&live_ephemeral_public_key,
 	)?;
 
-	state.set_pending_live_ephemeral_key(live_ephemeral_key);
-	state.handles.put_ephemeral_key(&setup_ephemeral_key)?;
+	state.set_pending_live_ephemeral_keys(live_ephemeral_keys);
+	state.handles.put_ephemeral_keys(&setup_ephemeral_keys)?;
+	let setup_auth = setup_ephemeral_keys.auth.map(|(_, keys)| keys);
 	state.handles.put_pivot(pivot)?;
 	state.handles.put_manifest_envelope(manifest_envelope)?;
 
 	// 4. Make an attestation request, placing the manifest hash in the
-	// `user_data` field and the Ephemeral Key public key in the `public_key`
-	// field.
+	// `user_data` field and the committed ephemeral value in the
+	// `public_key` field.
 	let nsm_response = attestation::get_post_boot_attestation_doc(
 		&*state.attestor,
 		setup_ephemeral_public_key,
-		manifest_hash,
+		manifest_hash.to_vec(),
 	);
 
 	// 5. Return the NSM Response containing COSE Sign1 encoded attestation
 	// document.
-	Ok(nsm_response)
+	Ok((nsm_response, setup_auth, manifest_hash))
 }
 
 pub(in crate::protocol) fn boot_standard(
 	state: &mut ProtocolState,
 	manifest_envelope: impl Into<VersionedManifestEnvelope>,
 	pivot: &[u8],
-) -> Result<NsmResponse, ProtocolError> {
+) -> Result<(NsmResponse, Option<String>), ProtocolError> {
 	let manifest_envelope = manifest_envelope.into();
-	let nsm_response =
+	if let VersionedManifestEnvelope::V3(envelope) = &manifest_envelope {
+		envelope.manifest.check_share_set()?;
+	}
+	let (nsm_response, auth, manifest_hash) =
 		put_manifest_and_pivot(state, &manifest_envelope, pivot)?;
-	Ok(nsm_response)
+	let ephemeral_auth_key =
+		auth.as_ref().map(|keys| encode_auth_key(keys.auth_key()));
+	if let VersionedManifestEnvelope::V3(envelope) = &manifest_envelope
+		&& envelope.manifest.share_post_transport == (Transport::MlKem1024 {})
+		&& let Some(auth) = auth
+	{
+		state.share_targets =
+			Some(ShareTargets::new(&envelope.manifest, manifest_hash, auth));
+	}
+	Ok((nsm_response, ephemeral_auth_key))
 }
 
 #[cfg(test)]
 mod test {
 	use std::path::Path;
 
+	use qos_key_set::{
+		OperatorKeys, context::MANIFEST_APPROVAL, seed::OperatorSeed,
+	};
+	use qos_nsm::nitro;
 	use qos_nsm::{
 		NsmProvider,
 		mock::MockNsm,
@@ -800,7 +1015,7 @@ mod test {
 	use qos_test_primitives::PathWrapper;
 
 	use super::*;
-	use crate::handles::Handles;
+	use crate::{handles::Handles, protocol::msg::ProtocolMsg};
 
 	struct RaceCheckingNsm {
 		inner: MockNsm,
@@ -1058,6 +1273,185 @@ mod test {
 			824,
 			"96d19327512720fb33c0c737d7ba068de7e234749f222c1d92529dc23e993a67",
 		);
+	}
+
+	fn v3_envelope(
+		pivot: &[u8],
+		(share_post_transport, key_forward_transport): (Transport, Transport),
+	) -> ManifestEnvelopeV3 {
+		let operator = OperatorKeys::from_seed(
+			OperatorSeed::from_file_contents(&format!(
+				"op-seed-v1:{}",
+				qos_hex::encode(&[1; 32])
+			))
+			.unwrap(),
+		)
+		.unwrap();
+		let quorum_public = P256Pair::generate().unwrap().public_key();
+		let quorum_key = P256KeyId::from_public_key(&quorum_public);
+		let share_holder = P256KeyId::from_public_key(
+			&P256Pair::generate().unwrap().public_key(),
+		);
+		let member = ManifestSetMemberV3 {
+			alias: "operator".to_string(),
+			key_id: operator.auth_key().id(),
+		};
+		let manifest = ManifestV3 {
+			version: ManifestVersionV3::V3,
+			namespace: NamespaceV3 {
+				name: "pq".to_string(),
+				nonce: 1,
+				quorum_key: AnyKeyId::P256(quorum_key),
+			},
+			pivot: PivotConfigV3 {
+				hash: sha_256(pivot),
+				restart: RestartPolicy::Never,
+				bridge_config: vec![],
+				debug_mode: false,
+				args: vec![],
+				env: None,
+			},
+			manifest_set: ManifestSetV3 {
+				threshold: 1,
+				members: vec![member.clone()],
+			},
+			share_set: ShareSetV3 {
+				threshold: 1,
+				members: vec![ShareSetMemberV3 {
+					alias: "holder".to_string(),
+					key_id: AnyKeyId::P256(share_holder),
+				}],
+			},
+			share_post_transport,
+			key_forward_transport,
+			enclave: get_manifest().0.enclave,
+			dns: None,
+		};
+		let signature = operator
+			.sign(MANIFEST_APPROVAL, &manifest.manifest_hash())
+			.unwrap();
+		let mut key_table = vec![
+			serde_json::from_str(&operator.auth_key().key_table_entry())
+				.unwrap(),
+			KeyTableEntry::P256LegacyKey {
+				id: *qos_key_set::TypedKeyId::key_id(&quorum_key),
+				key: quorum_public.to_bytes(),
+			},
+		];
+		key_table.sort_by_key(|entry| match entry {
+			KeyTableEntry::CoseKey { id, .. }
+			| KeyTableEntry::P256LegacyKey { id, .. } => id.digest_text(),
+		});
+		ManifestEnvelopeV3 {
+			key_table,
+			manifest_set_approvals: vec![ApprovalV3 { member, signature }],
+			manifest,
+			share_set_approvals: vec![],
+		}
+	}
+
+	#[test]
+	fn boot_standard_on_v3_commits_to_the_p256_key_and_any_auth_key() {
+		let (p256, ml_kem) = (Transport::P256 {}, Transport::MlKem1024 {});
+		let pivot = b"v3 pivot".to_vec();
+		for (transports, auth) in [
+			((p256, p256), false),
+			((ml_kem, ml_kem), true),
+			((p256, ml_kem), true),
+			((ml_kem, p256), true),
+		] {
+			let name = format!("boot_v3_{transports:?}");
+			let ephemeral_file = PathWrapper::from(format!("{name}.eph.key"));
+			let seed_file = PathWrapper::from(format!("{name}.eph-auth.key"));
+			let manifest_file = PathWrapper::from(format!("{name}.manifest"));
+			let pivot_file = PathWrapper::from(format!("{name}.pivot"));
+			let handles = Handles::new(
+				ephemeral_file.display().to_string(),
+				"quorum_key".to_string(),
+				manifest_file.display().to_string(),
+				pivot_file.display().to_string(),
+			);
+			let mut state = ProtocolState::new(
+				Box::new(MockNsm::new()),
+				handles.clone(),
+				None,
+			);
+			let envelope = v3_envelope(&pivot, transports);
+			let manifest_hash = envelope.manifest.manifest_hash();
+
+			let request = ProtocolMsg::BootStandardRequest {
+				manifest_envelope: Box::new(envelope.into()),
+				pivot: pivot.clone(),
+			}
+			.to_json_wire()
+			.unwrap();
+			let (request, _) = ProtocolMsg::from_wire(&request).unwrap();
+			let response = state.handle_msg_response(&request);
+
+			let boot_auth_key = match response {
+				ProtocolMsg::BootStandardResponse {
+					nsm_response: NsmResponse::Attestation { .. },
+				} => None,
+				ProtocolMsg::BootStandardAuthResponse {
+					nsm_response: NsmResponse::Attestation { .. },
+					ephemeral_auth_key,
+				} => Some(ephemeral_auth_key),
+				response => {
+					panic!("{transports:?}: unexpected response {response:?}")
+				}
+			};
+			let p256_public =
+				handles.get_ephemeral_key().unwrap().public_key().to_bytes();
+			let auth_key = auth.then(|| {
+				EphemeralKeys::from_seed(
+					EphemeralSeed::from_file(&*seed_file).unwrap(),
+				)
+				.unwrap()
+				.auth_key()
+				.clone()
+			});
+			let committed = ephemeral_commitment(
+				&P256Public::from_bytes(&p256_public).unwrap(),
+				auth_key.as_ref(),
+			);
+			let expected_pcr16 = if auth {
+				nitro::expected_manifest_commitment_pcr::<SetupV2>(
+					&manifest_hash,
+					&committed,
+				)
+			} else {
+				nitro::expected_manifest_commitment_pcr::<nitro::Setup>(
+					&manifest_hash,
+					&committed,
+				)
+			}
+			.unwrap();
+			let NsmResponse::DescribePCR { data: pcr16, .. } =
+				state.attestor.nsm_process_request(NsmRequest::DescribePCR {
+					index: nitro::SETUP_MANIFEST_COMMITMENT_PCR_INDEX,
+				})
+			else {
+				panic!("{transports:?}: unexpected DescribePCR response");
+			};
+			assert_eq!(pcr16, expected_pcr16, "{transports:?}");
+			let expected_auth_key = auth_key
+				.map(|key| qos_key_set::base64url::encode(&key.to_cbor()));
+			assert_eq!(boot_auth_key, expected_auth_key, "{transports:?}");
+
+			let live_auth_key = match state
+				.handle_msg_response(&ProtocolMsg::LiveAttestationDocRequest)
+			{
+				ProtocolMsg::LiveAttestationDocResponse { .. } => None,
+				ProtocolMsg::LiveAttestationDocAuthResponse {
+					ephemeral_auth_key,
+					..
+				} => Some(ephemeral_auth_key),
+				_ => panic!(
+					"{transports:?}: unexpected live attestation response"
+				),
+			};
+			assert_eq!(live_auth_key, expected_auth_key, "{transports:?}");
+		}
 	}
 
 	#[test]

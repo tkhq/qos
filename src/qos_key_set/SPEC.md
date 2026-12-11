@@ -579,7 +579,7 @@ TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id 
 
 ### PCR Commitments
 
-An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is an `EphemeralKeyIds` record, a list of typed key ids. Both use the same preimage; only the domain and the `public_key` bytes differ.
+An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is the P-256 ephemeral public key followed by an `EphemeralKeyIds` record, a list of typed key ids. Both use the same preimage; only the domain and the committed bytes differ: v1 commits the P-256 public key, v2 the `EphemeralKeyIds` record.
 
 ```text
 TYPE_EPHEMERAL_KEY_IDS = 15
@@ -594,7 +594,7 @@ EphemeralKeyIds = {
 }
 ```
 
-The list is always the P-256 ephemeral key id followed by the ML-DSA-87 auth key id. The attestation document's `public_key` holds the `EphemeralKeyIds` record of the same keys (90 bytes).
+The list is always the P-256 ephemeral key id followed by the ML-DSA-87 auth key id. The attestation document's `public_key` holds the 130-byte P-256 ephemeral public key, then the `EphemeralKeyIds` record of the same keys (90 bytes).
 
 ```text
 PCR_VALUE(domain, manifest_hash, key_ids) -> pcr
@@ -619,8 +619,8 @@ Before it encrypts to an enclave target, the sender checks, in order:
 
 1. The attestation document verifies: the chain to the AWS Nitro root, PCR0 to PCR3 from the approved manifest, and every release-pinned PCR present.
 2. Its `user_data` field equals the approved manifest hash.
-3. Its `public_key` field parses as an `EphemeralKeyIds` record, and the received ephemeral auth key hashes to the ML-DSA-87 id in it.
-4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN`, the approved manifest hash, the `public_key` bytes). This refuses a live-key attestation document, whose `public_key` holds the live keys.
+3. Its `public_key` field is a 130-byte P-256 public key followed by an `EphemeralKeyIds` record whose P-256 key id is that key's, and the received ephemeral auth key hashes to the ML-DSA-87 id in it.
+4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN`, the approved manifest hash, the `EphemeralKeyIds` record bytes). This refuses a live-key attestation document, whose `public_key` holds the live keys.
 5. `VERIFY_TARGET` succeeds with that auth key, the intended context and the approved manifest hash.
 
 For a key forward, the approved manifest is the new node's manifest. The exporter also runs its manifest checks on it (approvals, quorum key id, manifest set, namespace, nonce, PCR3) before it encrypts. A sender refuses a manifest whose transport for the operation is weaker than its own policy: `qos_client` has a minimum share-post transport, and an exporter whose own key-forward transport is ML-KEM-1024 refuses a P-256 one.
@@ -684,7 +684,7 @@ A signature carries no context. The signer and the verifier each put the Context
 | 9 | `TYPE_ENVELOPE_INFO` | `EnvelopeInfo` (HPKE `info`, never sent) | 1: alg, 2: kid, 3: Context | active | 4 |
 | 10 | `TYPE_TARGET` | Target | 1: Context, 2: `PublicKey`, 3: `manifest_hash` | active | 5 |
 | 11 | `TYPE_SIGNED_TARGET` | `SignedTarget` | 1: Target, 2: Signature | active | 5 |
-| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
+| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (in the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
 
 **Algorithms.** COSE `alg` values.
 

@@ -41,6 +41,17 @@ impl<R: SigningRole> VerifyingKey<R> {
 		self.key.to_cbor()
 	}
 
+	/// This key's `coseKey` entry in a [`crate::KeyTable`], in QOS canonical
+	/// JSON.
+	#[must_use]
+	pub fn key_table_entry(&self) -> String {
+		format!(
+			r#"{{"id":{{"id":"{}","type":"mlDsa87KeyId"}},"key":"{}","type":"coseKey"}}"#,
+			self.id.key_id().digest_text(),
+			crate::base64url::encode(&self.to_cbor())
+		)
+	}
+
 	/// Verify a signature made with this key for `ctx`.
 	///
 	/// # Errors

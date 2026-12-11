@@ -16,6 +16,8 @@ workspace = true
 [dependencies]
 qos_hex = { workspace = true, features = ["serde"] }
 qos_json = { workspace = true }
+qos_key_set = { path = "../qos_key_set", version = "0.17.0" }
+qos_p256 = { workspace = true }
 borsh = { workspace = true }
 serde = { workspace = true }
 aws-nitro-enclaves-nsm-api = { workspace = true, features = ["nix"] }

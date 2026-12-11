@@ -189,7 +189,7 @@ impl CLI {
 		} else {
 			// start reaper in a task so we can terminate on ctrl+c properly
 			tokio::spawn(async move {
-				Reaper::execute(
+				if let Err(err) = Reaper::execute(
 					&Handles::new(
 						opts.ephemeral_file(),
 						opts.quorum_file(),
@@ -201,7 +201,11 @@ impl CLI {
 						.expect("Unable to create enclave socket"),
 					None,
 				)
-				.await;
+				.await
+				{
+					eprintln!("qos_core: failed to run the pivot: {err}");
+					std::process::exit(1);
+				}
 			});
 
 			eprintln!("qos_core: Reaper running, press ctrl+c to quit");
