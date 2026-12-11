@@ -1,5 +1,5 @@
 use crate::{
-	CoseKey, Envelope, EphemeralKeyIds, Error, ObjectType, Signature,
+	CoseKey, Envelope, Error, ObjectType, Signature,
 	alg::Suite,
 	cbor::{self, Value},
 	context::{
@@ -265,8 +265,8 @@ impl EphemeralKeys {
 		&self.0.public
 	}
 
-	/// Make a one-time encryption target for `ctx`, tied to `binding` (the
-	/// approved manifest hash), signed by the auth key.
+	/// Make a one-time encryption target for `ctx`, tied to the 32-byte
+	/// `binding` and signed by the auth key.
 	///
 	/// # Errors
 	///
@@ -399,7 +399,7 @@ impl SignedTarget {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record of
 	/// another shape, [`Error::Target`] for a context that is not a QOS
-	/// encryption context, a key that is not ML-KEM-1024 or a manifest hash
+	/// encryption context, a key that is not ML-KEM-1024 or a binding
 	/// that is not 32 bytes, [`Error::PublicKey`] for a key that is not a
 	/// strict key record and [`Error::Signature`] for a malformed signature
 	/// record.
@@ -460,39 +460,6 @@ impl SignedTarget {
 			aad: target_aad(binding, &auth_key.id()),
 		})
 	}
-}
-
-/// Run the sender checks on an enclave's one-time target and encrypt
-/// `plaintext` to it for `ctx` with `aad = manifest_hash ‖ auth key id record`.
-///
-/// `attested_public_key` and `attested_user_data` are the `public_key` and
-/// `user_data` of an attestation document the caller has already verified;
-/// `auth_key` is the ephemeral auth key record received beside it. The
-/// caller checks PCR16 against `qos_nsm`'s `SetupV2` manifest commitment of
-/// the same `public_key`.
-///
-/// # Errors
-///
-/// Returns [`Error::UserData`] if `attested_user_data` is not
-/// `manifest_hash`, the errors of [`EphemeralKeyIds::from_cbor`] for an
-/// `attested_public_key` that is not an ephemeral key ids record,
-/// [`Error::KeyId`] if `auth_key` does not hash to its auth key id, the errors of [`CoseKey::parse`] if `auth_key` is not a strict key
-/// record, and the errors of [`SignedTarget::verify`].
-pub fn encrypt_to_attested_target(
-	attested_public_key: &[u8],
-	attested_user_data: &[u8],
-	auth_key: &[u8],
-	target: &SignedTarget,
-	ctx: EncryptContext,
-	manifest_hash: &[u8; 32],
-	plaintext: &[u8],
-) -> Result<Envelope, Error> {
-	if attested_user_data != manifest_hash {
-		return Err(Error::UserData);
-	}
-	let ids = EphemeralKeyIds::from_cbor(attested_public_key)?;
-	let auth_key = attested_ephemeral(ids.auth(), auth_key)?;
-	target.verify(&auth_key, ctx, manifest_hash)?.encrypt(plaintext)
 }
 
 #[cfg(test)]

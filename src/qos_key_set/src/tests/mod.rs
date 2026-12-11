@@ -1,5 +1,5 @@
 //! Tests that need the crate's internal backends: known-answer vectors,
-//! derivation and every vector in vectors.json.
+//! derivation and key scheme vectors in vectors.json.
 
 mod backends;
 mod derivation;

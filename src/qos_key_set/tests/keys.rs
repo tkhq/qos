@@ -1,16 +1,16 @@
 //! Key holders, typed public keys and ids, signatures, targets, envelopes,
-//! key tables and seed files.
+//! and seed files.
 
 use qos_key_set::{
 	EncryptionKey, Envelope, EphemeralKeyId, EphemeralKeyIds, EphemeralKeys,
-	Error, KeyId, KeyTable, OneTimeKey, OperatorKeyId, OperatorKeys,
-	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, app_context,
+	Error, KeyId, OneTimeKey, OperatorKeyId, OperatorKeys, QuorumKeyId,
+	QuorumKeys, Signature, SignedTarget, TypedKeyId, app_context,
 	attested_ephemeral, base64url,
 	context::{
 		ContextError, EncryptContext, KEY_FORWARD, KEY_FORWARD_AUTH,
 		MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST, SignContext,
 	},
-	encrypt_to_attested_target, legacy, operator_key, quorum_key,
+	legacy, operator_key, quorum_key,
 	role::Quorum,
 	seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 };
@@ -182,6 +182,18 @@ fn pinned_keys_load_only_against_their_own_id_and_suite() {
 	let other =
 		QuorumKeyId::from_cbor(&operator(1).auth_key().id().to_cbor()).unwrap();
 	assert_eq!(quorum_key(&other, &record), Err(Error::KeyId));
+	assert_eq!(
+		legacy::quorum_key_p256(&id, &record).err(),
+		Some(Error::WrongSuite)
+	);
+	let auth = ephemeral();
+	let auth_id = auth.auth_key().id();
+	let auth_record = auth.auth_key().to_cbor();
+	assert_eq!(
+		&attested_ephemeral(&auth_id, &auth_record).unwrap(),
+		auth.auth_key()
+	);
+	assert_eq!(attested_ephemeral(&auth_id, &record), Err(Error::KeyId));
 	let as_operator = OperatorKeyId::from_cbor(&id.to_cbor()).unwrap();
 	assert_eq!(operator_key(&as_operator, &record).unwrap().to_cbor(), record);
 	let digest = id.to_string().split_once(':').unwrap().1.to_owned();
@@ -215,102 +227,11 @@ fn a_signed_target_parses_strictly() {
 	}
 }
 
-#[derive(Clone, Copy)]
-struct SenderInputs<'a> {
-	public_key: &'a [u8],
-	user_data: &'a [u8],
-	auth_key: &'a [u8],
-	target: &'a SignedTarget,
-	ctx: EncryptContext,
-	manifest_hash: &'a [u8; 32],
-}
-
-impl SenderInputs<'_> {
-	fn encrypt(self) -> Result<Envelope, Error> {
-		encrypt_to_attested_target(
-			self.public_key,
-			self.user_data,
-			self.auth_key,
-			self.target,
-			self.ctx,
-			self.manifest_hash,
-			b"share",
-		)
-	}
-}
-
 fn p256_id() -> legacy::P256KeyId {
 	let mut seed = [0u8; 32];
 	qos_hex::decode_to_buf(SEED_HEX, &mut seed).unwrap();
 	let pair = qos_p256::P256Pair::from_master_seed(&seed).unwrap();
 	legacy::P256KeyId::from_public_key(&pair.public_key())
-}
-
-#[test]
-fn a_sender_encrypts_only_to_a_target_its_attestation_and_manifest_approve() {
-	let manifest_hash: [u8; 32] = Sha256::digest(b"manifest").into();
-	let enclave = ephemeral();
-	let id = enclave.auth_key().id();
-	let ids = EphemeralKeyIds::new(p256_id(), id).to_cbor();
-	assert_eq!(ids.len(), 90);
-	let auth = enclave.auth_key().to_cbor();
-	let (one_time, target) =
-		enclave.new_target(SHARE_POST, &manifest_hash).unwrap();
-	let base = SenderInputs {
-		public_key: &ids,
-		user_data: &manifest_hash,
-		auth_key: &auth,
-		target: &target,
-		ctx: SHARE_POST,
-		manifest_hash: &manifest_hash,
-	};
-	let envelope = base.encrypt().unwrap();
-	assert_eq!(one_time.decrypt(&envelope).unwrap().as_slice(), b"share");
-
-	let other_hash: [u8; 32] = Sha256::digest(b"other manifest").into();
-	let p256_only =
-		[&[0xa2, 0x00, 0x0f, 0x01, 0x81][..], &p256_id().to_cbor()].concat();
-	let operator_id =
-		EphemeralKeyId::from_cbor(&operator(1).auth_key().id().to_cbor())
-			.unwrap();
-	let operator_ids = EphemeralKeyIds::new(p256_id(), operator_id).to_cbor();
-	let operator_key = operator(1).auth_key().to_cbor();
-	let (_, other_target) =
-		other_ephemeral().new_target(SHARE_POST, &manifest_hash).unwrap();
-	for (i, (inputs, error)) in [
-		(SenderInputs { public_key: b"\xff", ..base }, Error::Cbor),
-		(SenderInputs { public_key: &id.to_cbor(), ..base }, Error::Schema),
-		(SenderInputs { public_key: &p256_only, ..base }, Error::KeyId),
-		(SenderInputs { public_key: &operator_ids, ..base }, Error::KeyId),
-		(SenderInputs { auth_key: &operator_key, ..base }, Error::KeyId),
-		(
-			SenderInputs {
-				user_data: &other_hash,
-				public_key: b"\xff",
-				..base
-			},
-			Error::UserData,
-		),
-		(
-			SenderInputs { user_data: &manifest_hash[..31], ..base },
-			Error::UserData,
-		),
-		(SenderInputs { target: &other_target, ..base }, Error::Signature),
-		(SenderInputs { ctx: KEY_FORWARD, ..base }, Error::Target),
-		(
-			SenderInputs {
-				user_data: &other_hash,
-				manifest_hash: &other_hash,
-				..base
-			},
-			Error::Target,
-		),
-	]
-	.into_iter()
-	.enumerate()
-	{
-		assert_eq!(inputs.encrypt(), Err(error), "check {i}");
-	}
 }
 
 #[test]
@@ -385,51 +306,6 @@ fn app_contexts_reject_bad_labels_qos_labels_and_labels_over_64_characters() {
 			"{label:?}"
 		);
 	}
-}
-
-#[test]
-fn the_key_table_gives_keys_only_through_their_pinned_loaders() {
-	let quorum = quorum();
-	let auth = ephemeral();
-	let mut entries = [
-		(
-			base64url::encode(quorum.quorum_key().id().key_id().digest()),
-			quorum.quorum_key().to_cbor(),
-		),
-		(
-			base64url::encode(auth.auth_key().id().key_id().digest()),
-			auth.auth_key().to_cbor(),
-		),
-	];
-	entries.sort();
-	let table = format!(
-		"[{}]",
-		entries
-			.iter()
-			.map(|(id, key)| format!(
-				r#"{{"id":{{"id":"{id}","type":"mlDsa87KeyId"}},"key":"{}","type":"coseKey"}}"#,
-				base64url::encode(key)
-			))
-			.collect::<Vec<_>>()
-			.join(",")
-	);
-	let quorum_id = quorum.quorum_key().id();
-	let ids = [*quorum_id.key_id(), *auth.auth_key().id().key_id()];
-	let loaded =
-		KeyTable::from_json(table.as_bytes(), &ids, &quorum_id).unwrap();
-	let key = loaded.key(quorum_id.key_id()).unwrap();
-	assert_eq!(&quorum_key(&quorum_id, key).unwrap(), quorum.quorum_key());
-	let auth_id = auth.auth_key().id();
-	assert_eq!(
-		&attested_ephemeral(&auth_id, loaded.key(auth_id.key_id()).unwrap())
-			.unwrap(),
-		auth.auth_key()
-	);
-	assert_eq!(loaded.key(operator(1).auth_key().id().key_id()), None);
-	assert_eq!(
-		legacy::quorum_key_p256(&quorum_id, key).err(),
-		Some(Error::WrongSuite)
-	);
 }
 
 #[test]

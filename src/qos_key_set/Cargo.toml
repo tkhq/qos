@@ -20,7 +20,6 @@ getrandom = { workspace = true }
 hmac = { workspace = true }
 hpke = { workspace = true }
 qos_hex = { workspace = true }
-qos_json = { workspace = true }
 qos_p256 = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
@@ -33,7 +32,6 @@ zeroize = { workspace = true, features = ["derive"] }
 ignored = ["aes-gcm", "sha3"]
 
 [dev-dependencies]
-qos_nsm = { workspace = true }
 qos_key_set = { path = ".", features = ["client"] }
 serde_json = { workspace = true }
 

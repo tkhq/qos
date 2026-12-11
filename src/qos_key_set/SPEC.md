@@ -15,7 +15,7 @@ A QOS Key Set has two algorithms and four kinds of key:
 - There is no long-lived encryption key. A sender encrypts only to a one-time target that an ephemeral auth key signed (section 5).
 - Every signature and ciphertext is bound to a context label (section 6).
 - Keys and signatures are COSE structures (`COSE_Key`, `COSE_Sign1`) in deterministic CBOR, and every object is a typed map (section 7).
-- A boot also keeps a legacy P-256 ephemeral key for pivot apps, and a manifest may keep a legacy P-256 quorum key. This specification covers only their key ids, the legacy key table entry and the PCR commitments that name them.
+- Legacy P-256 keys have their own key id format. The [boot protocol](../../docs/post_quantum_boot.md) defines how QOS uses these keys alongside post-quantum keys.
 
 ## 1. Seeds and Derivation
 
@@ -115,7 +115,7 @@ A public key has one byte form. A key id names that form. Manifests, attestation
 |---|---|---|---|
 | ML-DSA-87 | `-50` | `ml-dsa-87` | 2592 bytes |
 | ML-KEM-1024 HPKE | `-65537` (private use) | `ml-kem-1024` | 1568 bytes |
-| Legacy P-256 (key ids and the key table only) | `-65540` (private use) | `p256` | 130 bytes (`qos_p256` encoding, no `COSE_Key`) |
+| Legacy P-256 (key ids only) | `-65540` (private use) | `p256` | 130 bytes (`qos_p256` encoding, no `COSE_Key`) |
 
 ```text
 KTY_AKP              = 7
@@ -156,8 +156,6 @@ P256KeyId = {
 ```
 
 The text form, for logs and the CLI, is `text_name(alg) || ":" || base64url(digest)`. A parser rejects a type and alg pair that is not in this CDDL.
-
-In JSON, a key id is a typed node: `{"type": "mlDsa87KeyId", "id": "<base64url of the digest>"}`. The node type names the suite: `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a bare string where a key id node belongs.
 
 ### Operations
 
@@ -212,66 +210,6 @@ Process:
 ```
 
 A public key loads only against a pinned id.
-
-### Key Table
-
-The manifest envelope carries the keys that the manifest names by id. The key table is a JSON array of typed entries (not CBOR), in any whitespace and member order. Entries are sorted bytewise by the `id` text of their key id nodes, each key once. Each entry has exactly the members `type`, `id` (a typed key id node) and `key` (base64url).
-
-| Entry `type` | `key` holds | Allowed for |
-|---|---|---|
-| `coseKey` | the `PublicKey` CBOR bytes | any key the manifest names by an `mlDsa87KeyId` |
-| `p256LegacyKey` | the 130-byte `qos_p256` public key | only the manifest's quorum key id, and only when it is a `p256KeyId` |
-
-```json
-[
-  {
-    "type": "coseKey",
-    "id": { "type": "mlDsa87KeyId", "id": "ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8" },
-    "key": "<base64url of the PublicKey CBOR bytes>"
-  },
-  {
-    "type": "p256LegacyKey",
-    "id": { "type": "p256KeyId", "id": "<base64url of the digest>" },
-    "key": "<base64url of the 130-byte P-256 public key>"
-  }
-]
-```
-
-#### Load Key Table
-
-```text
-LOAD_KEY_TABLE(entries, ids, quorum_key_id) -> keys
-
-Input:
-  entries: JSON array from the manifest envelope
-  ids: the KeyIds that the approved manifest holds
-  quorum_key_id: the manifest's namespace.quorumKeyId (one of ids)
-
-Output:
-  keys: map from KeyId to PublicKey, or error
-
-Process:
-  1. Reject a duplicate JSON member name in the raw input
-  2. Reject an entry with a member other than type, id and key, or a type other than "coseKey" and "p256LegacyKey"
-  3. Reject unless the entries are sorted by the id text, bytewise, with no id twice
-  4. For each entry:
-     a. Reject a key id node with a member other than type and id, or an unknown node type.
-        id = KeyId { suite of the node type, digest = base64url decode of the node's id (section 7) };
-        reject unless the digest is 32 bytes
-     b. bytes = base64url decode of key (section 7); reject on error
-     c. If type is "coseKey":
-          reject unless the node type is "mlDsa87KeyId"
-          public_key = PARSE_PUBLIC_KEY(bytes, id)     // recomputes KEY_ID; rejects an id member that differs
-     d. If type is "p256LegacyKey":
-          reject unless id == quorum_key_id and the node type is "p256KeyId"
-          reject unless bytes is 130 bytes and parses as a qos_p256 public key
-          reject unless P256_KEY_ID(bytes) == id
-     e. Reject unless id is in ids
-  5. Reject unless every id in ids has an entry
-  6. Return keys
-```
-
-The table is outside the manifest hash. An entry is trusted only because its key hashes to an id in the approved manifest. The `id` node makes ids readable in diffs and tools. It is checked, never trusted.
 
 ## 3. ML-DSA-87 Signatures
 
@@ -466,7 +404,7 @@ The envelope does not authenticate the sender. A protocol that needs sender auth
 
 ### Purpose
 
-An enclave never publishes a long-lived encryption key. For each message it makes a fresh ML-KEM-1024 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
+For each message the receiver makes a fresh ML-KEM-1024 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
 
 ### Constants
 
@@ -474,8 +412,6 @@ An enclave never publishes a long-lived encryption key. For each message it make
 TARGET_CONTEXT     = "qos/encryption-target/v1"
 TYPE_TARGET        = 10
 TYPE_SIGNED_TARGET = 11
-MAX_OPEN_TARGETS   = 32
-TARGET_LIFETIME    = 3 hours  // how long the receiver holds an unused one-time key, by enclave time; not part of the signed target
 ```
 
 ### Target Format
@@ -485,7 +421,7 @@ Target = {
   0 => 10,                  ; type: TYPE_TARGET
   1 => Context,             ; the encryption context this target is for (section 6)
   2 => PublicKey,           ; ML-KEM-1024 public key (section 2)
-  3 => bstr .size 32,       ; manifest_hash: the 32-byte binding
+  3 => bstr .size 32,       ; binding
 }
 SignedTarget = {
   0 => 11,                  ; type: TYPE_SIGNED_TARGET
@@ -494,7 +430,7 @@ SignedTarget = {
 }
 ```
 
-The binding is the hash of the manifest that the receiver runs under. For a key forward, that is the new node's manifest hash.
+The calling protocol supplies the 32-byte binding. The sender checks it against an independently established value.
 
 A `SignedTarget` is 6,352 bytes with the context `qos/share-post/v1`. Each extra label character adds one byte.
 
@@ -540,7 +476,7 @@ Process:
      The target's bytes inside the input are its deterministic CBOR
   2. VERIFY(TARGET_CONTEXT, those bytes, signature, auth_public)
   3. Reject unless the target's context label == context
-  4. Reject unless target.manifest_hash == binding
+  4. Reject unless target.binding == binding
   5. Parse target.key as an ML-KEM-1024 PublicKey (section 2, steps 2 to 6)
   6. Return target.key
 ```
@@ -557,15 +493,6 @@ Process:
   4. Return plaintext
 ```
 
-### Open Targets
-
-- A receiver holds at most `MAX_OPEN_TARGETS` one-time keys.
-- `NEW_TARGET` beyond that bound deletes the oldest open one-time key first.
-- The receiver deletes an unused one-time key `TARGET_LIFETIME` after `NEW_TARGET` made it, by enclave time. OPEN to a deleted key fails.
-- The signed target has no lifetime: no timestamp or expiry is signed, and a sender does not check a target's age.
-- The deletion is memory hygiene and defense in depth only. The host influences enclave time, so the count bound is the guarantee.
-- A host can make the receiver churn targets and evict a sender's target. That is only denial of service: the sender asks for a new target.
-
 ### Target AAD
 
 Every envelope to a one-time target uses this AAD. Both sides build it from the target itself; the calling protocol adds nothing.
@@ -573,19 +500,11 @@ Every envelope to a one-time target uses this AAD. Both sides build it from the 
 ```text
 TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id      32 + 41 bytes
 
-  binding:     the 32-byte binding of the target (the manifest hash)
+  binding:     the 32-byte binding of the target
   auth_key_id: the KeyId of the ephemeral auth key that signed the target
 ```
 
-### PCR Commitments
-
-An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is an `EphemeralKeyIds` record, a list of typed key ids. Both use the same preimage; only the domain and the `public_key` bytes differ.
-
-```text
-TYPE_EPHEMERAL_KEY_IDS = 15
-SETUP_DOMAIN           = "qos-setup-manifest-pcr-commitment-v2"
-LIVE_DOMAIN            = "qos-live-manifest-pcr-commitment-v2"
-```
+### Ephemeral key IDs
 
 ```cddl
 EphemeralKeyIds = {
@@ -594,42 +513,7 @@ EphemeralKeyIds = {
 }
 ```
 
-The list is always the P-256 ephemeral key id followed by the ML-DSA-87 auth key id. The attestation document's `public_key` holds the `EphemeralKeyIds` record of the same keys (90 bytes).
-
-```text
-PCR_VALUE(domain, manifest_hash, key_ids) -> pcr
-
-Input:
-  domain: SETUP_DOMAIN or LIVE_DOMAIN
-  manifest_hash: 32 bytes
-  key_ids: CBOR bytes of an EphemeralKeyIds record
-
-Process:
-  1. Decode key_ids with the strict decoder and check the EphemeralKeyIds schema
-  2. input = QOS canonical JSON of
-       { "domain": domain, "ephemeralPublicKey": hex(key_ids), "manifestHash": hex(manifest_hash) }
-       // the qos_nsm manifest commitment preimage, with lowercase hex
-  3. commitment = SHA-384(input)
-  4. Return SHA-384(48 zero bytes || commitment)      // one extension of the zero-initialized PCR
-```
-
-### Enclave Targets
-
-Before it encrypts to an enclave target, the sender checks, in order:
-
-1. The attestation document verifies: the chain to the AWS Nitro root, PCR0 to PCR3 from the approved manifest, and every release-pinned PCR present.
-2. Its `user_data` field equals the approved manifest hash.
-3. Its `public_key` field parses as an `EphemeralKeyIds` record, and the received ephemeral auth key hashes to the ML-DSA-87 id in it.
-4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN`, the approved manifest hash, the `public_key` bytes). This refuses a live-key attestation document, whose `public_key` holds the live keys.
-5. `VERIFY_TARGET` succeeds with that auth key, the intended context and the approved manifest hash.
-
-For a key forward, the approved manifest is the new node's manifest. The exporter also runs its manifest checks on it (approvals, quorum key id, manifest set, namespace, nonce, PCR3) before it encrypts. A sender refuses a manifest whose transport for the operation is weaker than its own policy: `qos_client` has a minimum share-post transport, and an exporter whose own key-forward transport is ML-KEM-1024 refuses a P-256 one.
-
-The sender then encrypts to the verified target, with:
-
-```text
-aad = TARGET_AAD(manifest_hash, KeyId of the ephemeral auth key)      32 + 41 bytes
-```
+The 90-byte record always contains the P-256 key id first and the ML-DSA-87 auth key id second.
 
 ## 6. Contexts
 
@@ -662,7 +546,6 @@ A signature carries no context. The signer and the verifier each put the Context
 - A label uses only `a-z`, `0-9`, `.`, `/`, `-` and `_`, and is 1 to 64 characters.
 - Only this crate declares labels that start with `qos/`.
 - An application declares its own labels for Quorum Key signatures under its own prefix.
-- **Approvals** sign the 32-byte manifest hash: the SHA-256 of the manifest's QOS canonical JSON. A manifest-set approval uses `qos/manifest-approval/v1` and a share-set approval `qos/share-approval/v1`, so one is never accepted as the other.
 
 ## 7. Encoding
 
@@ -682,9 +565,9 @@ A signature carries no context. The signer and the verifier each put the Context
 | 6 | `TYPE_CONTEXT` | Context | 1: label | active | 6 |
 | 8 | `TYPE_ENVELOPE` | Envelope; `alg` names the HPKE suite | 1: alg, 2: kid, 3: enc, 4: ciphertext | active | 4 |
 | 9 | `TYPE_ENVELOPE_INFO` | `EnvelopeInfo` (HPKE `info`, never sent) | 1: alg, 2: kid, 3: Context | active | 4 |
-| 10 | `TYPE_TARGET` | Target | 1: Context, 2: `PublicKey`, 3: `manifest_hash` | active | 5 |
+| 10 | `TYPE_TARGET` | Target | 1: Context, 2: `PublicKey`, 3: `binding` | active | 5 |
 | 11 | `TYPE_SIGNED_TARGET` | `SignedTarget` | 1: Target, 2: Signature | active | 5 |
-| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
+| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` | 1: list of `KeyId` | active | 5 |
 
 **Algorithms.** COSE `alg` values.
 
@@ -710,8 +593,6 @@ A signature carries no context. The signer and the verifier each put the Context
 
 **Contexts.** The context labels are listed in section 6.
 
-**Key table JSON types.** JSON strings in the `type` member of a key table entry (section 2): `coseKey` and `p256LegacyKey`; and of a key id node: `mlDsa87KeyId`, `mlKem1024KeyId` and `p256KeyId`. They are a separate registry from the CBOR object types.
-
 **Rules for every registry.**
 
 - A value never changes meaning once published, and is never reused.
@@ -725,7 +606,7 @@ A signature carries no context. The signer and the verifier each put the Context
 
 ## 8. Test Vectors
 
-[`vectors.json`](vectors.json) in the crate root holds the test vectors for every section: derivation outputs, key records and key ids, a signature and its parse rejections, a signed target, an envelope and its inputs, the PCR commitments, key tables, seed files, strict decoding and base64url. The crate's tests check every value in it.
+[`vectors.json`](vectors.json) contains the key scheme vectors and the inputs shared with the [boot protocol](../../docs/post_quantum_boot.md#test-vectors).
 
 Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`), so the bytes repeat. Production signing is hedged. The one-time target key and the ML-KEM-1024 encapsulation also use fixed randomness; a real receiver and sender use fresh randomness.
 

@@ -1,21 +1,16 @@
-//! Every vector in vectors.json.
+//! Key scheme vectors from vectors.json.
 
 use crate::{
-	CoseKey, Envelope, EphemeralKeyIds, EphemeralKeys, Error, KeyId, KeyTable,
-	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, base64url,
+	CoseKey, Envelope, EphemeralKeys, Error, KeyId, QuorumKeyId, QuorumKeys,
+	Signature, SignedTarget, TypedKeyId, base64url,
 	context::{KEY_FORWARD, KEY_FORWARD_AUTH, SHARE_POST},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
-	legacy::{self, P256KeyId},
+	legacy::P256KeyId,
 	ml_dsa::{self, SigningKey},
 	seed::{EphemeralSeed, QuorumSeed},
 };
-use qos_nsm::nitro::{
-	LiveV2, ManifestCommitmentKind, SetupV2, expected_manifest_commitment_pcr,
-	manifest_pcr_commitment,
-};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha384};
+use serde_json::Value;
 
 fn vectors() -> Value {
 	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
@@ -323,105 +318,6 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 		assert_eq!(
 			key.open(enc, info, &aad, ciphertext),
 			Err(Error::Decryption)
-		);
-	}
-}
-
-fn check_pcr_commitment<K: ManifestCommitmentKind>(
-	d: &Value,
-	manifest_hash: &[u8],
-	key_ids: &[u8],
-) {
-	assert_eq!(text(&d["domain"]), K::DOMAIN);
-	let commitment = manifest_pcr_commitment::<K>(manifest_hash, key_ids);
-	assert_eq!(
-		Sha384::digest(text(&d["input"]).as_bytes())[..],
-		commitment[..]
-	);
-	assert_eq!(commitment[..], hex(&d["commitment"]));
-	let pcr =
-		expected_manifest_commitment_pcr::<K>(manifest_hash, key_ids).unwrap();
-	assert_eq!(pcr[..], hex(&d["pcr"]));
-}
-
-#[test]
-fn the_spec_pcr_commitments_reproduce_for_both_domains() {
-	let v = &vectors()["pcr_commitment"];
-	let key_ids = hex(&v["ephemeral_key_ids"]);
-	assert_eq!(key_ids.len(), 90);
-	assert_eq!(
-		EphemeralKeyIds::from_cbor(&key_ids).unwrap().to_cbor(),
-		key_ids
-	);
-	let manifest_hash = hex(&v["manifest_hash"]);
-	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &key_ids);
-	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &key_ids);
-}
-
-#[test]
-fn the_spec_key_table_loads_in_any_json_layout_and_each_malformed_table_is_refused()
- {
-	let v = &vectors()["key_table"];
-	let load = |case: &Value, table: &str| {
-		let ids: Vec<KeyId> = case["ids"]
-			.as_array()
-			.unwrap()
-			.iter()
-			.map(|id| KeyId::from_text(text(id)).unwrap())
-			.collect();
-		let quorum = QuorumKeyId::try_from(
-			KeyId::from_text(text(&case["quorum_key_id"])).unwrap(),
-		)
-		.unwrap();
-		KeyTable::from_json(table.as_bytes(), &ids, &quorum)
-			.map(|t| (t, quorum))
-	};
-	let entries: Value = serde_json::from_str(text(&v["table"])).unwrap();
-	let reordered: Vec<String> = entries
-		.as_array()
-		.unwrap()
-		.iter()
-		.map(|e| {
-			format!(
-				r#"{{ "type": {}, "key": {}, "id": {{ "type": {}, "id": {} }} }}"#,
-				e["type"], e["key"], e["id"]["type"], e["id"]["id"]
-			)
-		})
-		.collect();
-	for layout in [
-		serde_json::to_string_pretty(&entries).unwrap(),
-		format!("[\n  {}\n]\n", reordered.join(",\n  ")),
-	] {
-		load(v, &layout).unwrap();
-	}
-	let (table, quorum_id) = load(v, text(&v["table"])).unwrap();
-	let p256 = legacy::quorum_key_p256(
-		&quorum_id,
-		table.key(quorum_id.key_id()).unwrap(),
-	)
-	.unwrap();
-	assert_eq!(p256.to_bytes(), hex(&vectors()["p256_key_id"]["public_key"]));
-	let quorum = quorum();
-	let ml_dsa = quorum.quorum_key().id();
-	assert_eq!(
-		&crate::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
-			.unwrap(),
-		quorum.quorum_key()
-	);
-	let e = &entries[0];
-	for entry in [
-		json!([e["id"], e["key"], e["type"]]),
-		json!({"id": [e["id"]["id"], e["id"]["type"]], "key": e["key"], "type": e["type"]}),
-	] {
-		let mut table = entries.clone();
-		table[0] = entry;
-		assert_eq!(load(v, &table.to_string()).unwrap_err(), Error::KeyTable);
-	}
-	for reject in v["rejects"].as_array().unwrap() {
-		assert!(
-			load(reject, text(&reject["table"])).is_err(),
-			"{}",
-			reject["reason"]
 		);
 	}
 }

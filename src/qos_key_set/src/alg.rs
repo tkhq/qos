@@ -47,24 +47,12 @@ impl Suite {
 		}
 	}
 
-	const fn json_node_type(self) -> &'static str {
-		match self {
-			Self::MlDsa87 => "mlDsa87KeyId",
-			Self::MlKem1024Hpke => "mlKem1024KeyId",
-			Self::P256Legacy => "p256KeyId",
-		}
-	}
-
 	pub(crate) fn from_alg(alg: i64) -> Option<Self> {
 		Self::ALL.into_iter().find(|suite| suite.alg() == alg)
 	}
 
 	pub(crate) fn from_text_name(name: &str) -> Option<Self> {
 		Self::ALL.into_iter().find(|suite| suite.text_name() == name)
-	}
-
-	pub(crate) fn from_json_node_type(name: &str) -> Option<Self> {
-		Self::ALL.into_iter().find(|suite| suite.json_node_type() == name)
 	}
 }
 

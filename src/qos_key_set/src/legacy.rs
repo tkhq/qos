@@ -31,8 +31,7 @@ pub fn load_quorum_key_file(
 	Ok((pair, QuorumKeys::from_seed(seed)?))
 }
 
-/// The legacy P-256 quorum key from a `p256LegacyKey` key table entry,
-/// checked against the manifest's pinned `p256` quorum key id.
+/// Parse a legacy P-256 public key and check it against the pinned quorum key id.
 ///
 /// # Errors
 ///

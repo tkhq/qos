@@ -1,6 +1,4 @@
-//! The committed ephemeral key ids: the attestation document's `public_key`
-//! on a v2 boot. `qos_nsm`'s `SetupV2` and
-//! `LiveV2` manifest commitments hash these bytes into PCR16 and PCR17.
+//! Deterministic CBOR for a pair of ephemeral key ids.
 
 use crate::{
 	EphemeralKeyId, Error, KeyId, ObjectType, TypedKeyId,
@@ -9,8 +7,7 @@ use crate::{
 };
 
 /// The committed ephemeral key ids (type 15): the P-256 ephemeral key id,
-/// then the ML-DSA-87 auth key id. It is the attestation document's
-/// `public_key` on a v2 boot.
+/// then the ML-DSA-87 auth key id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EphemeralKeyIds {
 	p256: P256KeyId,
@@ -18,7 +15,7 @@ pub struct EphemeralKeyIds {
 }
 
 impl EphemeralKeyIds {
-	/// The ids of a boot's ephemeral keys.
+	/// Pair a legacy P-256 id with an ephemeral signing key id.
 	#[must_use]
 	pub fn new(p256: P256KeyId, auth: EphemeralKeyId) -> Self {
 		Self { p256, auth }

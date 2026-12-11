@@ -33,7 +33,6 @@ mod derive;
 mod envelope;
 mod hpke;
 mod key_id;
-mod key_table;
 mod keys;
 pub mod legacy;
 mod ml_dsa;
@@ -59,13 +58,11 @@ pub use envelope::Envelope;
 pub use key_id::{
 	EphemeralKeyId, KemKeyId, OperatorKeyId, QuorumKeyId, TypedKeyId,
 };
-pub use key_table::KeyTable;
 #[cfg(feature = "client")]
 pub use keys::OperatorKeys;
 pub use keys::{
 	EncryptionKey, EphemeralKeys, OneTimeKey, QuorumKeys, SignedTarget,
-	VerifyingKey, attested_ephemeral, encrypt_to_attested_target, operator_key,
-	quorum_key,
+	VerifyingKey, attested_ephemeral, operator_key, quorum_key,
 };
 pub use object::ObjectType;
 pub use signature::Signature;
@@ -96,19 +93,11 @@ pub enum Error {
 	/// A seed file cannot be read.
 	#[error("seed file cannot be read: {0}")]
 	SeedFileRead(std::io::ErrorKind),
-	/// A key table is malformed, or does not hold exactly the manifest's keys.
-	#[error(
-		"key table is not a sorted array of typed entries for exactly the manifest's key ids"
-	)]
-	KeyTable,
 	/// A one-time target names another context or binding.
 	#[error(
 		"one-time target is malformed or is for another context or binding"
 	)]
 	Target,
-	/// An attestation document's `user_data` is not the approved manifest hash.
-	#[error("attestation document user_data is not the approved manifest hash")]
-	UserData,
 	/// An envelope has another `alg` or a member of the wrong length.
 	#[error(
 		"envelope has another alg, a kid that is not 32 bytes, an enc that is not 1568 bytes or a ciphertext shorter than 16 bytes"
