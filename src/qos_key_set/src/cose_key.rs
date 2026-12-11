@@ -43,7 +43,7 @@ impl CoseKey {
 	}
 
 	pub(crate) fn from_value(record: &Value<'_>) -> Result<Self, Error> {
-		let [cose_key] = record.typed(ObjectType::PublicKey)?;
+		let [cose_key] = record.as_record(ObjectType::PublicKey)?;
 		let [kty, alg, public_key] =
 			cose_key.fields([1, 3, -1]).ok_or(Error::PublicKey)?;
 		let suite = alg
@@ -147,7 +147,7 @@ impl KeyId {
 		) {
 			return Err(Error::KeyId);
 		}
-		let [alg, digest] = value.typed(ty)?;
+		let [alg, digest] = value.as_record(ty)?;
 		let suite =
 			alg.as_int().and_then(Suite::from_alg).ok_or(Error::KeyId)?;
 		if suite.key_id_type() != ty {

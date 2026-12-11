@@ -10,8 +10,8 @@ use qos_key_set::{
 		ContextError, EncryptContext, KEY_FORWARD, KEY_FORWARD_AUTH,
 		MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST, SignContext,
 	},
-	encrypt_to_attested_target, hpke, legacy, operator_key, quorum_key,
-	role::{Quorum, Target},
+	encrypt_to_attested_target, legacy, operator_key, quorum_key,
+	role::Quorum,
 	seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 };
 use sha2::{Digest, Sha256};
@@ -26,12 +26,20 @@ fn quorum() -> QuorumKeys {
 		.unwrap()
 }
 
-fn ephemeral() -> EphemeralKeys {
+fn ephemeral_from(hex: &str) -> EphemeralKeys {
 	EphemeralKeys::from_seed(
-		EphemeralSeed::from_file_contents(&format!("eph-seed-v1:{SEED_HEX}"))
+		EphemeralSeed::from_file_contents(&format!("eph-seed-v1:{hex}"))
 			.unwrap(),
 	)
 	.unwrap()
+}
+
+fn ephemeral() -> EphemeralKeys {
+	ephemeral_from(SEED_HEX)
+}
+
+fn other_ephemeral() -> EphemeralKeys {
+	ephemeral_from(&"01".repeat(32))
 }
 
 fn operator(byte: u8) -> OperatorKeys {
@@ -42,9 +50,7 @@ fn operator(byte: u8) -> OperatorKeys {
 	.unwrap()
 }
 
-fn verified_target(
-	ctx: EncryptContext<Target>,
-) -> (OneTimeKey, EncryptionKey<Target>) {
+fn verified_target(ctx: EncryptContext) -> (OneTimeKey, EncryptionKey) {
 	let binding = Sha256::digest(b"manifest").into();
 	let (one_time, target) = ephemeral().new_target(ctx, &binding).unwrap();
 	let key = target.verify(ephemeral().auth_key(), ctx, &binding).unwrap();
@@ -107,54 +113,35 @@ fn a_signature_record_with_any_changed_byte_does_not_verify() {
 }
 
 #[test]
-fn a_target_opens_one_envelope_for_its_context_binding_and_aad() {
+fn a_target_opens_one_envelope_from_a_sender_that_checked_it() {
 	let binding = Sha256::digest(b"manifest").into();
-	for (signer, (one_time, target)) in [
-		(None, ephemeral().new_target(SHARE_POST, &binding).unwrap()),
-		(
-			Some(operator(1)),
-			operator(1).new_target(SHARE_POST, &binding).unwrap(),
-		),
-	] {
-		let target = SignedTarget::from_cbor(&target.to_cbor()).unwrap();
-		let key = match &signer {
-			None => target.verify(ephemeral().auth_key(), SHARE_POST, &binding),
-			Some(op) => target.verify(op.auth_key(), SHARE_POST, &binding),
-		}
-		.unwrap();
-		assert_eq!(
-			target
-				.verify(operator(2).auth_key(), SHARE_POST, &binding)
-				.unwrap_err(),
-			Error::Signature
-		);
-		let envelope = key.encrypt(b"aad", b"share").unwrap();
-		let parsed = Envelope::from_cbor(&envelope.to_cbor()).unwrap();
-		assert_eq!(parsed, envelope);
-		assert_eq!(
-			one_time.decrypt(b"aad", &parsed).unwrap().as_slice(),
-			b"share"
-		);
-	}
+	let (one_time, target) =
+		ephemeral().new_target(SHARE_POST, &binding).unwrap();
+	let target = SignedTarget::from_cbor(&target.to_cbor()).unwrap();
+	let key =
+		target.verify(ephemeral().auth_key(), SHARE_POST, &binding).unwrap();
+	assert_eq!(
+		target
+			.verify(other_ephemeral().auth_key(), SHARE_POST, &binding)
+			.unwrap_err(),
+		Error::Signature
+	);
+	let envelope = key.encrypt(b"share").unwrap();
+	let parsed = Envelope::from_cbor(&envelope.to_cbor()).unwrap();
+	assert_eq!(parsed, envelope);
+	assert_eq!(one_time.decrypt(&parsed).unwrap().as_slice(), b"share");
 }
 
 #[test]
-fn an_envelope_does_not_open_for_another_aad_or_any_changed_byte() {
-	let (one_time, key) = verified_target(SHARE_POST);
-	let envelope = key.encrypt(b"aad", b"share").unwrap();
-	assert_eq!(one_time.decrypt(b"aae", &envelope), Err(Error::Decryption));
-
-	let bytes = verified_target(SHARE_POST)
-		.1
-		.encrypt(b"aad", b"share")
-		.unwrap()
-		.to_cbor();
+fn an_envelope_with_any_changed_byte_does_not_open() {
+	let bytes =
+		verified_target(SHARE_POST).1.encrypt(b"share").unwrap().to_cbor();
 	for i in (0..bytes.len()).step_by(97).chain([bytes.len() - 1]) {
 		let (one_time, key) = verified_target(SHARE_POST);
-		let bytes = key.encrypt(b"aad", b"share").unwrap().to_cbor();
+		let bytes = key.encrypt(b"share").unwrap().to_cbor();
 		if let Ok(envelope) = Envelope::from_cbor(&flip(&bytes, i)) {
 			assert_eq!(
-				one_time.decrypt(b"aad", &envelope),
+				one_time.decrypt(&envelope),
 				Err(Error::Decryption),
 				"byte {i}"
 			);
@@ -163,59 +150,9 @@ fn an_envelope_does_not_open_for_another_aad_or_any_changed_byte() {
 }
 
 #[test]
-fn an_envelope_sealed_with_key_forward_info_does_not_open_as_share_post() {
-	for (sealed_for, opens) in [(SHARE_POST, true), (KEY_FORWARD, false)] {
-		let (one_time, key) = verified_target(SHARE_POST);
-		let kid = *key.id().key_id().digest();
-		let label = sealed_for.label();
-		let info = [
-			&[
-				0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02,
-				0x58, 0x20,
-			][..],
-			&kid,
-			&[
-				0x03,
-				0xa2,
-				0x00,
-				0x06,
-				0x01,
-				0x60 + u8::try_from(label.len()).unwrap(),
-			],
-			label.as_bytes(),
-		]
-		.concat();
-		let cose_key =
-			qos_key_set::CoseKey::parse(&key.to_cbor(), key.id().key_id())
-				.unwrap();
-		let (enc, ciphertext) =
-			hpke::seal(&cose_key, &info, b"aad", b"share").unwrap();
-		let envelope = [
-			&[
-				0xa5, 0x00, 0x08, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02,
-				0x58, 0x20,
-			][..],
-			&kid,
-			&[0x03, 0x59, 0x06, 0x20],
-			&enc,
-			&[0x04, 0x40 + u8::try_from(ciphertext.len()).unwrap()],
-			&ciphertext,
-		]
-		.concat();
-		let envelope = Envelope::from_cbor(&envelope).unwrap();
-		let result = one_time.decrypt(b"aad", &envelope);
-		if opens {
-			assert_eq!(result.unwrap().as_slice(), b"share");
-		} else {
-			assert_eq!(result, Err(Error::Decryption));
-		}
-	}
-}
-
-#[test]
 fn envelope_parsing_rejects_other_labels_alg_and_lengths() {
 	let (_, key) = verified_target(SHARE_POST);
-	let bytes = key.encrypt(b"", b"").unwrap().to_cbor();
+	let bytes = key.encrypt(b"").unwrap().to_cbor();
 	assert_eq!(bytes.len(), 4 + 6 + 2 + 32 + 4 + 1568 + 2 + 16);
 	let mut wrong_type = bytes.clone();
 	wrong_type[2] = 0x09;
@@ -284,7 +221,7 @@ struct SenderInputs<'a> {
 	user_data: &'a [u8],
 	auth_key: &'a [u8],
 	target: &'a SignedTarget,
-	ctx: EncryptContext<Target>,
+	ctx: EncryptContext,
 	manifest_hash: &'a [u8; 32],
 }
 
@@ -306,7 +243,7 @@ fn p256_id() -> legacy::P256KeyId {
 	let mut seed = [0u8; 32];
 	qos_hex::decode_to_buf(SEED_HEX, &mut seed).unwrap();
 	let pair = qos_p256::P256Pair::from_master_seed(&seed).unwrap();
-	legacy::P256Public::from_bytes(&pair.public_key().to_bytes()).unwrap().id()
+	legacy::P256KeyId::from_public_key(&pair.public_key())
 }
 
 #[test]
@@ -314,7 +251,7 @@ fn a_sender_encrypts_only_to_a_target_its_attestation_and_manifest_approve() {
 	let manifest_hash: [u8; 32] = Sha256::digest(b"manifest").into();
 	let enclave = ephemeral();
 	let id = enclave.auth_key().id();
-	let ids = EphemeralKeyIds::new(p256_id(), Some(id)).to_cbor();
+	let ids = EphemeralKeyIds::new(p256_id(), id).to_cbor();
 	assert_eq!(ids.len(), 90);
 	let auth = enclave.auth_key().to_cbor();
 	let (one_time, target) =
@@ -328,20 +265,18 @@ fn a_sender_encrypts_only_to_a_target_its_attestation_and_manifest_approve() {
 		manifest_hash: &manifest_hash,
 	};
 	let envelope = base.encrypt().unwrap();
-	let aad = [manifest_hash.as_slice(), &id.to_cbor()].concat();
-	assert_eq!(aad.len(), 73);
-	assert_eq!(one_time.decrypt(&aad, &envelope).unwrap().as_slice(), b"share");
+	assert_eq!(one_time.decrypt(&envelope).unwrap().as_slice(), b"share");
 
 	let other_hash: [u8; 32] = Sha256::digest(b"other manifest").into();
-	let p256_only = EphemeralKeyIds::new(p256_id(), None).to_cbor();
+	let p256_only =
+		[&[0xa2, 0x00, 0x0f, 0x01, 0x81][..], &p256_id().to_cbor()].concat();
 	let operator_id =
 		EphemeralKeyId::from_cbor(&operator(1).auth_key().id().to_cbor())
 			.unwrap();
-	let operator_ids =
-		EphemeralKeyIds::new(p256_id(), Some(operator_id)).to_cbor();
+	let operator_ids = EphemeralKeyIds::new(p256_id(), operator_id).to_cbor();
 	let operator_key = operator(1).auth_key().to_cbor();
-	let (_, operator_target) =
-		operator(1).new_target(SHARE_POST, &manifest_hash).unwrap();
+	let (_, other_target) =
+		other_ephemeral().new_target(SHARE_POST, &manifest_hash).unwrap();
 	for (i, (inputs, error)) in [
 		(SenderInputs { public_key: b"\xff", ..base }, Error::Cbor),
 		(SenderInputs { public_key: &id.to_cbor(), ..base }, Error::Schema),
@@ -360,7 +295,7 @@ fn a_sender_encrypts_only_to_a_target_its_attestation_and_manifest_approve() {
 			SenderInputs { user_data: &manifest_hash[..31], ..base },
 			Error::UserData,
 		),
-		(SenderInputs { target: &operator_target, ..base }, Error::Signature),
+		(SenderInputs { target: &other_target, ..base }, Error::Signature),
 		(SenderInputs { ctx: KEY_FORWARD, ..base }, Error::Target),
 		(
 			SenderInputs {
@@ -379,13 +314,13 @@ fn a_sender_encrypts_only_to_a_target_its_attestation_and_manifest_approve() {
 }
 
 #[test]
-fn ephemeral_key_ids_hold_a_p256_id_then_an_optional_ml_dsa_87_id() {
+fn ephemeral_key_ids_hold_a_p256_id_then_an_ml_dsa_87_id() {
 	let auth = ephemeral().auth_key().id();
-	let ids = EphemeralKeyIds::new(p256_id(), Some(auth));
+	let ids = EphemeralKeyIds::new(p256_id(), auth);
 	let parsed = EphemeralKeyIds::from_cbor(&ids.to_cbor()).unwrap();
 	assert_eq!(parsed, ids);
 	assert_eq!(parsed.p256(), p256_id().key_id());
-	assert_eq!(parsed.auth(), Some(&auth));
+	assert_eq!(parsed.auth(), &auth);
 	let p256 = p256_id().to_cbor();
 	let ml_dsa = auth.to_cbor();
 	let list = |items: &[&[u8]]| {
@@ -402,11 +337,9 @@ fn ephemeral_key_ids_hold_a_p256_id_then_an_optional_ml_dsa_87_id() {
 		out
 	};
 	assert_eq!(list(&[&p256, &ml_dsa]), ids.to_cbor());
-	assert!(
-		EphemeralKeyIds::from_cbor(&list(&[&p256])).unwrap().auth().is_none()
-	);
 	for bad in [
 		list(&[]),
+		list(&[&p256]),
 		list(&[&ml_dsa]),
 		list(&[&ml_dsa, &p256]),
 		list(&[&p256, &ml_dsa, &ml_dsa]),
@@ -418,7 +351,7 @@ fn ephemeral_key_ids_hold_a_p256_id_then_an_optional_ml_dsa_87_id() {
 #[test]
 fn a_key_forward_envelope_verifies_against_the_pinned_quorum_key_alone() {
 	let (one_time, key) = verified_target(KEY_FORWARD);
-	let envelope = key.encrypt(b"aad", b"quorum seed").unwrap().to_cbor();
+	let envelope = key.encrypt(b"quorum seed").unwrap().to_cbor();
 	let sender = quorum();
 	let sig = sender.sign(KEY_FORWARD_AUTH, &envelope).unwrap().to_cbor();
 	let pinned =
@@ -429,13 +362,13 @@ fn a_key_forward_envelope_verifies_against_the_pinned_quorum_key_alone() {
 	let verifier = quorum_key(&pinned, &record).unwrap();
 	let sig = Signature::from_cbor(&sig).unwrap();
 	verifier.verify(KEY_FORWARD_AUTH, &envelope, &sig).unwrap();
-	let other = key.encrypt(b"aad", b"quorum seed").unwrap().to_cbor();
+	let other = key.encrypt(b"quorum seed").unwrap().to_cbor();
 	assert_eq!(
 		verifier.verify(KEY_FORWARD_AUTH, &other, &sig),
 		Err(Error::Signature)
 	);
 	let envelope = Envelope::from_cbor(&envelope).unwrap();
-	assert_eq!(*one_time.decrypt(b"aad", &envelope).unwrap(), b"quorum seed");
+	assert_eq!(*one_time.decrypt(&envelope).unwrap(), b"quorum seed");
 }
 
 #[test]

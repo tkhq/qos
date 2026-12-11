@@ -85,7 +85,7 @@ impl DecapsulationKey {
 	/// # Errors
 	///
 	/// Returns [`Error::PublicKey`] if `bytes` is not 64 bytes long.
-	#[cfg(feature = "test-vectors")]
+	#[cfg(test)]
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
 		PrivateKey::from_bytes(bytes).map(Self).map_err(|_| Error::PublicKey)
 	}
@@ -95,7 +95,7 @@ impl DecapsulationKey {
 	/// # Errors
 	///
 	/// Returns [`Error::Decryption`] if `enc` has the wrong length.
-	#[cfg(feature = "test-vectors")]
+	#[cfg(test)]
 	pub fn decapsulate(&self, enc: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
 		let enc =
 			EncappedKey::from_bytes(enc).map_err(|_| Error::Decryption)?;

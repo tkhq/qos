@@ -1,6 +1,6 @@
 //! Known-answer vectors from NIST ACVP and Wycheproof.
 
-use qos_key_set::{
+use crate::{
 	CoseKey, Error, KeyId,
 	hpke::DecapsulationKey,
 	ml_dsa::{self, SigningKey},
@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 
 fn kat(name: &str) -> Vec<Value> {
 	let all: Value =
-		serde_json::from_str(include_str!("vectors/kat.json")).unwrap();
+		serde_json::from_str(include_str!("../../tests/vectors/kat.json"))
+			.unwrap();
 	all[name]["tests"].as_array().unwrap().clone()
 }
 

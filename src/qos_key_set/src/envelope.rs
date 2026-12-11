@@ -5,7 +5,6 @@ use crate::{
 	context::{self, EncryptContext},
 	cose_key::CoseKey,
 	hpke::{self, DecapsulationKey, ENC_LEN},
-	role::EncryptionRole,
 };
 use zeroize::Zeroizing;
 
@@ -25,7 +24,7 @@ fn alg() -> Value<'static> {
 	Value::int(Suite::MlKem1024Hpke.alg())
 }
 
-fn info<R: EncryptionRole>(kid: &[u8; 32], ctx: EncryptContext<R>) -> Vec<u8> {
+fn info(kid: &[u8; 32], ctx: EncryptContext) -> Vec<u8> {
 	Value::record(
 		ObjectType::EnvelopeInfo,
 		[alg(), Value::Bytes(kid), context::record(ctx.label())],
@@ -34,10 +33,10 @@ fn info<R: EncryptionRole>(kid: &[u8; 32], ctx: EncryptContext<R>) -> Vec<u8> {
 }
 
 impl Envelope {
-	pub(crate) fn seal<R: EncryptionRole>(
+	pub(crate) fn seal(
 		key: &CoseKey,
 		kid: &KemKeyId,
-		ctx: EncryptContext<R>,
+		ctx: EncryptContext,
 		aad: &[u8],
 		plaintext: &[u8],
 	) -> Result<Self, Error> {
@@ -47,11 +46,11 @@ impl Envelope {
 		Ok(Self { kid: *kid, enc, ciphertext })
 	}
 
-	pub(crate) fn open<R: EncryptionRole>(
+	pub(crate) fn open(
 		&self,
 		key: &DecapsulationKey,
 		kid: &KemKeyId,
-		ctx: EncryptContext<R>,
+		ctx: EncryptContext,
 		aad: &[u8],
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
 		if kid.key_id().digest() != &self.kid {
@@ -72,7 +71,7 @@ impl Envelope {
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		let value = cbor::decode(bytes)?;
 		let [alg_value, kid, enc, ciphertext] =
-			value.typed(ObjectType::Envelope)?;
+			value.as_record(ObjectType::Envelope)?;
 		let ciphertext = ciphertext.as_bytes().ok_or(Error::Envelope)?;
 		if *alg_value != alg() || ciphertext.len() < TAG_LEN {
 			return Err(Error::Envelope);

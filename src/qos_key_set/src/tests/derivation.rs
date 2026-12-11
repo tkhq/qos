@@ -1,10 +1,10 @@
 //! HKDF-SHA512 derivation.
 
-use qos_key_set::derive::{Label, derive};
+use crate::derive::{Label, derive};
 use serde_json::Value;
 
 fn vectors() -> Value {
-	serde_json::from_str(include_str!("../vectors.json")).unwrap()
+	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
 }
 
 fn hex(value: &Value) -> Vec<u8> {

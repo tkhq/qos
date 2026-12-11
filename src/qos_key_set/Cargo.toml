@@ -34,14 +34,11 @@ ignored = ["aes-gcm", "sha3"]
 
 [dev-dependencies]
 qos_nsm = { workspace = true }
-qos_key_set = { path = ".", features = ["client", "test-vectors"] }
+qos_key_set = { path = ".", features = ["client"] }
 serde_json = { workspace = true }
 
 [features]
 # Operator key holder, for qos_client
 client = []
-# Exposes raw derivation, ML-DSA-87 and HPKE operations and loads ML-KEM-1024
-# decapsulation keys from bytes, for known-answer and regression vectors only
-test-vectors = []
 # Exposes the strict CBOR decoder to the fuzz targets in fuzz/
 fuzzing = []

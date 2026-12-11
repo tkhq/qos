@@ -18,13 +18,13 @@ pub enum Label {
 	/// ML-DSA-87 `ξ` of the ephemeral auth key, from the ephemeral seed.
 	EphemeralMlDsa87,
 	/// ML-DSA-87 `ξ` of the operator auth key, from the operator seed.
-	#[cfg(any(feature = "client", feature = "test-vectors"))]
+	#[cfg(any(feature = "client", test))]
 	OperatorMlDsa87,
 }
 
 impl Label {
 	/// Every label.
-	#[cfg(feature = "test-vectors")]
+	#[cfg(test)]
 	pub const ALL: [Self; 3] =
 		[Self::QuorumMlDsa87, Self::EphemeralMlDsa87, Self::OperatorMlDsa87];
 
@@ -34,7 +34,7 @@ impl Label {
 		match self {
 			Self::QuorumMlDsa87 => b"qos_key_set/v1/quorum/ml-dsa-87",
 			Self::EphemeralMlDsa87 => b"qos_key_set/v1/ephemeral/ml-dsa-87",
-			#[cfg(any(feature = "client", feature = "test-vectors"))]
+			#[cfg(any(feature = "client", test))]
 			Self::OperatorMlDsa87 => b"qos_key_set/v1/operator/ml-dsa-87",
 		}
 	}

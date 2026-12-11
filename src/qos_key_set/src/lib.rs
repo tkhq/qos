@@ -29,27 +29,20 @@ mod cbor;
 mod commitment;
 pub mod context;
 mod cose_key;
-#[cfg(feature = "test-vectors")]
-pub mod derive;
-#[cfg(not(feature = "test-vectors"))]
 mod derive;
 mod envelope;
-#[cfg(feature = "test-vectors")]
-pub mod hpke;
-#[cfg(not(feature = "test-vectors"))]
 mod hpke;
 mod key_id;
 mod key_table;
 mod keys;
 pub mod legacy;
-#[cfg(feature = "test-vectors")]
-pub mod ml_dsa;
-#[cfg(not(feature = "test-vectors"))]
 mod ml_dsa;
 mod object;
 pub mod role;
 pub mod seed;
 mod signature;
+#[cfg(test)]
+mod tests;
 
 /// Decode `bytes` with the strict CBOR decoder and encode the result again.
 /// For the fuzz targets only.

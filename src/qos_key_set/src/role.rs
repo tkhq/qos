@@ -4,34 +4,25 @@
 use crate::key_id::{EphemeralKeyId, OperatorKeyId, QuorumKeyId, TypedKeyId};
 
 mod sealed {
-	pub trait Role {}
+	pub trait Sealed {}
 }
 
 /// The quorum key: signs every QOS and app context.
 pub enum Quorum {}
 /// The per-boot ephemeral auth key: signs one-time encryption targets.
 pub enum Ephemeral {}
-/// A one-time encryption target: receives one share post or key forward.
-pub enum Target {}
-/// An operator auth key: signs approvals and one-time encryption targets.
+/// An operator auth key: signs approvals.
 pub enum Operator {}
 
-impl sealed::Role for Quorum {}
-impl sealed::Role for Ephemeral {}
-impl sealed::Role for Target {}
-impl sealed::Role for Operator {}
+impl sealed::Sealed for Quorum {}
+impl sealed::Sealed for Ephemeral {}
+impl sealed::Sealed for Operator {}
 
 /// A role whose key signs.
-pub trait SigningRole: sealed::Role {
+pub trait SigningRole: sealed::Sealed {
 	/// The key id type of this role.
 	type Id: TypedKeyId;
 }
-
-/// A role whose key receives encrypted data.
-pub trait EncryptionRole: sealed::Role {}
-
-/// A role whose key signs one-time encryption targets.
-pub trait TargetSigner: SigningRole {}
 
 impl SigningRole for Quorum {
 	type Id = QuorumKeyId;
@@ -42,6 +33,3 @@ impl SigningRole for Ephemeral {
 impl SigningRole for Operator {
 	type Id = OperatorKeyId;
 }
-impl EncryptionRole for Target {}
-impl TargetSigner for Ephemeral {}
-impl TargetSigner for Operator {}

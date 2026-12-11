@@ -1,7 +1,10 @@
 //! The registry of typed CBOR objects: the value at label 0 of every map this
 //! crate defines.
 
-use crate::Error;
+use crate::{
+	Error,
+	cbor::{Entry, Value},
+};
 
 /// The type of a CBOR object. A type value names one object across every
 /// format and never changes meaning.
@@ -47,5 +50,49 @@ impl TryFrom<u64> for ObjectType {
 			15 => Self::EphemeralKeyIds,
 			_ => return Err(Error::UnknownType(value)),
 		})
+	}
+}
+
+/// The record convention: a typed object is a CBOR map with its
+/// [`ObjectType`] at label 0 and its members at labels 1 to N.
+impl<'a> Value<'a> {
+	/// A record of type `ty` holding `members` at labels 1 to N.
+	pub(crate) fn record<const N: usize>(
+		ty: ObjectType,
+		members: [Self; N],
+	) -> Self {
+		let mut entries = Vec::with_capacity(N.saturating_add(1));
+		entries.push((Self::Uint(0), Self::Uint(ty as u64)));
+		entries.extend((1..).map(Self::Uint).zip(members));
+		Self::Map(entries)
+	}
+
+	/// The members of a record of type `ty`, at labels 1 to N.
+	pub(crate) fn as_record<const N: usize>(
+		&self,
+		ty: ObjectType,
+	) -> Result<[&Self; N], Error> {
+		let (found, rest) = self.type_and_entries()?;
+		if found != ty {
+			return Err(Error::Schema);
+		}
+		Self::values(rest, 1..).ok_or(Error::Schema)
+	}
+
+	/// The type at label 0 of a record.
+	pub(crate) fn object_type(&self) -> Result<ObjectType, Error> {
+		self.type_and_entries().map(|(ty, _)| ty)
+	}
+
+	fn type_and_entries(&self) -> Result<(ObjectType, &[Entry<'a>]), Error> {
+		match self {
+			Self::Map(entries) => match entries.split_first() {
+				Some(((Self::Uint(0), Self::Uint(ty)), rest)) => {
+					Ok((ObjectType::try_from(*ty)?, rest))
+				}
+				_ => Err(Error::Schema),
+			},
+			_ => Err(Error::Schema),
+		}
 	}
 }

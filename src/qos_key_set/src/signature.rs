@@ -108,7 +108,7 @@ impl Signature {
 	}
 
 	pub(crate) fn from_value(value: &Value<'_>) -> Result<Self, Error> {
-		let [sign1] = value.typed(ObjectType::Signature)?;
+		let [sign1] = value.as_record(ObjectType::Signature)?;
 		let Value::Tag(TAG_COSE_SIGN1, sign1) = sign1 else {
 			return Err(Error::Signature);
 		};

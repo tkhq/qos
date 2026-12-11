@@ -1,12 +1,12 @@
 //! Every vector in vectors.json.
 
-use qos_key_set::{
+use crate::{
 	CoseKey, Envelope, EphemeralKeyIds, EphemeralKeys, Error, KeyId, KeyTable,
 	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, base64url,
 	context::{KEY_FORWARD, KEY_FORWARD_AUTH, SHARE_POST},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
-	legacy::{self, P256Public},
+	legacy::{self, P256KeyId},
 	ml_dsa::{self, SigningKey},
 	seed::{EphemeralSeed, QuorumSeed},
 };
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha384};
 
 fn vectors() -> Value {
-	serde_json::from_str(include_str!("../vectors.json")).unwrap()
+	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
 }
 
 fn hex(value: &Value) -> Vec<u8> {
@@ -126,7 +126,9 @@ fn the_one_time_target_key_reproduces_its_record_and_id() {
 #[test]
 fn a_p256_key_id_is_the_sha256_of_the_130_byte_key() {
 	let v = &vectors()["p256_key_id"];
-	let id = P256Public::from_bytes(&hex(&v["public_key"])).unwrap().id();
+	let id = P256KeyId::from_public_key(
+		&qos_p256::P256Public::from_bytes(&hex(&v["public_key"])).unwrap(),
+	);
 	assert_eq!(id.to_cbor(), hex(&v["key_id"]));
 	assert_eq!(id.to_cbor().len(), 44);
 	assert_eq!(id.to_string(), text(&v["key_id_text"]));
@@ -178,8 +180,7 @@ fn the_spec_signature_verifies_only_for_its_key_context_and_message() {
 	let other: QuorumKeyId =
 		QuorumKeyId::from_cbor(&ephemeral.auth_key().id().to_cbor()).unwrap();
 	let as_quorum =
-		qos_key_set::quorum_key(&other, &ephemeral.auth_key().to_cbor())
-			.unwrap();
+		crate::quorum_key(&other, &ephemeral.auth_key().to_cbor()).unwrap();
 	assert_eq!(
 		as_quorum.verify(KEY_FORWARD_AUTH, msg, &sig),
 		Err(Error::Signature)
@@ -403,7 +404,7 @@ fn the_spec_key_table_loads_in_any_json_layout_and_each_malformed_table_is_refus
 	let quorum = quorum();
 	let ml_dsa = quorum.quorum_key().id();
 	assert_eq!(
-		&qos_key_set::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
+		&crate::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
 			.unwrap(),
 		quorum.quorum_key()
 	);
