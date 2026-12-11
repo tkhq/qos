@@ -1,104 +1,100 @@
 use crate::{
-	Error, Jwk, KemKeyId, TypedKeyId,
-	alg::ML_KEM_1024_HPKE,
-	base64url,
-	hpke::{self, DecapsulationKey},
-	object::Object,
+	Error, KemKeyId, ObjectType, TypedKeyId,
+	alg::Suite,
+	cbor::{self, Value},
+	context::{self, EncryptContext},
+	cose_key::CoseKey,
+	hpke::{self, DecapsulationKey, ENC_LEN},
+	role::EncryptionRole,
 };
-use serde::Deserialize;
 use zeroize::Zeroizing;
 
-/// An ML-KEM-1024 HPKE envelope: a `qos_json` object with the
-/// members `alg`, `ciphertext`, `enc` and `kid`.
+const TAG_LEN: usize = 16;
+
+/// An ML-KEM-1024 HPKE envelope (type 8): `alg`, the recipient `kid`, the
+/// encapsulated key `enc` and the AES-256-GCM `ciphertext`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
 	kid: [u8; 32],
-	enc: Vec<u8>,
+	enc: [u8; ENC_LEN],
 	ciphertext: Vec<u8>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EnvelopeJson {
-	alg: String,
-	#[serde(with = "base64url")]
-	ciphertext: Vec<u8>,
-	#[serde(with = "base64url")]
-	enc: Vec<u8>,
-	#[serde(with = "base64url")]
-	kid: Vec<u8>,
+fn alg() -> Value<'static> {
+	Value::int(Suite::MlKem1024Hpke.alg())
 }
 
-const ENC_LEN: usize = 1568;
-
-fn info(kid: &[u8; 32], label: &str) -> String {
-	let kid = base64url::encode(kid);
-	format!(
-		r#"["qos_key_set/v1/envelope","{ML_KEM_1024_HPKE}","{kid}","{label}"]"#
+fn info<R: EncryptionRole>(kid: &[u8; 32], ctx: EncryptContext<R>) -> Vec<u8> {
+	Value::record(
+		ObjectType::EnvelopeInfo,
+		[alg(), Value::Bytes(kid), context::record(ctx.label())],
 	)
+	.encode()
 }
 
 impl Envelope {
-	pub(crate) fn seal(
-		key: &Jwk,
+	pub(crate) fn seal<R: EncryptionRole>(
+		key: &CoseKey,
 		kid: &KemKeyId,
-		label: &str,
+		ctx: EncryptContext<R>,
 		aad: &[u8],
 		plaintext: &[u8],
 	) -> Result<Self, Error> {
 		let kid = kid.key_id().digest();
 		let (enc, ciphertext) =
-			hpke::seal(key, info(kid, label).as_bytes(), aad, plaintext)?;
+			hpke::seal(key, &info(kid, ctx), aad, plaintext)?;
 		Ok(Self { kid: *kid, enc, ciphertext })
 	}
 
-	pub(crate) fn open(
+	pub(crate) fn open<R: EncryptionRole>(
 		&self,
 		key: &DecapsulationKey,
 		kid: &KemKeyId,
-		label: &str,
+		ctx: EncryptContext<R>,
 		aad: &[u8],
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
 		if kid.key_id().digest() != &self.kid {
 			return Err(Error::Decryption);
 		}
-		key.open(
-			&self.enc,
-			info(&self.kid, label).as_bytes(),
-			aad,
-			&self.ciphertext,
-		)
+		key.open(&self.enc, &info(&self.kid, ctx), aad, &self.ciphertext)
 	}
 
 	/// Parse an envelope.
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::Envelope`] for a member other than the four, a
-	/// duplicate member, another `alg`, a value that is not canonical
-	/// base64url, a `kid` that is not 32 bytes or an `enc` that is not 1,568
-	/// bytes.
-	pub fn from_json(json: &[u8]) -> Result<Self, Error> {
-		let Object(parsed): Object<EnvelopeJson> =
-			qos_json::from_slice(json).map_err(|_| Error::Envelope)?;
-		if parsed.alg != ML_KEM_1024_HPKE || parsed.enc.len() != ENC_LEN {
+	/// Returns [`Error::Cbor`] for input that is not strict deterministic
+	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
+	/// not an envelope, and [`Error::Envelope`] for another `alg`, a `kid`
+	/// that is not 32 bytes, an `enc` that is not 1,568 bytes or a
+	/// `ciphertext` shorter than 16 bytes.
+	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
+		let value = cbor::decode(bytes)?;
+		let [alg_value, kid, enc, ciphertext] =
+			value.typed(ObjectType::Envelope)?;
+		let ciphertext = ciphertext.as_bytes().ok_or(Error::Envelope)?;
+		if *alg_value != alg() || ciphertext.len() < TAG_LEN {
 			return Err(Error::Envelope);
 		}
 		Ok(Self {
-			kid: parsed.kid.try_into().map_err(|_| Error::Envelope)?,
-			enc: parsed.enc,
-			ciphertext: parsed.ciphertext,
+			kid: kid.as_byte_array().ok_or(Error::Envelope)?,
+			enc: enc.as_byte_array().ok_or(Error::Envelope)?,
+			ciphertext: ciphertext.to_vec(),
 		})
 	}
 
-	/// The envelope as QOS canonical JSON.
+	/// The envelope in deterministic CBOR.
 	#[must_use]
-	pub fn to_json(&self) -> String {
-		format!(
-			r#"{{"alg":"{ML_KEM_1024_HPKE}","ciphertext":"{}","enc":"{}","kid":"{}"}}"#,
-			base64url::encode(&self.ciphertext),
-			base64url::encode(&self.enc),
-			base64url::encode(&self.kid),
+	pub fn to_cbor(&self) -> Vec<u8> {
+		Value::record(
+			ObjectType::Envelope,
+			[
+				alg(),
+				Value::Bytes(&self.kid),
+				Value::Bytes(&self.enc),
+				Value::Bytes(&self.ciphertext),
+			],
 		)
+		.encode()
 	}
 }

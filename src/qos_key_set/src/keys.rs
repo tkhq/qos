@@ -1,32 +1,34 @@
 use crate::{
-	Envelope, Error, Jwk, Signature, base64url,
-	context::{EncryptContext, SignContext, encryption_target, target_context},
+	CoseKey, Envelope, EphemeralKeyIds, Error, ObjectType, Signature,
+	alg::Suite,
+	cbor::{self, Value},
+	context::{
+		self, EncryptContext, SignContext, encryption_target, target_context,
+	},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
-	jwk::JwkJson,
 	key_id::{
-		EphemeralKeyId, KemKeyId, OperatorKeyId, QuorumKeyId, TypedKeyId,
+		EphemeralKeyId, KemKeyId, MlDsa87KeyId, OperatorKeyId, QuorumKeyId,
+		TypedKeyId,
 	},
 	ml_dsa::SigningKey,
-	object::Object,
 	role::{
 		EncryptionRole, Ephemeral, Quorum, SigningRole, Target, TargetSigner,
 	},
 	seed::{EphemeralSeed, QuorumSeed},
 };
-use serde::Deserialize;
 use std::fmt;
 use zeroize::Zeroizing;
 
 /// The public key of a signing role.
 pub struct VerifyingKey<R: SigningRole> {
-	jwk: Jwk,
+	key: CoseKey,
 	id: R::Id,
 }
 
 impl<R: SigningRole> VerifyingKey<R> {
-	pub(crate) fn new(jwk: Jwk, id: R::Id) -> Self {
-		Self { jwk, id }
+	fn new(key: CoseKey, id: R::Id) -> Self {
+		Self { key, id }
 	}
 
 	/// The key id.
@@ -35,10 +37,10 @@ impl<R: SigningRole> VerifyingKey<R> {
 		self.id
 	}
 
-	/// The key as a JWK in QOS canonical JSON.
+	/// The key record in deterministic CBOR.
 	#[must_use]
-	pub fn to_jwk(&self) -> String {
-		self.jwk.to_json()
+	pub fn to_cbor(&self) -> Vec<u8> {
+		self.key.to_cbor()
 	}
 
 	/// Verify a signature made with this key for `ctx`.
@@ -53,13 +55,13 @@ impl<R: SigningRole> VerifyingKey<R> {
 		msg: &[u8],
 		sig: &Signature,
 	) -> Result<(), Error> {
-		sig.verify(&self.jwk, self.id.key_id(), ctx.label(), msg)
+		sig.verify(&self.key, self.id.key_id(), ctx, msg)
 	}
 }
 
 impl<R: SigningRole> Clone for VerifyingKey<R> {
 	fn clone(&self) -> Self {
-		Self::new(self.jwk.clone(), self.id)
+		Self::new(self.key.clone(), self.id)
 	}
 }
 
@@ -80,7 +82,7 @@ impl<R: SigningRole> fmt::Debug for VerifyingKey<R> {
 /// The public key of an encryption role. It comes only from
 /// [`SignedTarget::verify`].
 pub struct EncryptionKey<R: EncryptionRole> {
-	jwk: Jwk,
+	key: CoseKey,
 	kid: KemKeyId,
 	ctx: EncryptContext<R>,
 }
@@ -90,6 +92,12 @@ impl<R: EncryptionRole> EncryptionKey<R> {
 	#[must_use]
 	pub fn id(&self) -> KemKeyId {
 		self.kid
+	}
+
+	/// The key record in deterministic CBOR.
+	#[must_use]
+	pub fn to_cbor(&self) -> Vec<u8> {
+		self.key.to_cbor()
 	}
 
 	/// Encrypt to this key for the context it was verified for, binding the
@@ -104,7 +112,7 @@ impl<R: EncryptionRole> EncryptionKey<R> {
 		aad: &[u8],
 		plaintext: &[u8],
 	) -> Result<Envelope, Error> {
-		Envelope::seal(&self.jwk, &self.kid, self.ctx.label(), aad, plaintext)
+		Envelope::seal(&self.key, &self.kid, self.ctx, aad, plaintext)
 	}
 }
 
@@ -118,28 +126,35 @@ fn pinned<R: SigningRole>(
 	id: &R::Id,
 	key: &[u8],
 ) -> Result<VerifyingKey<R>, Error> {
-	Jwk::parse(key, id.key_id()).map(|jwk| VerifyingKey::new(jwk, *id))
+	CoseKey::parse(key, id.key_id()).map(|key| VerifyingKey::new(key, *id))
 }
 
-/// The quorum public key, from its JWK and the id the caller already pins.
+/// The quorum public key, from its key record and the id the caller already
+/// pins.
 ///
 /// # Errors
 ///
-/// Returns [`Error::PublicKey`] if the JWK does not parse strictly and
-/// [`Error::KeyId`] if it does not hash to `pinned`.
+/// Returns [`Error::WrongSuite`] for a legacy P-256 id (see
+/// [`crate::legacy::quorum_key_p256`]), the errors of [`CoseKey::parse`]
+/// for a record that does not parse strictly, and [`Error::KeyId`] if the
+/// key does not hash to `pinned`.
 pub fn quorum_key(
 	pinned_id: &QuorumKeyId,
 	key: &[u8],
 ) -> Result<VerifyingKey<Quorum>, Error> {
+	if pinned_id.key_id().suite() != Suite::MlDsa87 {
+		return Err(Error::WrongSuite);
+	}
 	pinned(pinned_id, key)
 }
 
-/// An operator auth key, from its JWK and the id a manifest holds.
+/// An operator auth key, from its key record and the id a manifest holds.
 ///
 /// # Errors
 ///
-/// Returns [`Error::PublicKey`] if the JWK does not parse strictly and
-/// [`Error::KeyId`] if it does not hash to `pinned`.
+/// Returns the errors of [`CoseKey::parse`] for a record that does not
+/// parse strictly, and [`Error::KeyId`] if the key does not hash to
+/// `pinned`.
 pub fn operator_key(
 	pinned_id: &OperatorKeyId,
 	key: &[u8],
@@ -147,13 +162,14 @@ pub fn operator_key(
 	pinned(pinned_id, key)
 }
 
-/// An ephemeral auth key, from its JWK and the id an attestation document
+/// An ephemeral auth key, from its key record and the id an attestation document
 /// holds.
 ///
 /// # Errors
 ///
-/// Returns [`Error::PublicKey`] if the JWK does not parse strictly and
-/// [`Error::KeyId`] if it does not hash to `pinned`.
+/// Returns the errors of [`CoseKey::parse`] for a record that does not
+/// parse strictly, and [`Error::KeyId`] if the key does not hash to
+/// `pinned`.
 pub fn attested_ephemeral(
 	pinned_id: &EphemeralKeyId,
 	key: &[u8],
@@ -166,27 +182,23 @@ struct Holder<R: SigningRole> {
 	public: VerifyingKey<R>,
 }
 
-impl<R: SigningRole> Holder<R> {
+impl<R: SigningRole<Id: MlDsa87KeyId>> Holder<R> {
 	fn new(seed: &[u8; 32], label: Label) -> Result<Self, Error> {
-		let xi = derive(seed, label)?;
+		let xi = derive(seed, label);
 		let signing = SigningKey::from_xi(&xi)?;
-		let jwk = signing.public_jwk();
-		let id = R::Id::try_from(jwk.key_id())?;
-		let public = VerifyingKey::new(jwk, id);
+		let (key, id) = R::Id::public(&signing);
+		let public = VerifyingKey::new(key, id);
 		Ok(Self { signing, public })
 	}
+}
 
+impl<R: SigningRole> Holder<R> {
 	fn sign(
 		&self,
 		ctx: SignContext<R>,
 		msg: &[u8],
 	) -> Result<Signature, Error> {
-		Signature::sign(
-			&self.signing,
-			self.public.id.key_id(),
-			ctx.label(),
-			msg,
-		)
+		Signature::sign(&self.signing, self.public.id.key_id(), ctx, msg)
 	}
 }
 
@@ -197,16 +209,14 @@ impl<R: TargetSigner> Holder<R> {
 		binding: &[u8; 32],
 	) -> Result<(OneTimeKey, SignedTarget), Error> {
 		let key = DecapsulationKey::generate()?;
-		let jwk = key.public_jwk();
-		let (jwk_json, id) = jwk.to_json_with_id();
+		let (public, kid) = KemKeyId::public(&key);
 		let signature = self.sign(
 			encryption_target(),
-			target_record(ctx.label(), &jwk_json, binding).as_bytes(),
+			&target_record(ctx.label(), &public, binding),
 		)?;
-		let kid = KemKeyId::try_from(id)?;
 		let target = SignedTarget {
 			context: ctx,
-			jwk,
+			key: public,
 			kid,
 			binding: *binding,
 			signature,
@@ -242,8 +252,9 @@ impl QuorumKeys {
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails.
+	/// Returns [`Error::Crypto`] if AWS-LC reports a signing failure. If the
+	/// operating system random generator fails, AWS-LC aborts the process
+	/// instead of returning.
 	pub fn sign(
 		&self,
 		ctx: SignContext<Quorum>,
@@ -282,7 +293,8 @@ impl EphemeralKeys {
 	/// # Errors
 	///
 	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails.
+	/// fails while generating the key. If it fails while signing the target,
+	/// AWS-LC aborts the process instead of returning.
 	pub fn new_target(
 		&self,
 		ctx: EncryptContext<Target>,
@@ -321,8 +333,9 @@ impl OperatorKeys {
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails.
+	/// Returns [`Error::Crypto`] if AWS-LC reports a signing failure. If the
+	/// operating system random generator fails, AWS-LC aborts the process
+	/// instead of returning.
 	pub fn sign(
 		&self,
 		ctx: SignContext<crate::role::Operator>,
@@ -337,7 +350,8 @@ impl OperatorKeys {
 	/// # Errors
 	///
 	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails.
+	/// fails while generating the key. If it fails while signing the target,
+	/// AWS-LC aborts the process instead of returning.
 	pub fn new_target(
 		&self,
 		ctx: EncryptContext<Target>,
@@ -371,79 +385,75 @@ impl OneTimeKey {
 		aad: &[u8],
 		envelope: &Envelope,
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
-		envelope.open(&self.key, &self.kid, self.ctx.label(), aad)
+		envelope.open(&self.key, &self.kid, self.ctx, aad)
 	}
 }
 
-/// A one-time target record and the auth key's JWS over it.
+/// A one-time target record (type 10) and the auth key's signature record
+/// over it, in a signed target record (type 11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedTarget {
 	context: EncryptContext<Target>,
-	jwk: Jwk,
+	key: CoseKey,
 	kid: KemKeyId,
 	binding: [u8; 32],
 	signature: Signature,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TargetJson {
-	context: String,
-	key: Object<JwkJson>,
-	#[serde(with = "base64url")]
-	manifest_hash: Vec<u8>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedTargetJson {
-	signature: String,
-	target: Object<TargetJson>,
-}
-
-fn target_record(context: &str, jwk_json: &str, binding: &[u8; 32]) -> String {
-	format!(
-		r#"{{"context":"{context}","key":{jwk_json},"manifest_hash":"{}"}}"#,
-		base64url::encode(binding),
+fn target_value<'a>(
+	label: &'a str,
+	key: &'a CoseKey,
+	binding: &'a [u8; 32],
+) -> Value<'a> {
+	Value::record(
+		ObjectType::Target,
+		[context::record(label), key.record(), Value::Bytes(binding)],
 	)
 }
 
+fn target_record(label: &str, key: &CoseKey, binding: &[u8; 32]) -> Vec<u8> {
+	target_value(label, key, binding).encode()
+}
+
 impl SignedTarget {
-	/// Parse a signed target: a `qos_json` object with the members
-	/// `signature` (the JWS) and `target` (the target record).
+	/// Parse a signed target record.
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::Target`] for another member, a duplicate member, a
-	/// context that is not a QOS encryption context, a key that is not
-	/// ML-KEM-1024 or a manifest hash that is not 32 bytes,
-	/// [`Error::PublicKey`] for a key that is not a strict JWK and
-	/// [`Error::Signature`] for a signature that is not a detached JWS.
-	pub fn from_json(json: &[u8]) -> Result<Self, Error> {
-		let Object(parsed): Object<SignedTargetJson> =
-			qos_json::from_slice(json).map_err(|_| Error::Target)?;
-		let Object(target) = parsed.target;
-		let jwk = Jwk::try_from(target.key.0)?;
+	/// Returns [`Error::Cbor`] for input that is not strict deterministic
+	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record of
+	/// another shape, [`Error::Target`] for a context that is not a QOS
+	/// encryption context, a key that is not ML-KEM-1024 or a manifest hash
+	/// that is not 32 bytes, [`Error::PublicKey`] for a key that is not a
+	/// strict key record and [`Error::Signature`] for a malformed signature
+	/// record.
+	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
+		let value = cbor::decode(bytes)?;
+		let [target, signature] = value.typed(ObjectType::SignedTarget)?;
+		let [context, key, binding] = target.typed(ObjectType::Target)?;
+		let [label] = context.typed(ObjectType::Context)?;
+		let Value::Text(label) = label else { return Err(Error::Target) };
+		let key = CoseKey::from_value(key)?;
 		Ok(Self {
-			kid: KemKeyId::try_from(jwk.key_id()).map_err(|_| Error::Target)?,
-			context: target_context(&target.context).ok_or(Error::Target)?,
-			jwk,
-			binding: target
-				.manifest_hash
-				.try_into()
-				.map_err(|_| Error::Target)?,
-			signature: parsed.signature.parse()?,
+			kid: KemKeyId::try_from(key.key_id()).map_err(|_| Error::Target)?,
+			context: target_context(label).ok_or(Error::Target)?,
+			key,
+			binding: binding.as_byte_array().ok_or(Error::Target)?,
+			signature: Signature::from_value(signature)?,
 		})
 	}
 
-	/// The signed target as QOS canonical JSON.
+	/// The signed target record in deterministic CBOR.
 	#[must_use]
-	pub fn to_json(&self) -> String {
-		format!(
-			r#"{{"signature":"{}","target":{}}}"#,
-			self.signature,
-			self.record(),
+	pub fn to_cbor(&self) -> Vec<u8> {
+		Value::record(
+			ObjectType::SignedTarget,
+			[
+				target_value(self.context.label(), &self.key, &self.binding),
+				self.signature.value(),
+			],
 		)
+		.encode()
 	}
 
 	/// Check the target against the auth key that signed it, the context the
@@ -461,34 +471,33 @@ impl SignedTarget {
 	) -> Result<EncryptionKey<Target>, Error> {
 		auth_key.verify(
 			encryption_target(),
-			self.record().as_bytes(),
+			&target_record(self.context.label(), &self.key, &self.binding),
 			&self.signature,
 		)?;
 		if self.context != ctx || self.binding != *binding {
 			return Err(Error::Target);
 		}
-		Ok(EncryptionKey { jwk: self.jwk.clone(), kid: self.kid, ctx })
-	}
-
-	fn record(&self) -> String {
-		target_record(self.context.label(), &self.jwk.to_json(), &self.binding)
+		Ok(EncryptionKey { key: self.key.clone(), kid: self.kid, ctx })
 	}
 }
 
-/// Make the sender checks of an enclave's one-time target, in
-/// order, and encrypt `plaintext` to it for `ctx` with
-/// `aad = manifest_hash ‖ auth key id`.
+/// Run the sender checks on an enclave's one-time target and encrypt
+/// `plaintext` to it for `ctx` with `aad = manifest_hash ‖ auth key id record`.
 ///
 /// `attested_public_key` and `attested_user_data` are the `public_key` and
 /// `user_data` of an attestation document the caller has already verified;
-/// `auth_key` is the ephemeral auth key JWK received beside it.
+/// `auth_key` is the ephemeral auth key record received beside it. The
+/// caller checks PCR16 against [`crate::pcr_commitment_v2`] of the same
+/// `public_key`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::KeyId`] if `attested_public_key` is not an ephemeral key
-/// id or `auth_key` does not hash to it, [`Error::PublicKey`] if `auth_key`
-/// is not a strict JWK, [`Error::UserData`] if `attested_user_data` is not
-/// `manifest_hash`, and the errors of [`SignedTarget::verify`].
+/// Returns [`Error::UserData`] if `attested_user_data` is not
+/// `manifest_hash`, the errors of [`EphemeralKeyIds::from_cbor`] for an
+/// `attested_public_key` that is not an ephemeral key ids record,
+/// [`Error::KeyId`] if it has no auth key id or `auth_key` does not hash to
+/// it, the errors of [`CoseKey::parse`] if `auth_key` is not a strict key
+/// record, and the errors of [`SignedTarget::verify`].
 pub fn encrypt_to_attested_target(
 	attested_public_key: &[u8],
 	attested_user_data: &[u8],
@@ -498,14 +507,13 @@ pub fn encrypt_to_attested_target(
 	manifest_hash: &[u8; 32],
 	plaintext: &[u8],
 ) -> Result<Envelope, Error> {
-	let id: EphemeralKeyId = std::str::from_utf8(attested_public_key)
-		.map_err(|_| Error::KeyId)?
-		.parse()?;
-	let auth_key = attested_ephemeral(&id, auth_key)?;
 	if attested_user_data != manifest_hash {
 		return Err(Error::UserData);
 	}
+	let ids = EphemeralKeyIds::from_cbor(attested_public_key)?;
+	let id = ids.auth().ok_or(Error::KeyId)?;
+	let auth_key = attested_ephemeral(id, auth_key)?;
 	let key = target.verify(&auth_key, ctx, manifest_hash)?;
-	let aad = [manifest_hash.as_slice(), id.to_string().as_bytes()].concat();
+	let aad = [manifest_hash.as_slice(), &id.to_cbor()].concat();
 	key.encrypt(&aad, plaintext)
 }

@@ -1,90 +1,132 @@
 use crate::{
-	Error, Jwk, KeyId,
-	alg::ML_DSA_87,
-	base64url,
+	Error, KeyId, ObjectType,
+	cbor::{self, Value},
+	context::{self, SignContext},
+	cose_key::CoseKey,
 	ml_dsa::{self, SIGNATURE_LEN, SigningKey},
+	role::SigningRole,
 };
-use std::{fmt, str::FromStr};
+use zeroize::Zeroizing;
 
-/// An ML-DSA-87 JWS in compact serialization with a detached payload:
-/// `BASE64URL(protected) ".." BASE64URL(signature)`.
+const TAG_COSE_SIGN1: u64 = 18;
+const TYP: &str = "application/qos-sig";
+
+/// An ML-DSA-87 signature record (type 5): a tagged `COSE_Sign1` with an empty
+/// unprotected header and a detached payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
-	protected: String,
-	signature: Vec<u8>,
+	protected: Vec<u8>,
+	signature: Box<[u8; SIGNATURE_LEN]>,
 }
 
-fn protected(label: &str, kid: &KeyId) -> String {
-	let kid = base64url::encode(kid.digest());
-	base64url::encode(
-		format!(
-			r#"{{"alg":"{ML_DSA_87}","crit":["ctx"],"ctx":"{label}","kid":"{kid}","typ":"qos-sig"}}"#
-		)
-		.as_bytes(),
+fn protected(kid: &KeyId) -> Vec<u8> {
+	Value::Map(vec![
+		(Value::Uint(1), Value::int(kid.suite().alg())),
+		(Value::Uint(4), Value::Bytes(kid.digest())),
+		(Value::Uint(16), Value::Text(TYP)),
+	])
+	.encode()
+}
+
+fn sig_structure(
+	protected: &[u8],
+	label: &str,
+	msg: &[u8],
+) -> Zeroizing<Vec<u8>> {
+	let aad = context::record(label).encode();
+	Zeroizing::new(
+		Value::Array(vec![
+			Value::Text("Signature1"),
+			Value::Bytes(protected),
+			Value::Bytes(&aad),
+			Value::Bytes(msg),
+		])
+		.encode(),
 	)
 }
 
-fn signing_input(protected: &str, msg: &[u8]) -> Vec<u8> {
-	let mut input = String::with_capacity(
-		protected
-			.len()
-			.saturating_add(1)
-			.saturating_add(base64url::encoded_len(msg.len())),
-	);
-	input.push_str(protected);
-	input.push('.');
-	base64url::encode_into(&mut input, msg);
-	input.into_bytes()
-}
-
 impl Signature {
-	pub(crate) fn sign(
+	pub(crate) fn sign<R: SigningRole>(
 		key: &SigningKey,
 		kid: &KeyId,
-		label: &str,
+		ctx: SignContext<R>,
 		msg: &[u8],
 	) -> Result<Self, Error> {
-		let protected = protected(label, kid);
-		let signature = key.sign(&signing_input(&protected, msg))?;
+		let protected = protected(kid);
+		let signature =
+			key.sign(&sig_structure(&protected, ctx.label(), msg))?;
 		Ok(Self { protected, signature })
 	}
 
-	pub(crate) fn verify(
+	pub(crate) fn verify<R: SigningRole>(
 		&self,
-		key: &Jwk,
+		key: &CoseKey,
 		kid: &KeyId,
-		label: &str,
+		ctx: SignContext<R>,
 		msg: &[u8],
 	) -> Result<(), Error> {
-		if self.protected != protected(label, kid) {
+		let expected = protected(kid);
+		if self.protected != expected {
 			return Err(Error::Signature);
 		}
 		ml_dsa::verify(
 			key,
-			&signing_input(&self.protected, msg),
-			&self.signature,
+			&sig_structure(&expected, ctx.label(), msg),
+			&self.signature[..],
 		)
 	}
-}
 
-impl fmt::Display for Signature {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "{}..{}", self.protected, base64url::encode(&self.signature))
+	pub(crate) fn value(&self) -> Value<'_> {
+		Value::record(
+			ObjectType::Signature,
+			[Value::Tag(
+				TAG_COSE_SIGN1,
+				Box::new(Value::Array(vec![
+					Value::Bytes(&self.protected),
+					Value::Map(Vec::new()),
+					Value::Null,
+					Value::Bytes(&self.signature[..]),
+				])),
+			)],
+		)
 	}
-}
 
-impl FromStr for Signature {
-	type Err = Error;
-
-	fn from_str(text: &str) -> Result<Self, Error> {
-		let (protected, signature) =
-			text.split_once("..").ok_or(Error::Signature)?;
-		base64url::decode(protected).map_err(|_| Error::Signature)?;
-		let signature =
-			base64url::decode(signature).map_err(|_| Error::Signature)?;
-		if signature.len() != SIGNATURE_LEN {
+	pub(crate) fn from_value(value: &Value<'_>) -> Result<Self, Error> {
+		let [sign1] = value.typed(ObjectType::Signature)?;
+		let Value::Tag(TAG_COSE_SIGN1, sign1) = sign1 else {
+			return Err(Error::Signature);
+		};
+		let [protected, unprotected, payload, signature] =
+			sign1.as_array().ok_or(Error::Signature)?;
+		if *unprotected != Value::Map(Vec::new()) || *payload != Value::Null {
 			return Err(Error::Signature);
 		}
-		Ok(Self { protected: protected.to_owned(), signature })
+		let protected = protected.as_bytes().ok_or(Error::Signature)?;
+		let signature = signature
+			.as_byte_array::<SIGNATURE_LEN>()
+			.ok_or(Error::Signature)?;
+		Ok(Self {
+			protected: protected.to_vec(),
+			signature: Box::new(signature),
+		})
+	}
+
+	/// The signature record in deterministic CBOR.
+	#[must_use]
+	pub fn to_cbor(&self) -> Vec<u8> {
+		self.value().encode()
+	}
+
+	/// Parse a signature record.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::Cbor`] for input that is not strict deterministic
+	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
+	/// not a signature record, and [`Error::Signature`] for a `COSE_Sign1` that
+	/// is not tagged 18, has another number of items, a non-empty unprotected
+	/// header, an attached payload or a signature that is not 4,627 bytes.
+	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
+		Self::from_value(&cbor::decode(bytes)?)
 	}
 }

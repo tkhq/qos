@@ -3,12 +3,15 @@
 //! another role's key.
 
 use crate::{
-	Error,
+	ObjectType,
+	cbor::Value,
 	role::{
 		EncryptionRole, Operator, Quorum, SigningRole, Target, TargetSigner,
 	},
 };
 use std::{fmt, marker::PhantomData};
+
+const MAX_LABEL_LEN: usize = 64;
 
 const fn is_label(label: &str) -> bool {
 	let mut rest = label.as_bytes();
@@ -21,11 +24,7 @@ const fn is_label(label: &str) -> bool {
 		}
 		rest = tail;
 	}
-	!label.is_empty()
-}
-
-const fn is_qos(label: &str) -> bool {
-	matches!(label.as_bytes(), [b'q', b'o', b's', b'/', ..])
+	!label.is_empty() && label.len() <= MAX_LABEL_LEN
 }
 
 /// A signing context of role `R`.
@@ -45,16 +44,44 @@ impl SignContext<Quorum> {
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::AppLabel`] for an empty label, a label with a
-	/// character outside `a-z`, `0-9`, `.`, `/`, `-`, `_`, or one under
-	/// `qos/`.
-	pub const fn app(label: &'static str) -> Result<Self, Error> {
-		if is_label(label) && !is_qos(label) {
-			Ok(Self { label, role: PhantomData })
+	/// Returns [`ContextError`] for a label that is empty, longer than 64
+	/// characters, has a character outside `a-z`, `0-9`, `.`, `/`, `-`,
+	/// `_`, or starts with `qos/`.
+	pub const fn app(label: &'static str) -> Result<Self, ContextError> {
+		if is_label(label)
+			&& !matches!(label.as_bytes(), [b'q', b'o', b's', b'/', ..])
+		{
+			Ok(Self::qos(label))
 		} else {
-			Err(Error::AppLabel)
+			Err(ContextError)
 		}
 	}
+}
+
+/// An app context label is empty, longer than 64 characters, uses a
+/// character outside `a-z`, `0-9`, `.`, `/`, `-`, `_`, or starts with
+/// `qos/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+	"app context label is empty, longer than 64 characters, uses a character outside a-z 0-9 . / - _ or starts with qos/"
+)]
+pub struct ContextError;
+
+/// Declare an app context:
+/// `const RESULT: SignContext<Quorum> = qos_key_set::app_context!("example.com/result/v1");`.
+/// A label that [`SignContext::app`] refuses fails the build, never the run.
+#[macro_export]
+macro_rules! app_context {
+	($label:expr) => {
+		const {
+			match $crate::context::SignContext::app($label) {
+				Ok(ctx) => ctx,
+				Err(_) => {
+					panic!("app context label is refused by SignContext::app")
+				}
+			}
+		}
+	};
 }
 
 macro_rules! context_traits {
@@ -96,6 +123,9 @@ context_traits!(EncryptContext, EncryptionRole);
 /// Operator auth key signature on a manifest.
 pub const MANIFEST_APPROVAL: SignContext<Operator> =
 	SignContext::qos("qos/manifest-approval/v1");
+/// Operator auth key signature on a share-set approval at provisioning.
+pub const SHARE_APPROVAL: SignContext<Operator> =
+	SignContext::qos("qos/share-approval/v1");
 /// Quorum key signature on a key-forward envelope.
 pub const KEY_FORWARD_AUTH: SignContext<Quorum> =
 	SignContext::qos("qos/key-forward-auth/v1");
@@ -112,20 +142,10 @@ pub(crate) fn target_context(label: &str) -> Option<EncryptContext<Target>> {
 
 const ENCRYPTION_TARGET: &str = "qos/encryption-target/v1";
 
-/// Ephemeral or operator auth key signature on a one-time encryption target.
 pub(crate) const fn encryption_target<R: TargetSigner>() -> SignContext<R> {
 	SignContext::qos(ENCRYPTION_TARGET)
 }
 
-const fn is_qos_label(label: &str) -> bool {
-	is_label(label) && is_qos(label)
+pub(crate) fn record(label: &str) -> Value<'_> {
+	Value::record(ObjectType::Context, [Value::Text(label)])
 }
-
-const _: () = assert!(
-	is_qos_label(MANIFEST_APPROVAL.label)
-		&& is_qos_label(KEY_FORWARD_AUTH.label)
-		&& is_qos_label(KEY_FORWARD.label)
-		&& is_qos_label(SHARE_POST.label)
-		&& is_qos_label(ENCRYPTION_TARGET),
-	"QOS labels use a-z 0-9 . / - _ and start with qos/"
-);

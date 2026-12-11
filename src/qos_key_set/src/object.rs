@@ -1,42 +1,54 @@
-use serde::de::{Deserialize, Deserializer, Visitor};
+//! The registry of typed CBOR objects: the value at label 0 of every map this
+//! crate defines.
 
-/// A struct deserialized only from a JSON object. Serde also accepts a struct
-/// from an array of its values in declaration order, a second wire shape
-/// that no format here allows.
-pub(crate) struct Object<T>(pub(crate) T);
+use crate::Error;
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-	fn deserialize<D: Deserializer<'de>>(
-		deserializer: D,
-	) -> Result<Self, D::Error> {
-		T::deserialize(MapOnly(deserializer)).map(Self)
-	}
+/// The type of a CBOR object. A type value names one object across every
+/// format and never changes meaning.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectType {
+	/// Key record holding an AKP `COSE_Key`.
+	PublicKey = 1,
+	/// Key id: COSE key thumbprint.
+	ThumbprintKeyId = 2,
+	/// Key id: SHA-256 of a legacy 130-byte P-256 public key.
+	P256LegacyKeyId = 3,
+	/// Detached ML-DSA-87 `COSE_Sign1`.
+	Signature = 5,
+	/// Context label.
+	Context = 6,
+	/// ML-KEM-1024 HPKE base mode envelope.
+	Envelope = 8,
+	/// HPKE `info` input of an envelope.
+	EnvelopeInfo = 9,
+	/// One-time encryption target.
+	Target = 10,
+	/// A target and its signature.
+	SignedTarget = 11,
+	/// PCR commitment input.
+	PcrCommitment = 14,
+	/// Committed ephemeral key ids.
+	EphemeralKeyIds = 15,
 }
 
-struct MapOnly<D>(D);
+impl TryFrom<u64> for ObjectType {
+	type Error = Error;
 
-impl<'de, D: Deserializer<'de>> Deserializer<'de> for MapOnly<D> {
-	type Error = D::Error;
-
-	fn deserialize_any<V: Visitor<'de>>(
-		self,
-		visitor: V,
-	) -> Result<V::Value, D::Error> {
-		self.0.deserialize_any(visitor)
-	}
-
-	fn deserialize_struct<V: Visitor<'de>>(
-		self,
-		_name: &'static str,
-		_fields: &'static [&'static str],
-		visitor: V,
-	) -> Result<V::Value, D::Error> {
-		self.0.deserialize_map(visitor)
-	}
-
-	serde::forward_to_deserialize_any! {
-		bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-		bytes byte_buf option unit unit_struct newtype_struct seq tuple
-		tuple_struct map enum identifier ignored_any
+	fn try_from(value: u64) -> Result<Self, Error> {
+		Ok(match value {
+			1 => Self::PublicKey,
+			2 => Self::ThumbprintKeyId,
+			3 => Self::P256LegacyKeyId,
+			5 => Self::Signature,
+			6 => Self::Context,
+			8 => Self::Envelope,
+			9 => Self::EnvelopeInfo,
+			10 => Self::Target,
+			11 => Self::SignedTarget,
+			14 => Self::PcrCommitment,
+			15 => Self::EphemeralKeyIds,
+			_ => return Err(Error::UnknownType(value)),
+		})
 	}
 }

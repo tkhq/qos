@@ -3,7 +3,8 @@
 //! These types wrap `qos_p256` and offer no P-256 encryption.
 
 use crate::{
-	Error, KeyId, QuorumKeys, VerifyingKey, role::SigningRole, seed::QuorumSeed,
+	Error, KeyId, QuorumKeyId, QuorumKeys, TypedKeyId, VerifyingKey,
+	alg::Suite, role::SigningRole, seed::QuorumSeed,
 };
 use std::{fmt, path::Path, str::FromStr};
 use zeroize::Zeroizing;
@@ -197,4 +198,25 @@ impl<R: SigningRole> AnyVerifyingKey<R> {
 			Self::MlDsa87(key) => AnyKeyId::MlDsa87(key.id()),
 		}
 	}
+}
+
+/// The legacy P-256 quorum key from a `p256LegacyKey` key table entry,
+/// checked against the manifest's pinned `p256` quorum key id.
+///
+/// # Errors
+///
+/// Returns [`Error::WrongSuite`] if `pinned` is not a `p256` id,
+/// [`Error::KeyId`] if the SHA-256 of `key` is not `pinned`, and
+/// [`Error::PublicKey`] if `key` is not a 130-byte `qos_p256` public key.
+pub fn quorum_key_p256(
+	pinned: &QuorumKeyId,
+	key: &[u8],
+) -> Result<qos_p256::P256Public, Error> {
+	if pinned.key_id().suite() != Suite::P256Legacy {
+		return Err(Error::WrongSuite);
+	}
+	if KeyId::p256(key) != *pinned.key_id() {
+		return Err(Error::KeyId);
+	}
+	qos_p256::P256Public::from_bytes(key).map_err(|_| Error::PublicKey)
 }

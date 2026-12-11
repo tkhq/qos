@@ -1,9 +1,8 @@
 //! Seed derivation with HKDF-SHA512.
 
-use crate::Error;
 use hmac::{
 	Hmac, KeyInit, Mac,
-	digest::{CtOutput, array::typenum::U32},
+	digest::{CtOutput, Key, array::typenum::U32},
 };
 use sha2::Sha512;
 use zeroize::Zeroizing;
@@ -12,18 +11,20 @@ const SALT: &[u8] = b"qos_key_set/v1";
 const INFO: &[u8] = b"qos_key_set/v1/info";
 
 /// A derivation label. Each kind of seed uses only its own label.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum Label {
 	/// ML-DSA-87 `ξ` of the quorum key, from the quorum seed.
 	QuorumMlDsa87,
 	/// ML-DSA-87 `ξ` of the ephemeral auth key, from the ephemeral seed.
 	EphemeralMlDsa87,
 	/// ML-DSA-87 `ξ` of the operator auth key, from the operator seed.
+	#[cfg(any(feature = "client", feature = "test-vectors"))]
 	OperatorMlDsa87,
 }
 
 impl Label {
 	/// Every label.
+	#[cfg(feature = "test-vectors")]
 	pub const ALL: [Self; 3] =
 		[Self::QuorumMlDsa87, Self::EphemeralMlDsa87, Self::OperatorMlDsa87];
 
@@ -33,6 +34,7 @@ impl Label {
 		match self {
 			Self::QuorumMlDsa87 => b"qos_key_set/v1/quorum/ml-dsa-87",
 			Self::EphemeralMlDsa87 => b"qos_key_set/v1/ephemeral/ml-dsa-87",
+			#[cfg(any(feature = "client", feature = "test-vectors"))]
 			Self::OperatorMlDsa87 => b"qos_key_set/v1/operator/ml-dsa-87",
 		}
 	}
@@ -40,28 +42,26 @@ impl Label {
 
 /// Derive 32 bytes from a seed:
 /// `HKDF-Expand-SHA512(HKDF-Extract-SHA512(SALT, seed), INFO ‖ u32_be(len(label)) ‖ label, 32)`.
-///
-/// # Errors
-///
-/// Returns [`Error::Crypto`] if HKDF fails.
-pub fn derive(
-	seed: &[u8; 32],
-	label: Label,
-) -> Result<Zeroizing<[u8; 32]>, Error> {
+#[must_use]
+pub fn derive(seed: &[u8; 32], label: Label) -> Zeroizing<[u8; 32]> {
 	let label = label.as_bytes();
-	let label_len =
-		u32::try_from(label.len()).map_err(|_| Error::Crypto)?.to_be_bytes();
-	let prk = hmac(SALT, &[seed])?;
-	let okm = hmac(prk.as_bytes(), &[INFO, &label_len, label, &[1]])?;
+	let [.., a, b, c, d] = label.len().to_be_bytes();
+	let prk = hmac(SALT, &[seed]);
+	let okm = hmac(prk.as_bytes(), &[INFO, &[a, b, c, d], label, &[1]]);
 	let (out, _) = okm.as_bytes().split_ref::<U32>();
-	Ok(Zeroizing::new(out.0))
+	Zeroizing::new(out.0)
 }
 
-fn hmac(key: &[u8], parts: &[&[u8]]) -> Result<CtOutput<Hmac<Sha512>>, Error> {
-	let mut mac =
-		Hmac::<Sha512>::new_from_slice(key).map_err(|_| Error::Crypto)?;
+fn hmac(key: &[u8], parts: &[&[u8]]) -> CtOutput<Hmac<Sha512>> {
+	// Every key (SALT and the 64-byte PRK) is shorter than the 128-byte
+	// SHA-512 block, and HMAC pads a short key with zeros to the block size.
+	let mut block = Zeroizing::new(Key::<Hmac<Sha512>>::default());
+	for (b, k) in block.iter_mut().zip(key) {
+		*b = *k;
+	}
+	let mut mac = Hmac::<Sha512>::new(&block);
 	for part in parts {
 		mac.update(part);
 	}
-	Ok(mac.finalize())
+	mac.finalize()
 }

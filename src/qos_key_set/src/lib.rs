@@ -25,23 +25,35 @@ macro_rules! redacted_debug {
 
 pub mod alg;
 pub mod base64url;
+mod cbor;
+mod commitment;
 pub mod context;
+mod cose_key;
+#[cfg(feature = "test-vectors")]
 pub mod derive;
+#[cfg(not(feature = "test-vectors"))]
+mod derive;
 mod envelope;
+#[cfg(feature = "test-vectors")]
 pub mod hpke;
-mod jwk;
+#[cfg(not(feature = "test-vectors"))]
+mod hpke;
 mod key_id;
 mod key_table;
 mod keys;
 pub mod legacy;
+#[cfg(feature = "test-vectors")]
 pub mod ml_dsa;
+#[cfg(not(feature = "test-vectors"))]
+mod ml_dsa;
 mod object;
 pub mod role;
 pub mod seed;
 mod signature;
 
+pub use commitment::{CommitmentDomain, EphemeralKeyIds, pcr_commitment_v2};
+pub use cose_key::{CoseKey, KeyId};
 pub use envelope::Envelope;
-pub use jwk::{Jwk, KeyId};
 pub use key_id::{
 	EphemeralKeyId, KemKeyId, OperatorKeyId, QuorumKeyId, TypedKeyId,
 };
@@ -53,6 +65,7 @@ pub use keys::{
 	VerifyingKey, attested_ephemeral, encrypt_to_attested_target, operator_key,
 	quorum_key,
 };
+pub use object::ObjectType;
 pub use signature::Signature;
 
 /// Errors from parsing and from cryptographic operations.
@@ -61,9 +74,10 @@ pub enum Error {
 	/// Text is not canonical unpadded base64url.
 	#[error("value is not canonical unpadded base64url")]
 	Base64Url,
-	/// A JWK is malformed, names an unknown `alg`, or has a wrong key length.
+	/// A `COSE_Key` has a parameter other than `kty`, `alg` and `pub`, another
+	/// `kty`, an unknown `alg`, or a wrong key length.
 	#[error(
-		"public key JWK is malformed, has an unknown alg or a wrong key length"
+		"public key is not an AKP COSE_Key with only kty, alg and pub, a known alg and its key length"
 	)]
 	PublicKey,
 	/// A key id is malformed, or a key does not hash to the pinned id.
@@ -80,9 +94,9 @@ pub enum Error {
 	/// A seed file cannot be read.
 	#[error("seed file cannot be read: {0}")]
 	SeedFileRead(std::io::ErrorKind),
-	/// A key table is not canonical or does not hold exactly the referenced keys.
+	/// A key table is malformed, or does not hold exactly the manifest's keys.
 	#[error(
-		"key table is not a sorted canonical array of exactly the referenced keys"
+		"key table is not a sorted canonical array of typed entries for exactly the manifest's key ids"
 	)]
 	KeyTable,
 	/// A one-time target names another context or binding.
@@ -93,9 +107,9 @@ pub enum Error {
 	/// An attestation document's `user_data` is not the approved manifest hash.
 	#[error("attestation document user_data is not the approved manifest hash")]
 	UserData,
-	/// An envelope is malformed.
+	/// An envelope has another `alg` or a member of the wrong length.
 	#[error(
-		"envelope does not have exactly the members alg, ciphertext, enc and kid"
+		"envelope has another alg, a kid that is not 32 bytes, an enc that is not 1568 bytes or a ciphertext shorter than 16 bytes"
 	)]
 	Envelope,
 	/// A key has the wrong suite for the operation.
@@ -107,14 +121,19 @@ pub enum Error {
 	/// An HPKE ciphertext does not open.
 	#[error("ciphertext does not open")]
 	Decryption,
-	/// An app context label is empty, has a character outside `a-z`, `0-9`,
-	/// `.`, `/`, `-`, `_`, or starts with `qos/`.
-	#[error(
-		"app context label is empty, uses a character outside a-z 0-9 . / - _ or starts with qos/"
-	)]
-	AppLabel,
 	/// The cryptographic library failed, as when the operating system random
 	/// generator fails.
 	#[error("cryptographic library call failed")]
 	Crypto,
+	/// Input is not one data item of strict deterministic CBOR.
+	#[error(
+		"input is not one data item of deterministic CBOR without floats, indefinite lengths or nesting deeper than 16"
+	)]
+	Cbor,
+	/// A CBOR value does not have the labels and value types of its object.
+	#[error("CBOR object does not have exactly the labels of its type")]
+	Schema,
+	/// A CBOR object has a type value this release does not support.
+	#[error("CBOR object type {0} is not supported")]
+	UnknownType(u64),
 }

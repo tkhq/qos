@@ -2,8 +2,8 @@
 //! and AES-256-GCM. One seal per encapsulation.
 
 use crate::{
-	Error, Jwk,
-	alg::{JwkSuite, Suite},
+	CoseKey, Error,
+	alg::{KeySuite, Suite},
 };
 use hpke::{
 	Deserializable, HpkeError, Kem, OpModeR, OpModeS, Serializable,
@@ -23,8 +23,6 @@ use std::convert::Infallible;
 use subtle::{Choice, ConstantTimeEq};
 use zeroize::{Zeroize, Zeroizing};
 
-/// HPKE KEM `0x0042` over the `ml-kem` crate. Its private key also loads
-/// the expanded FIPS 203 form, which `hpke::kem::MlKem1024` cannot.
 struct MlKem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +197,9 @@ impl TryRng for OsRng {
 
 impl TryCryptoRng for OsRng {}
 
+/// Length of an ML-KEM-1024 encapsulated key.
+pub const ENC_LEN: usize = 1568;
+
 /// An ML-KEM-1024 decapsulation key. It exists only in memory.
 pub struct DecapsulationKey(PrivateKey);
 
@@ -242,11 +243,11 @@ impl DecapsulationKey {
 		Ok(Zeroizing::new(shared_secret.to_vec()))
 	}
 
-	/// The encapsulation key JWK.
+	/// The encapsulation key.
 	#[must_use]
-	pub fn public_jwk(&self) -> Jwk {
-		Jwk::new(
-			JwkSuite::MlKem1024Hpke,
+	pub fn public_key(&self) -> CoseKey {
+		CoseKey::new(
+			KeySuite::MlKem1024Hpke,
 			self.0.0.encapsulation_key().to_bytes().to_vec(),
 		)
 	}
@@ -289,11 +290,11 @@ redacted_debug!(DecapsulationKey);
 /// [`Error::Crypto`] if the operating system random generator fails or
 /// `plaintext` exceeds the AES-256-GCM limit.
 pub fn seal(
-	key: &Jwk,
+	key: &CoseKey,
 	info: &[u8],
 	aad: &[u8],
 	plaintext: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>), Error> {
+) -> Result<([u8; ENC_LEN], Vec<u8>), Error> {
 	if key.suite() != Suite::MlKem1024Hpke {
 		return Err(Error::WrongSuite);
 	}
@@ -319,5 +320,5 @@ pub fn seal(
 		.seal_inout_detached(InOutBuf::from(buf.as_mut_slice()), aad)
 		.map_err(|_| Error::Crypto)?;
 	buf.extend_from_slice(&tag.to_bytes());
-	Ok((enc.0.to_vec(), std::mem::take(&mut *buf)))
+	Ok((enc.0.into(), std::mem::take(&mut *buf)))
 }
