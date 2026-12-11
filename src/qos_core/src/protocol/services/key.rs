@@ -3,11 +3,10 @@
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use borsh::{BorshDeserialize, BorshSerialize};
 use qos_key_set::{
-	Envelope, Signature, SignedTarget,
+	Envelope, OneTimeKey, Signature, SignedTarget, TypedKeyId as _, base64url,
 	context::{KEY_FORWARD, KEY_FORWARD_AUTH},
 	encrypt_to_attested_target,
-	legacy::{AnyKeyId, P256Public as LegacyP256Public},
-	role::Quorum,
+	legacy::AnyKeyId,
 	target_aad,
 };
 use qos_nsm::{
@@ -20,12 +19,15 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::{
 	Hash256, ProtocolError, ProtocolState, QosHash,
 	services::{
+		attestation,
 		boot::{
-			EphemeralKinds, ManifestEnvelopeV3, ManifestV3, P256_PUBLIC_LEN,
-			Transport, VersionedManifest, VersionedManifestEnvelope,
+			EphemeralKinds, ManifestEnvelopeV3, ManifestV3, Transport,
+			VersionedManifest, VersionedManifestEnvelope, encode_auth_key,
 			manifest::canonical_json_hash, put_manifest_and_pivot,
 		},
-		provision::{put_quorum_key, quorum_key_id, quorum_keys},
+		provision::{
+			TARGET_LIFETIME_MS, derives_quorum_key, put_quorum_key, quorum_keys,
+		},
 	},
 };
 
@@ -99,10 +101,9 @@ fn master_seed(
 		.map_err(|_| ProtocolError::EncryptedQuorumKeyInvalidLen)
 }
 
-/// Verify a v3 key forward against `namespace.quorum_key`, open it with the
-/// key its `key_forward_transport` selects, and check that the seed derives
-/// that quorum key. A legacy P-256 quorum key has no key table entry, so its
-/// signature carries the P-256 public key, whose id must be the quorum key.
+/// Verify a v3 key forward against the key table entry of
+/// `namespace.quorum_key`, open it with the key its `key_forward_transport`
+/// selects, and check that the seed derives that quorum key.
 fn open_key_forward(
 	state: &mut ProtocolState,
 	envelope: &ManifestEnvelopeV3,
@@ -110,15 +111,16 @@ fn open_key_forward(
 	signature: &[u8],
 ) -> Result<P256Pair, ProtocolError> {
 	let quorum_key = envelope.manifest.namespace.quorum_key;
+	let table = envelope.key_table()?;
 	match quorum_key {
 		AnyKeyId::MlDsa87(id) => {
-			let signature: Signature = std::str::from_utf8(signature)
-				.ok()
-				.and_then(|jws| jws.parse().ok())
-				.ok_or(ProtocolError::InvalidEncryptedQuorumKeySignature)?;
-			envelope
-				.key_table()?
-				.verifying_key::<Quorum>(&id)
+			let signature = Signature::from_cbor(signature).map_err(|_| {
+				ProtocolError::InvalidEncryptedQuorumKeySignature
+			})?;
+			table
+				.key(id.key_id())
+				.ok_or(qos_key_set::Error::KeyTable)
+				.and_then(|key| qos_key_set::quorum_key(&id, key))
 				.and_then(|key| {
 					key.verify(
 						KEY_FORWARD_AUTH,
@@ -131,16 +133,10 @@ fn open_key_forward(
 				})?;
 		}
 		AnyKeyId::P256(id) => {
-			let (public, signature) = signature
-				.split_at_checked(P256_PUBLIC_LEN)
-				.ok_or(ProtocolError::InvalidEncryptedQuorumKeySignature)?;
-			let public =
-				LegacyP256Public::from_bytes(public).map_err(|_| {
-					ProtocolError::InvalidEncryptedQuorumKeySignature
-				})?;
-			if public.id() != id {
-				return Err(ProtocolError::WrongQuorumKey);
-			}
+			let public = table
+				.key(id.key_id())
+				.and_then(|key| P256Public::from_bytes(key).ok())
+				.ok_or(ProtocolError::InvalidKeyTable)?;
 			public.verify(encrypted_quorum_key, signature).map_err(|_| {
 				ProtocolError::InvalidEncryptedQuorumKeySignature
 			})?;
@@ -148,16 +144,17 @@ fn open_key_forward(
 	}
 
 	let quorum_master_seed = match envelope.manifest.key_forward_transport {
-		Transport::P256 => decrypt_p256(state, encrypted_quorum_key)?,
-		Transport::MlKem1024 => {
-			let envelope = Envelope::from_json(encrypted_quorum_key)
+		Transport::P256 {} => decrypt_p256(state, encrypted_quorum_key)?,
+		Transport::MlKem1024 {} => {
+			let envelope = Envelope::from_cbor(encrypted_quorum_key)
 				.map_err(|_| ProtocolError::DecryptionFailed)?;
-			let (key, aad) = state
+			let target = state
 				.key_forward_target
 				.take()
 				.ok_or(ProtocolError::NoKeyForwardTarget)?;
-			let bytes = key
-				.decrypt(&aad, &envelope)
+			let bytes = target
+				.key
+				.decrypt(&target.aad, &envelope)
 				.map_err(|_| ProtocolError::DecryptionFailed)?;
 			master_seed(&bytes)?
 		}
@@ -165,7 +162,7 @@ fn open_key_forward(
 
 	let pair = P256Pair::from_master_seed(&quorum_master_seed)
 		.map_err(|_| ProtocolError::InvalidQuorumSecret)?;
-	if quorum_key_id(&pair, quorum_key)? != quorum_key {
+	if !derives_quorum_key(&pair, quorum_key)? {
 		return Err(ProtocolError::WrongQuorumKey);
 	}
 	Ok(pair)
@@ -177,22 +174,64 @@ pub(in crate::protocol) fn boot_key_forward(
 	pivot: &[u8],
 ) -> Result<(NsmResponse, Option<String>, Option<String>), ProtocolError> {
 	let manifest_envelope = manifest_envelope.into();
-	let (nsm_response, ephemeral_auth_key) =
+	let (nsm_response, auth, manifest_hash) =
 		put_manifest_and_pivot(state, &manifest_envelope, pivot)?;
-	let target = if manifest_envelope.transports().1 == Transport::MlKem1024 {
-		let auth = state
-			.handles
-			.get_ephemeral_keys(EphemeralKinds::of(&manifest_envelope).p256)?;
-		let manifest_hash = manifest_envelope.manifest_hash();
+	let ephemeral_auth_key =
+		auth.as_ref().map(|keys| encode_auth_key(keys.auth_key()));
+	let target = if manifest_envelope.transports().1
+		== (Transport::MlKem1024 {})
+		&& let Some(auth) = auth
+	{
 		let (key, target) = auth
 			.new_target(KEY_FORWARD, &manifest_hash)
 			.map_err(|_| ProtocolError::KeySetCrypto)?;
-		let aad = target_aad(&manifest_hash, &auth.auth_key().id());
-		state.key_forward_target = Some((key, aad));
-		Some(target.to_json())
+		let target = base64url::encode(&target.to_cbor());
+		state.key_forward_target = Some(KeyForwardTarget {
+			key,
+			aad: target_aad(&manifest_hash, &auth.auth_key().id()),
+			target: target.clone(),
+			expires_at_ms: state
+				.attestor
+				.timestamp_ms()?
+				.saturating_add(TARGET_LIFETIME_MS),
+		});
+		Some(target)
 	} else {
 		None
 	};
+	Ok((nsm_response, ephemeral_auth_key, target))
+}
+
+/// The one-time key-forward target a boot issued: its key, the AAD its
+/// envelope binds and the signed target as sent.
+pub(crate) struct KeyForwardTarget {
+	key: OneTimeKey,
+	aad: Vec<u8>,
+	target: String,
+	expires_at_ms: u64,
+}
+
+impl KeyForwardTarget {
+	pub(in crate::protocol) fn usable_at(&self, now_ms: u64) -> bool {
+		now_ms < self.expires_at_ms
+	}
+}
+
+/// Answer a boot key forward request sent again with the envelope the
+/// enclave booted with, after its response was lost: a fresh attestation
+/// document of the same setup keys and the same target, if still unused and
+/// unexpired.
+pub(in crate::protocol) fn retry_boot_key_forward(
+	state: &mut ProtocolState,
+	manifest_envelope: &VersionedManifestEnvelope,
+) -> Result<(NsmResponse, Option<String>, Option<String>), ProtocolError> {
+	if state.handles.get_manifest_envelope()? != *manifest_envelope {
+		return Err(ProtocolError::KeyForwardBootMismatch);
+	}
+	let (nsm_response, ephemeral_auth_key, _) =
+		attestation::live_attestation_doc(state)?;
+	let target =
+		state.key_forward_target.as_ref().map(|target| target.target.clone());
 	Ok((nsm_response, ephemeral_auth_key, target))
 }
 
@@ -249,25 +288,25 @@ fn export_key_internal(
 	let (p256_key, auth_key_id) = kinds.split_public_key(eph_key_bytes);
 
 	let quorum_key = state.handles.get_quorum_key()?;
-	// 10. Return the Quorum Key encrypted to the New Node's Ephemeral Key
-	// extracted from the attestation document, or to its one-time target
-	// after the sender checks, and a signature over the encrypted payload.
-	// The Original Node uses its Quorum Key to create the signature.
+	// 10. Encrypt and sign the Quorum Key.
 	let encrypted_quorum_key = match key_forward {
-		Transport::P256 => {
+		Transport::P256 {} => {
 			let eph_key = P256Public::from_bytes(p256_key)
 				.map_err(|_| ProtocolError::InvalidEphemeralKey)?;
 			eph_key.encrypt(&quorum_key.to_master_seed()[..])?
 		}
-		Transport::MlKem1024 => {
+		Transport::MlKem1024 {} => {
 			let (auth_key, target) = auth_key_and_target
 				.ok_or(ProtocolError::MissingKeyForwardTarget)?;
-			let target = SignedTarget::from_json(target.as_bytes())
+			let target = base64url::decode(target)
+				.and_then(|target| SignedTarget::from_cbor(&target))
 				.map_err(|_| ProtocolError::KeyForwardTargetMismatch)?;
+			let auth_key = base64url::decode(auth_key)
+				.map_err(|_| ProtocolError::KeyForwardAuthKeyMismatch)?;
 			encrypt_to_attested_target(
 				auth_key_id,
 				&new_manifest_hash,
-				auth_key.as_bytes(),
+				&auth_key,
 				&target,
 				KEY_FORWARD,
 				&new_manifest_hash,
@@ -283,22 +322,17 @@ fn export_key_internal(
 				qos_key_set::Error::Crypto => ProtocolError::KeySetCrypto,
 				_ => ProtocolError::KeyForwardTargetMismatch,
 			})?
-			.to_json()
-			.into_bytes()
+			.to_cbor()
 		}
 	};
 	let signature = match v3_quorum_key {
 		Some(AnyKeyId::MlDsa87(_)) => quorum_keys(&quorum_key)?
 			.sign(KEY_FORWARD_AUTH, &encrypted_quorum_key)
 			.map_err(|_| ProtocolError::KeySetCrypto)?
-			.to_string()
-			.into_bytes(),
-		Some(AnyKeyId::P256(_)) => [
-			quorum_key.public_key().to_bytes(),
-			quorum_key.sign(&encrypted_quorum_key)?,
-		]
-		.concat(),
-		None => quorum_key.sign(&encrypted_quorum_key)?,
+			.to_cbor(),
+		Some(AnyKeyId::P256(_)) | None => {
+			quorum_key.sign(&encrypted_quorum_key)?
+		}
 	};
 
 	Ok(EncryptedQuorumKey { encrypted_quorum_key, signature })
@@ -316,7 +350,7 @@ fn validate_manifest(
 	// Set Members approved the New Manifest.
 	new_manifest_envelope.check_approvals()?;
 
-	if !new_manifest_envelope.share_set_approvals().is_empty() {
+	if new_manifest_envelope.has_share_set_approvals() {
 		return Err(ProtocolError::BadShareSetApprovals);
 	}
 
@@ -342,15 +376,9 @@ fn validate_manifest(
 	let (old_nonce, new_nonce) =
 		(old_manifest.namespace_nonce(), new_manifest.namespace_nonce());
 
-	// Check that the nonce of the New Manifest is greater than or equal to
-	// the nonce of the Local Manifest. If they have the same nonce, we check
-	// that the Local Manifest has the same hash as an extra measure. Note that
-	// while the nonce is verified programmatically in this routine, its
-	// maintenance relative to other manifests in the namespace is a social
-	// coordination problem and is meant to be solved by the Manifest Set
-	// Members approving the manifest. In other words, we rely on the Manifest
-	// Set Members to correctly increment the nonce when any change is made to
-	// the latest manifest for a namespace.
+	// The New Manifest's nonce must be at least the Local Manifest's, and an
+	// equal nonce needs an equal hash. Manifest Set members keep nonces in
+	// order across the namespace by raising it on every change.
 	if old_nonce > new_nonce {
 		return Err(ProtocolError::LowNonce {
 			expected: old_nonce,
@@ -366,14 +394,10 @@ fn validate_manifest(
 		}
 	}
 
-	// 7. Verify the setup attestation against the New Manifest.
-	// This checks that the new manifest hash is in `user_data`, PCR0 through
-	// PCR3 match the New Manifest, every release-pinned PCR is present, and
-	// PCR16 matches the setup manifest/key commitment for the attested public
-	// key. This ensures the New Manifest was used against a Nitro enclave
-	// booted with the intended version of QOS. Note that we assume the values
-	// for PCR{0, 1, 2} correspond to a desired version of QOS because the
-	// Manifest Set Members had K approvals.
+	// 7. Verify the setup attestation against the New Manifest: the manifest
+	// hash in `user_data`, PCR0 to PCR3, every release-pinned PCR, and the
+	// PCR16 setup commitment. K Manifest Set approvals vouch that PCR0 to PCR2
+	// are a wanted QOS version.
 	let expected = ManifestAttestationInput {
 		manifest_hash: &new_manifest_hash,
 		pcr0: &new_manifest.enclave().pcr0,
@@ -383,13 +407,9 @@ fn validate_manifest(
 	};
 	kinds.verify_setup_attestation(attestation_doc, expected)?;
 
-	// 9. Check that PCR3 in the New Manifest is in the Local Manifests. PCR3 is
-	// the IAM role assigned to the EC2 host of the enclave. An IAM role
-	// contains an AWS organization's unique ID. By only using the approved PCR3
-	// value we ensure that we only ever send the Quorum Key to an enclave that
-	// is controlled by the operator, not an enclave that some malicious entity
-	// runs that otherwise configured identically to one of the operator's
-	// enclaves.
+	// 9. PCR3 is the IAM role of the enclave's EC2 host, which holds the AWS
+	// organization's unique ID. Matching it keeps the Quorum Key away from an
+	// enclave another party runs with an otherwise identical setup.
 	if old_manifest.enclave().pcr3 != new_manifest.enclave().pcr3 {
 		return Err(ProtocolError::DifferentPcr3 {
 			expected: qos_hex::encode(&old_manifest.enclave().pcr3),

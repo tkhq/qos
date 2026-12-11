@@ -70,7 +70,9 @@ where
 	U: serde::de::DeserializeOwned,
 {
 	let decoded = if is_v3 {
-		serde_json::from_slice(buf).map(v3)
+		v3::reject_duplicate_members(buf)
+			.and_then(|()| serde_json::from_slice(buf))
+			.map(v3)
 	} else {
 		serde_json::from_slice(buf).map(v2)
 	};
@@ -464,7 +466,8 @@ impl VersionedManifestEnvelope {
 		}
 	}
 
-	/// Return approvals from share set members. A v3 envelope has none.
+	/// Return P-256 approvals from share set members. A v3 envelope holds
+	/// its approvals in [`ManifestEnvelopeV3::share_set_approvals`].
 	#[must_use]
 	pub fn share_set_approvals(&self) -> &[Approval] {
 		match self {
@@ -472,6 +475,13 @@ impl VersionedManifestEnvelope {
 			Self::V2(envelope) => &envelope.share_set_approvals,
 			Self::V1(envelope) => &envelope.share_set_approvals,
 			Self::V0(envelope) => &envelope.share_set_approvals,
+		}
+	}
+
+	pub(crate) fn has_share_set_approvals(&self) -> bool {
+		match self {
+			Self::V3(envelope) => !envelope.share_set_approvals.is_empty(),
+			_ => !self.share_set_approvals().is_empty(),
 		}
 	}
 
@@ -483,17 +493,6 @@ impl VersionedManifestEnvelope {
 			Self::V2(envelope) => canonical_json_hash(&envelope.manifest),
 			Self::V1(envelope) => envelope.manifest.qos_hash(),
 			Self::V0(envelope) => envelope.manifest.qos_hash(),
-		}
-	}
-
-	/// Return the embedded P-256 manifest set, or `None` for a v3 envelope.
-	#[must_use]
-	pub fn manifest_set(&self) -> Option<&ManifestSet> {
-		match self {
-			Self::V3(_) => None,
-			Self::V2(envelope) => Some(&envelope.manifest.manifest_set),
-			Self::V1(envelope) => Some(&envelope.manifest.manifest_set),
-			Self::V0(envelope) => Some(&envelope.manifest.manifest_set),
 		}
 	}
 
@@ -520,7 +519,7 @@ impl VersionedManifestEnvelope {
 	}
 
 	/// Return the transports for a posted share and a forwarded quorum key, in
-	/// that order. Manifests before v3 use [`Transport::P256`] for both.
+	/// that order. Manifests before v3 use [`Transport::P256 {}`] for both.
 	#[must_use]
 	pub const fn transports(&self) -> (Transport, Transport) {
 		match self {
@@ -529,7 +528,7 @@ impl VersionedManifestEnvelope {
 				envelope.manifest.key_forward_transport,
 			),
 			Self::V2(_) | Self::V1(_) | Self::V0(_) => {
-				(Transport::P256, Transport::P256)
+				(Transport::P256 {}, Transport::P256 {})
 			}
 		}
 	}

@@ -1,11 +1,11 @@
 //! Known-answer vectors from NIST ACVP and Wycheproof.
 
 use qos_key_set::{
-	Error, Jwk, KeyId, base64url,
+	CoseKey, Error, KeyId,
 	hpke::DecapsulationKey,
 	ml_dsa::{self, SigningKey},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 fn kat(name: &str) -> Vec<Value> {
@@ -18,13 +18,19 @@ fn hex(value: &Value) -> Vec<u8> {
 	qos_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
-fn ml_dsa_key(public_key: &[u8]) -> Jwk {
-	let json = qos_json::to_string(&json!({"alg": "ML-DSA-87", "kty": "AKP", "pub": base64url::encode(public_key)})).unwrap();
-	let id: KeyId =
-		format!("ml-dsa-87:{}", base64url::encode(&Sha256::digest(&json)))
-			.parse()
-			.unwrap();
-	Jwk::parse(json.as_bytes(), &id).unwrap()
+fn ml_dsa_key(public_key: &[u8]) -> CoseKey {
+	let cose_key = [
+		&[0xa3, 0x01, 0x07, 0x03, 0x38, 0x31, 0x20, 0x59, 0x0a, 0x20],
+		public_key,
+	]
+	.concat();
+	let record = [&[0xa2, 0x00, 0x01, 0x01], cose_key.as_slice()].concat();
+	let id = [
+		&[0xa3, 0x00, 0x02, 0x01, 0x38, 0x31, 0x02, 0x58, 0x20][..],
+		&Sha256::digest(&cose_key),
+	]
+	.concat();
+	CoseKey::parse(&record, &KeyId::from_cbor(&id).unwrap()).unwrap()
 }
 
 #[test]
@@ -33,7 +39,7 @@ fn ml_dsa_87_keygen_from_seed_matches_acvp_public_keys() {
 		let key = SigningKey::from_xi(&hex(&test["seed"]).try_into().unwrap())
 			.unwrap();
 		assert_eq!(
-			key.public_jwk().public_key(),
+			key.public_key().public_key(),
 			hex(&test["pk"]),
 			"tcId {}",
 			test["tcId"]
@@ -67,7 +73,7 @@ fn acvp_ml_kem_1024_decapsulation_key_holds_its_encapsulation_key() {
 	for test in kat("ml_kem_1024_keygen") {
 		let key = DecapsulationKey::from_bytes(&hex(&test["dk"])).unwrap();
 		assert_eq!(
-			key.public_jwk().public_key(),
+			key.public_key().public_key(),
 			hex(&test["ek"]),
 			"tcId {}",
 			test["tcId"]

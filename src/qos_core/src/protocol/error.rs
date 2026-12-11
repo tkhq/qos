@@ -207,8 +207,6 @@ pub enum ProtocolError {
 	InvalidManifestApprovalSignature,
 	/// The share-set member holds no unused share-post target.
 	NoShareTarget,
-	/// The share-post target expired before a share was posted to it.
-	ShareTargetExpired,
 	/// The flow reads P-256 manifest fields, which a v3 manifest does not
 	/// have.
 	ManifestV3NotSupported,
@@ -219,7 +217,7 @@ pub enum ProtocolError {
 	/// `eph-seed-v1` file.
 	FailedToGetEphemeralAuthKey,
 	/// The boot issues no share-post targets: its manifest's
-	/// `share_post_transport` is not `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`.
+	/// `share_post_transport` is not `hpkeMlKem1024EphMlDsa87`.
 	NoShareTargets,
 	/// The share-set member's share already opened; a member posts one share.
 	SharePosted,
@@ -229,8 +227,8 @@ pub enum ProtocolError {
 	/// An ML-KEM-1024 key forward request lacks the ephemeral auth key or the
 	/// one-time target.
 	MissingKeyForwardTarget,
-	/// The ephemeral auth key of a key forward request is not a JWK of the
-	/// key whose id the attestation document holds.
+	/// The ephemeral auth key of a key forward request is not the base64url
+	/// CBOR COSE key of the key whose id the attestation document holds.
 	KeyForwardAuthKeyMismatch,
 	/// The one-time key-forward target is not signed by the attested
 	/// ephemeral auth key.
@@ -241,7 +239,7 @@ pub enum ProtocolError {
 	/// The enclave holds no unused key-forward target.
 	NoKeyForwardTarget,
 	/// A `ProvisionRequest` reached a boot whose `share_post_transport` is
-	/// not `QOS-HPKE-P256-EPH-P256`.
+	/// not `hpkeP256EphP256`.
 	ShareTransportNotP256,
 	/// Deriving, signing or encrypting with a post-quantum key set key failed,
 	/// as when the operating system random generator fails.
@@ -260,6 +258,11 @@ pub enum ProtocolError {
 	/// The manifest has a client bridge but the enclave is built without
 	/// egress support.
 	EgressNotSupported,
+	/// A boot key forward request in the waiting phase carries a manifest
+	/// envelope other than the one the enclave booted with.
+	KeyForwardBootMismatch,
+	/// The manifest has a server bridge on a port the enclave cannot bridge.
+	BridgePortOutOfRange,
 }
 
 impl From<std::io::Error> for ProtocolError {
@@ -480,9 +483,6 @@ impl std::fmt::Display for ProtocolError {
 				f,
 				"share-set member holds no unused share-post target; fetch a new target"
 			),
-			Self::ShareTargetExpired => {
-				write!(f, "share-post target expired; fetch a new target")
-			}
 			Self::ShareTransportNotP256 => write!(
 				f,
 				"this boot takes shares at one-time targets; post shares with a SharePostAuthRequest"
@@ -553,7 +553,15 @@ impl std::fmt::Display for ProtocolError {
 			),
 			Self::EgressNotSupported => write!(
 				f,
-				"manifest has a client bridge but this enclave is built without egress support"
+				"manifest has a client bridge but this enclave has no egress support or no VSOCK control socket"
+			),
+			Self::KeyForwardBootMismatch => write!(
+				f,
+				"the enclave already booted for key forwarding with a different manifest envelope"
+			),
+			Self::BridgePortOutOfRange => write!(
+				f,
+				"manifest has a server bridge port above 65533; use a lower port"
 			),
 		}
 	}

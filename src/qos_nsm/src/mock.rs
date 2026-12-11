@@ -123,7 +123,9 @@ pub struct MockClock(Arc<AtomicU64>);
 impl MockClock {
 	/// Move the clock forward by `ms` milliseconds.
 	pub fn advance(&self, ms: u64) {
-		self.0.fetch_add(ms, Ordering::SeqCst);
+		let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |t| {
+			Some(t.saturating_add(ms))
+		});
 	}
 
 	fn elapsed_ms(&self) -> u64 {

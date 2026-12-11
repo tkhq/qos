@@ -265,9 +265,8 @@ pub enum ProtocolMsg {
 	},
 
 	/// Request a one-time share-post target for a share-set member, when the
-	/// manifest's `share_post_transport` is
-	/// `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`. While the member's target is
-	/// open and unexpired, the enclave returns the same target.
+	/// manifest's `share_post_transport` is `hpkeMlKem1024EphMlDsa87`. The
+	/// enclave returns the same target while it is open and unexpired.
 	ShareTargetRequest {
 		/// The share-set member's key id.
 		member: String,
@@ -275,11 +274,13 @@ pub enum ProtocolMsg {
 	/// Response to [`Self::ShareTargetRequest`].
 	ShareTargetResponse {
 		/// [`NsmResponse::Attestation`] carrying the setup attestation
-		/// document, whose `public_key` ends with the auth key id.
+		/// document, whose `public_key` ends with the CBOR ephemeral key ids
+		/// record.
 		nsm_response: NsmResponse,
-		/// The JWK of the setup ephemeral auth key that signed the target.
+		/// The setup ephemeral auth key that signed the target, as base64url of
+		/// a CBOR COSE key record.
 		ephemeral_auth_key: String,
-		/// The signed target as QOS canonical JSON.
+		/// The signed target as a base64url CBOR signed target record.
 		target: String,
 	},
 
@@ -289,7 +290,7 @@ pub enum ProtocolMsg {
 	SharePostRequest {
 		/// The share-set member's key id.
 		member: String,
-		/// The share's encryption envelope as JSON.
+		/// The share's encryption envelope as base64url CBOR.
 		envelope: String,
 	},
 
@@ -298,8 +299,8 @@ pub enum ProtocolMsg {
 	BootStandardAuthResponse {
 		/// [`NsmResponse::Attestation`] with the setup attestation document.
 		nsm_response: NsmResponse,
-		/// The JWK of the ML-DSA-87 ephemeral auth key whose id ends the
-		/// attestation document's `public_key`.
+		/// The ML-DSA-87 ephemeral auth key, as base64url of a CBOR COSE key
+		/// record. The attestation document's `public_key` ends with its id.
 		ephemeral_auth_key: String,
 	},
 	/// Response to [`Self::LiveAttestationDocRequest`] when the boot made an
@@ -307,10 +308,10 @@ pub enum ProtocolMsg {
 	LiveAttestationDocAuthResponse {
 		/// COSE SIGN1 structure with Attestation Doc
 		nsm_response: NsmResponse,
-		/// The JWK of the ML-DSA-87 ephemeral auth key whose id ends the
-		/// attestation document's `public_key`.
+		/// The ML-DSA-87 ephemeral auth key, as base64url of a CBOR COSE key
+		/// record. The attestation document's `public_key` ends with its id.
 		ephemeral_auth_key: String,
-		/// Manifest Envelope, if it exists, otherwise None.
+		/// The manifest envelope the enclave booted with.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		manifest_envelope: Option<Box<VersionedManifestEnvelope>>,
 	},
@@ -319,12 +320,12 @@ pub enum ProtocolMsg {
 	BootKeyForwardAuthResponse {
 		/// [`NsmResponse::Attestation`] with the setup attestation document.
 		nsm_response: NsmResponse,
-		/// The JWK of the ML-DSA-87 setup ephemeral auth key whose id ends the
-		/// attestation document's `public_key`.
+		/// The ML-DSA-87 setup ephemeral auth key, as base64url of a CBOR COSE
+		/// key record. The attestation document's `public_key` ends with its id.
 		ephemeral_auth_key: String,
 		/// The one-time key-forward target, signed by the setup ephemeral auth
-		/// key, as QOS canonical JSON, when the manifest's
-		/// `key_forward_transport` is `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`.
+		/// key, as a base64url CBOR signed target record, when the manifest's
+		/// `key_forward_transport` is `hpkeMlKem1024EphMlDsa87`.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		target: Option<String>,
 	},
@@ -348,15 +349,15 @@ pub enum ProtocolMsg {
 	SharePostAuthRequest {
 		/// The share-set member's key id.
 		member: String,
-		/// The share's encryption envelope as JSON.
+		/// The share's encryption envelope as base64url CBOR.
 		envelope: String,
-		/// The member's public key: an ML-DSA-87 JWK, or the hex 130-byte
-		/// legacy P-256 public key.
+		/// The member's public key: an ML-DSA-87 key as base64url of a CBOR COSE
+		/// key record, or the hex 130-byte legacy P-256 public key.
 		member_key: String,
 		/// The member's signature over
 		/// [`crate::protocol::services::provision::share_post_auth_record`]:
-		/// a detached JWS for `qos/share-post-auth/v1` from an ML-DSA-87 key,
-		/// or a hex legacy P-256 signature.
+		/// a base64url CBOR signature record for `qos/share-approval/v1` from an
+		/// ML-DSA-87 key, or a hex legacy P-256 signature.
 		signature: String,
 	},
 }

@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 aes-gcm = { workspace = true }
 aws-lc-rs = { workspace = true }
+base64ct = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 hpke = { workspace = true }
@@ -41,5 +42,6 @@ serde_json = { workspace = true }
 [features]
 # Operator key holder, for qos_client
 client = []
-# Loads ML-KEM-1024 decapsulation keys from bytes, for known-answer and regression vectors only
+# Exposes raw derivation, ML-DSA-87 and HPKE operations and loads ML-KEM-1024
+# decapsulation keys from bytes, for known-answer and regression vectors only
 test-vectors = []

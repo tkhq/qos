@@ -55,7 +55,8 @@ async fn reaper_works() {
 			enclave_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	// Give the enclave server time to bind to the socket
@@ -117,7 +118,8 @@ async fn reaper_clears_host_env() {
 			enclave_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	wait_for_usock(&usock).await;
@@ -233,7 +235,8 @@ async fn reaper_handles_non_zero_exits() {
 			enclave_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	// Give the enclave server time to bind to the socket
@@ -285,7 +288,8 @@ async fn reaper_handles_panic() {
 			enclave_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	// Give the enclave server time to bind to the socket
@@ -333,7 +337,7 @@ async fn reaper_handles_bridge() {
 		SocketAddrV4::new(Ipv4Addr::LOCALHOST, host_port).into();
 	let app_pool =
 		StreamPool::single(SocketAddress::new_unix(&app_usock)).unwrap();
-	HostBridge::new(app_pool, host_addr).tcp_to_vsock();
+	HostBridge::new(app_pool, host_addr).unwrap().tcp_to_vsock();
 
 	// Make sure we have written everything necessary to pivot, except the
 	// quorum key
@@ -357,7 +361,8 @@ async fn reaper_handles_bridge() {
 			enclave_socket,
 			None,
 		)
-		.await;
+		.await
+		.unwrap();
 	});
 
 	// wait for enclave to listen

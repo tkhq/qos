@@ -183,6 +183,7 @@ impl Stream {
 	/// Checks if we're in `connected` state.
 	/// NOTE: this does NOT mean that the connection is currently OK. It just means we've
 	/// connected in the past, and our `inner` field is active.
+	#[must_use]
 	pub fn is_connected(&self) -> bool {
 		self.inner.is_some()
 	}
@@ -367,6 +368,7 @@ impl Listener {
 	}
 
 	/// Return the listener's address
+	#[must_use]
 	pub fn addr(&self) -> &SocketAddress {
 		&self.addr
 	}
@@ -406,7 +408,7 @@ async fn unix_connect(
 async fn vsock_connect(
 	addr: &SocketAddress,
 ) -> Result<VsockStream, std::io::Error> {
-	let addr = addr.vsock();
+	let addr = addr.vsock()?;
 	VsockStream::connect(*addr).await
 }
 

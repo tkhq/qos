@@ -11,6 +11,9 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
+use qos_key_set::{
+	CommitmentDomain, EphemeralKeyIds, TypedKeyId as _, pcr_commitment_v2,
+};
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -59,6 +62,10 @@ pub const ATTESTABLE_PCR_COUNT: u16 = 32;
 /// SHA384 PCR byte length.
 pub const PCR_SHA384_LEN: usize = 48;
 
+/// Length of a QOS P-256 public key: the encryption key and the signing key,
+/// each an uncompressed SEC1 point.
+pub const P256_PUBLIC_LEN: usize = 130;
+
 /// Release-pinned initial value for QOS manifest commitment PCRs.
 pub const MANIFEST_COMMITMENT_INITIAL_PCR: [u8; PCR_SHA384_LEN] =
 	[0u8; PCR_SHA384_LEN];
@@ -85,6 +92,10 @@ pub trait ManifestCommitmentKind: private::Sealed + Copy {
 
 	/// Domain separator for this commitment kind.
 	const DOMAIN: &'static str;
+
+	/// The v2 commitment domain, for a kind committed as a PCR commitment
+	/// record over the ephemeral key ids.
+	const V2: Option<CommitmentDomain> = None;
 }
 
 /// Setup/boot key commitment used for provisioning and key-forwarding.
@@ -110,7 +121,7 @@ impl ManifestCommitmentKind for Live {
 }
 
 /// Setup key commitment for a boot that commits to an ML-DSA-87 ephemeral
-/// auth key: the committed value holds the auth key id.
+/// auth key: a PCR commitment record over the ephemeral key ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupV2;
 
@@ -119,10 +130,11 @@ impl private::Sealed for SetupV2 {}
 impl ManifestCommitmentKind for SetupV2 {
 	const PCR_INDEX: u16 = SETUP_MANIFEST_COMMITMENT_PCR_INDEX;
 	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
+	const V2: Option<CommitmentDomain> = Some(CommitmentDomain::Setup);
 }
 
 /// Live key commitment for a boot that commits to an ML-DSA-87 ephemeral
-/// auth key: the committed value holds the auth key id.
+/// auth key: a PCR commitment record over the ephemeral key ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveV2;
 
@@ -131,6 +143,7 @@ impl private::Sealed for LiveV2 {}
 impl ManifestCommitmentKind for LiveV2 {
 	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
+	const V2: Option<CommitmentDomain> = Some(CommitmentDomain::Live);
 }
 
 /// Commitment to only the manifest.
@@ -204,19 +217,45 @@ impl<K> Deref for PcrCommitment<K> {
 	}
 }
 
-/// Compute the domain-separated manifest PCR commitment input.
-#[must_use]
+/// Compute the domain-separated manifest PCR commitment input. A v2 kind
+/// takes `ephemeral_public_key` as the P-256 ephemeral public key followed by
+/// the ephemeral key ids record, whose P-256 id must be that key's, and
+/// commits to the manifest hash and the ids.
+///
+/// # Errors
+///
+/// Returns [`AttestError::InvalidPubKey`] if a v2 kind's
+/// `ephemeral_public_key` is not a P-256 key followed by its ephemeral key
+/// ids record, and [`AttestError::InvalidDigest`] if a v2 kind's
+/// `manifest_hash` is not 32 bytes.
 pub fn manifest_pcr_commitment<K: ManifestCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
-) -> PcrCommitment<K> {
-	let preimage = manifest_pcr_commitment_preimage::<K>(
-		manifest_hash,
-		ephemeral_public_key,
-	);
-	let mut hasher = Sha384::new();
-	hasher.update(preimage);
-	PcrCommitment { hash: hasher.finalize().into(), marker: PhantomData }
+) -> Result<PcrCommitment<K>, AttestError> {
+	let hash = match K::V2 {
+		None => Sha384::digest(manifest_pcr_commitment_preimage::<K>(
+			manifest_hash,
+			ephemeral_public_key,
+		))
+		.into(),
+		Some(domain) => {
+			let (p256, ids) = ephemeral_public_key
+				.split_at_checked(P256_PUBLIC_LEN)
+				.ok_or(AttestError::InvalidPubKey)?;
+			let ids = EphemeralKeyIds::from_cbor(ids)
+				.map_err(|_| AttestError::InvalidPubKey)?;
+			let p256 = qos_key_set::legacy::P256Public::from_bytes(p256)
+				.map_err(|_| AttestError::InvalidPubKey)?;
+			if ids.p256() != p256.id().key_id() {
+				return Err(AttestError::InvalidPubKey);
+			}
+			let manifest_hash = manifest_hash
+				.try_into()
+				.map_err(|_| AttestError::InvalidDigest)?;
+			pcr_commitment_v2(domain, manifest_hash, &ids)
+		}
+	};
+	Ok(PcrCommitment { hash, marker: PhantomData })
 }
 
 #[derive(serde::Serialize)]
@@ -280,7 +319,7 @@ pub fn expected_manifest_commitment_pcr<K: ManifestCommitmentKind>(
 	ephemeral_public_key: &[u8],
 ) -> Result<[u8; PCR_SHA384_LEN], AttestError> {
 	let commitment =
-		manifest_pcr_commitment::<K>(manifest_hash, ephemeral_public_key);
+		manifest_pcr_commitment::<K>(manifest_hash, ephemeral_public_key)?;
 	pcr_extend_sha384(&MANIFEST_COMMITMENT_INITIAL_PCR, &commitment)
 }
 
@@ -884,7 +923,8 @@ mod test {
 		let public_key = [3u8; 65];
 
 		let setup_commitment =
-			manifest_pcr_commitment::<Setup>(&manifest_hash, &public_key);
+			manifest_pcr_commitment::<Setup>(&manifest_hash, &public_key)
+				.unwrap();
 		assert_eq!(
 			qos_hex::encode(&setup_commitment),
 			"e5997907ea1b7204c7a8890ae76d8d70b05f37d3bdda729d6b4c1febc55c7f3ecae51ce4746f136c07527c00b1298876"
@@ -900,7 +940,8 @@ mod test {
 		);
 
 		let live_commitment =
-			manifest_pcr_commitment::<Live>(&manifest_hash, &public_key);
+			manifest_pcr_commitment::<Live>(&manifest_hash, &public_key)
+				.unwrap();
 		assert_eq!(
 			qos_hex::encode(&live_commitment),
 			"47a6e41fa6bbd0e9f46829dbcaf359829934b4fdbbcce099e508aab4127332c5812f385a4e9133ec3db812aa00be2b3f"
@@ -943,11 +984,11 @@ mod test {
 		);
 		assert_ne!(
 			&*commitment,
-			&*manifest_pcr_commitment::<Setup>(&manifest_hash, &[])
+			&*manifest_pcr_commitment::<Setup>(&manifest_hash, &[]).unwrap()
 		);
 		assert_ne!(
 			&*commitment,
-			&*manifest_pcr_commitment::<Live>(&manifest_hash, &[])
+			&*manifest_pcr_commitment::<Live>(&manifest_hash, &[]).unwrap()
 		);
 	}
 

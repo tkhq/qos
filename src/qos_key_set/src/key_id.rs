@@ -1,7 +1,10 @@
 //! Role-typed key ids. Each field takes the id type of its
 //! role, so an id of the wrong suite fails when it is parsed.
 
-use crate::{Error, KeyId, alg::Suite};
+use crate::{
+	CoseKey, Error, KeyId, alg::Suite, hpke::DecapsulationKey,
+	ml_dsa::SigningKey,
+};
 use std::{fmt, str::FromStr};
 
 /// A key id whose suite is fixed by its type.
@@ -15,6 +18,21 @@ pub trait TypedKeyId:
 {
 	/// The untyped key id.
 	fn key_id(&self) -> &KeyId;
+
+	/// The key id record in deterministic CBOR.
+	fn to_cbor(&self) -> Vec<u8> {
+		self.key_id().to_cbor()
+	}
+
+	/// Parse a key id record of this type's suite.
+	///
+	/// # Errors
+	///
+	/// Returns the errors of [`KeyId::from_cbor`], and [`Error::KeyId`] for
+	/// a suite this type does not take.
+	fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
+		KeyId::from_cbor(bytes)?.try_into()
+	}
 }
 
 mod sealed {
@@ -22,7 +40,7 @@ mod sealed {
 }
 
 macro_rules! typed_key_id {
-	($(#[$doc:meta])* $name:ident, $suite:expr) => {
+	($(#[$doc:meta])* $name:ident, $($suite:path)|+) => {
 		$(#[$doc])*
 		#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 		pub struct $name(KeyId);
@@ -53,7 +71,7 @@ macro_rules! typed_key_id {
 			type Error = Error;
 
 			fn try_from(id: KeyId) -> Result<Self, Error> {
-				if id.suite() != $suite {
+				if !matches!(id.suite(), $($suite)|+) {
 					return Err(Error::KeyId);
 				}
 				Ok(Self(id))
@@ -63,9 +81,10 @@ macro_rules! typed_key_id {
 }
 
 typed_key_id!(
-	/// The id of the quorum key, as in `namespace.quorum_key`: `ml-dsa-87`.
+	/// The id of the quorum key, as in `namespace.quorumKeyId`: `ml-dsa-87`,
+	/// or `p256` for a manifest that keeps a legacy P-256 quorum key.
 	QuorumKeyId,
-	Suite::MlDsa87
+	Suite::MlDsa87 | Suite::P256Legacy
 );
 typed_key_id!(
 	/// The id of an operator auth key, as in a manifest-set member: `ml-dsa-87`.
@@ -88,6 +107,34 @@ typed_key_id!(
 	P256KeyId,
 	Suite::P256Legacy
 );
+
+pub(crate) trait MlDsa87KeyId: TypedKeyId {
+	fn public(key: &SigningKey) -> (CoseKey, Self);
+}
+
+macro_rules! ml_dsa_87_key_id {
+	($($name:ident),*) => {
+		$(impl MlDsa87KeyId for $name {
+			fn public(key: &SigningKey) -> (CoseKey, Self) {
+				let public = key.public_key();
+				let id = public.key_id();
+				(public, Self(id))
+			}
+		})*
+	};
+}
+
+ml_dsa_87_key_id!(QuorumKeyId, EphemeralKeyId);
+#[cfg(feature = "client")]
+ml_dsa_87_key_id!(OperatorKeyId);
+
+impl KemKeyId {
+	pub(crate) fn public(key: &DecapsulationKey) -> (CoseKey, Self) {
+		let public = key.public_key();
+		let id = public.key_id();
+		(public, Self(id))
+	}
+}
 
 impl P256KeyId {
 	pub(crate) fn from_encoding(encoding: &[u8]) -> Self {

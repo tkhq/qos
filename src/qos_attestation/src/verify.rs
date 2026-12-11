@@ -278,7 +278,7 @@ pub(crate) fn check_binding(
 	inputs: &AttestationInputs,
 ) -> Result<(), Error> {
 	// A boot that also makes an ML-DSA-87 auth key attests the P-256 key
-	// followed by the auth key id, committed in the LiveV2 domain.
+	// followed by the CBOR ephemeral key ids record, committed in the LiveV2 domain.
 	let expected_key = inputs.ephemeral_public_key.to_bytes();
 	let auth_key_id = doc
 		.public_key
@@ -319,7 +319,9 @@ pub(crate) fn check_binding(
 
 #[cfg(test)]
 mod tests {
-	use qos_key_set::{EphemeralKeys, seed::EphemeralSeed};
+	use qos_key_set::{
+		EphemeralKeyIds, EphemeralKeys, legacy::P256Public, seed::EphemeralSeed,
+	};
 	use qos_nsm::{
 		mock::{
 			MOCK_LEAF_CERT_DER, MOCK_NSM_ATTESTATION_DOCUMENT,
@@ -650,7 +652,7 @@ mod tests {
 	}
 
 	#[test]
-	fn live_v2_commitment_binds_the_key_followed_by_an_auth_key_id() {
+	fn live_v2_commitment_binds_the_key_followed_by_its_key_ids() {
 		let inputs = sample_inputs(1);
 		let p256_key = inputs.ephemeral_public_key.to_bytes();
 		let auth_key_id = EphemeralKeys::from_seed(
@@ -662,8 +664,11 @@ mod tests {
 		)
 		.unwrap()
 		.auth_key()
-		.id()
-		.to_string();
+		.id();
+		let ids = EphemeralKeyIds::new(
+			P256Public::from(inputs.ephemeral_public_key.clone()).id(),
+			Some(auth_key_id),
+		);
 		let commitment = |public_key: &[u8]| {
 			let pcr = nitro::expected_manifest_commitment_pcr::<nitro::LiveV2>(
 				&inputs.manifest_hash,
@@ -685,7 +690,7 @@ mod tests {
 				doc.timestamp,
 			)
 		};
-		let public_key = [p256_key.as_slice(), auth_key_id.as_bytes()].concat();
+		let public_key = [p256_key.as_slice(), &ids.to_cbor()].concat();
 
 		let mut doc = signed_doc.clone();
 		doc.pcrs.insert(17, commitment(&public_key));
@@ -693,7 +698,17 @@ mod tests {
 		assert!(verify(&doc).is_ok());
 
 		let mut bare = signed_doc.clone();
-		bare.pcrs.insert(17, commitment(&p256_key));
+		bare.pcrs.insert(
+			17,
+			ByteBuf::from(
+				nitro::expected_manifest_commitment_pcr::<nitro::Live>(
+					&inputs.manifest_hash,
+					&p256_key,
+				)
+				.unwrap()
+				.to_vec(),
+			),
+		);
 		bare.public_key = doc.public_key;
 		assert!(matches!(
 			verify(&bare),

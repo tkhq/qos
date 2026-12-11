@@ -1,5 +1,5 @@
 //! Key forwarding of a v3 manifest whose `key_forward_transport` is
-//! `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`: the new node returns a one-time
+//! `hpkeMlKem1024EphMlDsa87`: the new node returns a one-time
 //! target signed by its setup auth key, the original node makes the sender
 //! checks and seals the quorum seed to it, and the new node opens it once.
 
@@ -24,21 +24,40 @@ use qos_core::protocol::{
 	services::boot::{RestartPolicy, Transport, VersionedManifestEnvelope},
 };
 use qos_key_set::{
-	EphemeralKeys,
-	context::{KEY_FORWARD, SHARE_POST},
+	EphemeralKeys, base64url,
+	context::{EncryptContext, KEY_FORWARD, SHARE_POST},
 	legacy::AnyKeyId,
-	role::Quorum,
+	role::{Quorum, Target},
 	seed::EphemeralSeed,
 };
-use qos_nsm::{mock::MockNsm, types::NsmResponse};
+use qos_nsm::{
+	mock::{MockClock, MockNsm},
+	types::NsmResponse,
+};
 
 const QUORUM_SEED: [u8; 32] = [9; 32];
 const PIVOT: &[u8] = b"key forward pivot";
+const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
 
 fn other_auth_key() -> EphemeralKeys {
 	let seed = format!("eph-seed-v1:{}", qos_hex::encode(&[7; 32]));
 	EphemeralKeys::from_seed(EphemeralSeed::from_file_contents(&seed).unwrap())
 		.unwrap()
+}
+
+fn export_to_signed_target(
+	original: &Enclave,
+	new: &Enclave,
+	envelope: &VersionedManifestEnvelope,
+	signer: fn(&Enclave) -> EphemeralKeys,
+	ctx: EncryptContext<Target>,
+	binding: &[u8; 32],
+) -> ProtocolMsg {
+	let mut forward = new.boot_key_forward(envelope);
+	// The boot writes the auth seed that `Enclave::auth_key` reads.
+	let (_, target) = signer(new).new_target(ctx, binding).unwrap();
+	forward.target = Some(base64url::encode(&target.to_cbor()));
+	original.export(envelope, forward)
 }
 
 fn quorum_key_ids() -> [(&'static str, AnyKeyId<Quorum>); 2] {
@@ -84,6 +103,7 @@ struct Forward {
 /// A mock enclave behind `qos_host`, waiting for a boot instruction.
 struct Enclave {
 	host: HostedEnclave,
+	clock: MockClock,
 }
 
 impl Deref for Enclave {
@@ -99,20 +119,29 @@ impl Enclave {
 		let nsm = (0..4).fold(MockNsm::new(), |nsm, i| {
 			nsm.with_pcr(i, vec![u8::try_from(i).unwrap(); 48])
 		});
+		let clock = nsm.clock();
 		let host = HostedEnclave::start_in_fresh_dir(
 			format!("/tmp/key-forward-{name}"),
 			nsm,
 		)
 		.await;
-		Self { host }
+		Self { host, clock }
 	}
 
 	/// Boot standard on a manifest with the ML-KEM-1024 share transport and
-	/// post the threshold of shares.
-	async fn provisioned(name: &str, quorum_key: AnyKeyId<Quorum>) -> Self {
+	/// `key_forward_transport`, and post the threshold of shares.
+	async fn provisioned(
+		name: &str,
+		quorum_key: AnyKeyId<Quorum>,
+		key_forward_transport: Transport,
+	) -> Self {
 		let enclave = Self::start(name).await;
-		let envelope =
-			envelope(quorum_key, 1, Transport::MlKem1024, Transport::MlKem1024);
+		let envelope = envelope(
+			quorum_key,
+			1,
+			Transport::MlKem1024 {},
+			key_forward_transport,
+		);
 		let manifest_hash = envelope.manifest_hash();
 		let response = enclave.send(&ProtocolMsg::BootStandardRequest {
 			manifest_envelope: Box::new(envelope),
@@ -157,7 +186,12 @@ impl Enclave {
 	/// issued.
 	fn auth_key(&self) -> EphemeralKeys {
 		EphemeralKeys::from_seed(
-			EphemeralSeed::from_file(&self.ephemeral_file).unwrap(),
+			EphemeralSeed::from_file(
+				qos_core::handles::ephemeral_auth_seed_path(
+					&self.ephemeral_file,
+				),
+			)
+			.unwrap(),
 		)
 		.unwrap()
 	}
@@ -199,21 +233,30 @@ impl Enclave {
 #[tokio::test(flavor = "multi_thread")]
 async fn ml_kem_key_forward_provisions_the_new_node() {
 	for (name, quorum_key) in quorum_key_ids() {
-		let original =
-			Enclave::provisioned(&format!("original-{name}"), quorum_key).await;
+		let original = Enclave::provisioned(
+			&format!("original-{name}"),
+			quorum_key,
+			Transport::MlKem1024 {},
+		)
+		.await;
 		for (case, envelope) in [
 			(
 				"same-manifest",
 				envelope(
 					quorum_key,
 					1,
-					Transport::MlKem1024,
-					Transport::MlKem1024,
+					Transport::MlKem1024 {},
+					Transport::MlKem1024 {},
 				),
 			),
 			(
 				"p256-share-post",
-				envelope(quorum_key, 2, Transport::P256, Transport::MlKem1024),
+				envelope(
+					quorum_key,
+					2,
+					Transport::P256 {},
+					Transport::MlKem1024 {},
+				),
 			),
 		] {
 			let new = Enclave::start(&format!("new-{name}-{case}")).await;
@@ -234,6 +277,73 @@ async fn ml_kem_key_forward_provisions_the_new_node() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_retried_boot_key_forward_returns_the_same_target() {
+	let [(name, quorum_key), _] = quorum_key_ids();
+	let original = Enclave::provisioned(
+		&format!("original-retry-{name}"),
+		quorum_key,
+		Transport::MlKem1024 {},
+	)
+	.await;
+	let new = Enclave::start(&format!("new-retry-{name}")).await;
+	let booted = envelope(
+		quorum_key,
+		1,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
+	);
+	let lost = new.boot_key_forward(&booted);
+	let retried = new.boot_key_forward(&booted);
+	assert_eq!(retried.auth_key, lost.auth_key);
+	assert_eq!(retried.target, lost.target);
+	assert!(retried.target.is_some());
+
+	let other = envelope(
+		quorum_key,
+		2,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
+	);
+	assert_eq!(
+		new.send(&ProtocolMsg::BootKeyForwardRequest {
+			manifest_envelope: Box::new(other),
+			pivot: PIVOT.to_vec(),
+		}),
+		ProtocolMsg::ProtocolErrorResponse(
+			ProtocolError::KeyForwardBootMismatch
+		)
+	);
+	assert_eq!(new.phase(), ProtocolPhase::WaitingForForwardedKey);
+
+	assert_eq!(
+		new.inject(original.export(&booted, retried)),
+		ProtocolMsg::InjectKeyResponse
+	);
+	assert_eq!(new.phase(), ProtocolPhase::QuorumKeyProvisioned);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retried_boot_key_forward_returns_no_target_once_it_expires() {
+	let [(name, quorum_key), _] = quorum_key_ids();
+	let new = Enclave::start(&format!("new-expired-{name}")).await;
+	let booted = envelope(
+		quorum_key,
+		1,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
+	);
+	let lost = new.boot_key_forward(&booted);
+	new.clock.advance(TARGET_LIFETIME_MS - 1);
+	assert_eq!(new.boot_key_forward(&booted).target, lost.target);
+
+	new.clock.advance(1);
+	let retried = new.boot_key_forward(&booted);
+	assert_eq!(retried.auth_key, lost.auth_key);
+	assert_eq!(retried.target, None);
+	assert_eq!(new.phase(), ProtocolPhase::WaitingForForwardedKey);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ml_kem_key_forwards_are_refused() {
 	type Case =
 		fn(&Enclave, &Enclave, &VersionedManifestEnvelope) -> ProtocolMsg;
@@ -242,7 +352,8 @@ async fn ml_kem_key_forwards_are_refused() {
 			"wrong-attested-id",
 			|original, new, envelope| {
 				let mut forward = new.boot_key_forward(envelope);
-				forward.auth_key = other_auth_key().auth_key().to_jwk();
+				forward.auth_key =
+					base64url::encode(&other_auth_key().auth_key().to_cbor());
 				original.export(envelope, forward)
 			},
 			ProtocolError::KeyForwardAuthKeyMismatch,
@@ -250,36 +361,42 @@ async fn ml_kem_key_forwards_are_refused() {
 		(
 			"bad-target-signature",
 			|original, new, envelope| {
-				let mut forward = new.boot_key_forward(envelope);
-				let (_, target) = other_auth_key()
-					.new_target(KEY_FORWARD, &envelope.manifest_hash())
-					.unwrap();
-				forward.target = Some(target.to_json());
-				original.export(envelope, forward)
+				export_to_signed_target(
+					original,
+					new,
+					envelope,
+					|_| other_auth_key(),
+					KEY_FORWARD,
+					&envelope.manifest_hash(),
+				)
 			},
 			ProtocolError::InvalidKeyForwardTargetSignature,
 		),
 		(
 			"wrong-context",
 			|original, new, envelope| {
-				let mut forward = new.boot_key_forward(envelope);
-				let (_, target) = new
-					.auth_key()
-					.new_target(SHARE_POST, &envelope.manifest_hash())
-					.unwrap();
-				forward.target = Some(target.to_json());
-				original.export(envelope, forward)
+				export_to_signed_target(
+					original,
+					new,
+					envelope,
+					Enclave::auth_key,
+					SHARE_POST,
+					&envelope.manifest_hash(),
+				)
 			},
 			ProtocolError::KeyForwardTargetMismatch,
 		),
 		(
 			"wrong-manifest-hash",
 			|original, new, envelope| {
-				let mut forward = new.boot_key_forward(envelope);
-				let (_, target) =
-					new.auth_key().new_target(KEY_FORWARD, &[0; 32]).unwrap();
-				forward.target = Some(target.to_json());
-				original.export(envelope, forward)
+				export_to_signed_target(
+					original,
+					new,
+					envelope,
+					Enclave::auth_key,
+					KEY_FORWARD,
+					&[0; 32],
+				)
 			},
 			ProtocolError::KeyForwardTargetMismatch,
 		),
@@ -289,8 +406,8 @@ async fn ml_kem_key_forwards_are_refused() {
 				let envelope = envelope(
 					quorum_key_ids()[0].1,
 					2,
-					Transport::MlKem1024,
-					Transport::P256,
+					Transport::MlKem1024 {},
+					Transport::P256 {},
 				);
 				let forward = new.boot_key_forward(&envelope);
 				original.export(&envelope, forward)
@@ -333,9 +450,18 @@ async fn ml_kem_key_forwards_are_refused() {
 	];
 
 	let (_, quorum_key) = quorum_key_ids()[0];
-	let original = Enclave::provisioned("refused-original", quorum_key).await;
-	let envelope =
-		envelope(quorum_key, 1, Transport::MlKem1024, Transport::MlKem1024);
+	let original = Enclave::provisioned(
+		"refused-original",
+		quorum_key,
+		Transport::MlKem1024 {},
+	)
+	.await;
+	let envelope = envelope(
+		quorum_key,
+		1,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
+	);
 	for (name, case, error) in cases {
 		let new = Enclave::start(&format!("refused-{name}")).await;
 		assert_eq!(
@@ -348,7 +474,8 @@ async fn ml_kem_key_forwards_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_p256_quorum_key_forward_is_verified_before_the_target_opens() {
+async fn a_p256_quorum_key_forward_is_verified_before_the_quorum_key_is_written()
+ {
 	type Tamper = fn(&mut Vec<u8>, &mut Vec<u8>);
 	let cases: [(&str, Tamper, ProtocolError); 2] = [
 		(
@@ -363,22 +490,27 @@ async fn a_p256_quorum_key_forward_is_verified_before_the_target_opens() {
 			"other-p256-key",
 			|encrypted_quorum_key, signature| {
 				let other = qos_p256::P256Pair::generate().unwrap();
-				*signature = [
-					other.public_key().to_bytes(),
-					other.sign(encrypted_quorum_key).unwrap(),
-				]
-				.concat();
+				*signature = other.sign(encrypted_quorum_key).unwrap();
 			},
-			ProtocolError::WrongQuorumKey,
+			ProtocolError::InvalidEncryptedQuorumKeySignature,
 		),
 	];
 
 	let quorum_key = p256_quorum_key_id(QUORUM_SEED);
-	let original =
-		Enclave::provisioned("p256-verify-original", quorum_key).await;
-	let envelope =
-		envelope(quorum_key, 1, Transport::MlKem1024, Transport::MlKem1024);
-	for (name, tamper, error) in cases {
+	for ((name, tamper, error), (transport_name, transport)) in
+		cases.into_iter().flat_map(|case| {
+			[("ml-kem", Transport::MlKem1024 {}), ("p256", Transport::P256 {})]
+				.map(|transport| (case.clone(), transport))
+		}) {
+		let name = format!("{name}-{transport_name}");
+		let original = Enclave::provisioned(
+			&format!("p256-verify-original-{name}"),
+			quorum_key,
+			transport,
+		)
+		.await;
+		let envelope =
+			envelope(quorum_key, 1, Transport::MlKem1024 {}, transport);
 		let new = Enclave::start(&format!("p256-verify-{name}")).await;
 		let forward = new.boot_key_forward(&envelope);
 		let ProtocolMsg::ExportKeyResponse {
@@ -398,6 +530,7 @@ async fn a_p256_quorum_key_forward_is_verified_before_the_target_opens() {
 			"{name}"
 		);
 		assert!(!new.quorum_file.exists(), "{name}");
+		assert_eq!(new.phase(), ProtocolPhase::UnrecoverableError, "{name}");
 	}
 }
 
@@ -436,6 +569,33 @@ fn answer_once(response: ProtocolMsg) -> String {
 }
 
 #[test]
+fn key_forward_commands_refuse_one_target_path_without_the_other() {
+	for (command, required, flag) in [
+		("boot-key-fwd", "--pivot-path", "--ephemeral-auth-key-path"),
+		(
+			"export-key",
+			"--encrypted-quorum-key-path",
+			"--key-forward-target-path",
+		),
+	] {
+		let output = Command::new(QOS_CLIENT_PATH)
+			.arg(command)
+			.args(["--manifest-envelope-path", "/tmp/unused"])
+			.args(["--attestation-doc-path", "/tmp/unused"])
+			.args([required, "/tmp/unused", flag, "/tmp/unused"])
+			.args(["--host-ip", LOCAL_HOST, "--host-port", "1"])
+			.output()
+			.unwrap();
+		assert_eq!(output.status.code(), Some(1), "{output:?}");
+		assert!(
+			String::from_utf8_lossy(&output.stdout)
+				.contains("MissingKeyForwardTargetPaths"),
+			"{output:?}"
+		);
+	}
+}
+
+#[test]
 fn boot_key_fwd_refuses_an_ml_kem_response_without_a_target() {
 	let tmp = fresh_dir("/tmp/boot-key-fwd-no-target".to_string());
 	let tmp = Path::new(&*tmp);
@@ -443,8 +603,8 @@ fn boot_key_fwd_refuses_an_ml_kem_response_without_a_target() {
 	let envelope = envelope(
 		p256_quorum_key_id(QUORUM_SEED),
 		1,
-		Transport::MlKem1024,
-		Transport::MlKem1024,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
 	);
 	std::fs::write(&envelope_path, envelope.to_storage_vec().unwrap()).unwrap();
 	let pivot = tmp.join("pivot");
@@ -459,7 +619,9 @@ fn boot_key_fwd_refuses_an_ml_kem_response_without_a_target() {
 		},
 		ProtocolMsg::BootKeyForwardAuthResponse {
 			nsm_response: nsm_response.clone(),
-			ephemeral_auth_key: other_auth_key().auth_key().to_jwk(),
+			ephemeral_auth_key: base64url::encode(
+				&other_auth_key().auth_key().to_cbor(),
+			),
 			target: None,
 		},
 	] {

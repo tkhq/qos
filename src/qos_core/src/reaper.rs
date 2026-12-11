@@ -47,9 +47,12 @@ async fn run_server(
 	core_socket: SocketAddress,
 	test_only_init_phase_override: Option<ProtocolPhase>,
 ) {
-	let protocol_state =
-		ProtocolState::new(nsm, handles.clone(), test_only_init_phase_override)
-			.shared();
+	let mut protocol_state =
+		ProtocolState::new(nsm, handles.clone(), test_only_init_phase_override);
+	if matches!(core_socket, SocketAddress::Unix(_)) {
+		protocol_state.client_bridges = false;
+	}
+	let protocol_state = protocol_state.shared();
 	let core_pool = StreamPool::single(core_socket)
 		.expect("unable to create single socket core pool");
 	// send a shared version of state and the async pool to each processor
@@ -93,9 +96,9 @@ fn run_bridges(
 					SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port).into();
 				let app_pool = StreamPool::single(app_socket)
 					.map_err(PivotError::Bridge)?;
-				let bridge = HostBridge::new(app_pool, host_addr);
-
-				bridge.vsock_to_tcp();
+				HostBridge::new(app_pool, host_addr)
+					.map_err(PivotError::Bridge)?
+					.vsock_to_tcp();
 			}
 			BridgeConfig::Client { port: _, host: _ } => {
 				// only run one instance as it covers ALL ports, the others are for firewalls
@@ -118,7 +121,7 @@ fn run_egress_bridge(_core_socket: &SocketAddress) -> Result<(), PivotError> {
 // run the transparent host egress
 #[cfg(feature = "egress")]
 fn run_egress_bridge(core_socket: &SocketAddress) -> Result<(), PivotError> {
-	let cid = core_socket.vsock().cid();
+	let cid = core_socket.vsock().map_err(PivotError::Bridge)?.cid();
 
 	crate::egress::run_looping(
 		"/egress",
@@ -174,14 +177,24 @@ fn write_resolv_conf(resolvers: &[IpAddr]) -> std::io::Result<()> {
 }
 
 /// Why the reaper could not start or wait on the pivot after boot.
-enum PivotError {
+#[derive(Debug)]
+pub enum PivotError {
+	/// The booted manifest could not be read.
 	Manifest(ProtocolError),
+	/// The manifest's DNS resolvers could not be written.
 	ResolvConf(std::io::Error),
+	/// A bridge the manifest asks for could not start.
 	Bridge(IOError),
+	/// The manifest asks for a client bridge on an enclave built without
+	/// egress support.
 	EgressNotSupported,
+	/// The pivot binary could not be started.
 	Spawn(std::io::Error),
+	/// The pivot could not be waited on.
 	Wait(std::io::Error),
 }
+
+impl std::error::Error for PivotError {}
 
 impl std::fmt::Display for PivotError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -208,22 +221,19 @@ async fn run_pivot(
 		.get_manifest_envelope()
 		.map_err(PivotError::Manifest)?
 		.manifest();
-	let args = manifest.args().to_vec();
 	let restart = manifest.restart();
-	let host_config = manifest.bridge_config().to_vec();
-	let dns_config = manifest.dns_config().cloned();
 
-	if let Some(dns_config) = dns_config {
+	if let Some(dns_config) = manifest.dns_config() {
 		write_resolv_conf(&dns_config.resolvers)
 			.map_err(PivotError::ResolvConf)?;
 	}
 
 	// if the app indicates the need for the VSOCK -> TCP bridge, run it as another task
-	run_bridges(core_socket, &host_config)?;
+	run_bridges(core_socket, manifest.bridge_config())?;
 
 	let mut pivot = Command::new(handles.pivot_path());
 	pivot.env_clear();
-	pivot.args(&args[..]);
+	pivot.args(manifest.args());
 	// Only pipe pivot output when it will be drained below.
 	if manifest.debug_mode() {
 		pivot.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -262,8 +272,10 @@ impl Reaper {
 	/// the Reaper will shut down and clean up the server. It is the responsibility of the caller to send the shutdown
 	/// signal.
 	///
-	/// If the pivot cannot be started or waited on, the error is logged and
-	/// the Reaper shuts down as it does when the pivot exits.
+	/// # Errors
+	///
+	/// Returns [`PivotError`] if the pivot cannot be started or waited on,
+	/// after the Reaper shuts down as it does when the pivot exits.
 	///
 	/// # Panics
 	///
@@ -273,7 +285,7 @@ impl Reaper {
 		nsm: Box<dyn NsmProvider + Send>,
 		core_socket: SocketAddress,
 		test_only_init_phase_override: Option<ProtocolPhase>,
-	) {
+	) -> Result<(), PivotError> {
 		// state switch to communicate between pivot run task (here) and run_server task
 		// we need to establish
 		let inter_state = Arc::new(RwLock::new(InterState::Booting));
@@ -310,9 +322,7 @@ impl Reaper {
 
 		println!("Reaper::execute about to spawn pivot");
 
-		if let Err(err) = run_pivot(handles, &core_socket).await {
-			eprintln!("Reaper::execute failed to run pivot: {err}");
-		}
+		let pivot = run_pivot(handles, &core_socket).await;
 
 		*inter_state.write().unwrap() = InterState::Quitting;
 
@@ -323,6 +333,7 @@ impl Reaper {
 		}
 
 		println!("Reaper exiting ... ");
+		pivot
 	}
 }
 

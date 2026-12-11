@@ -14,7 +14,14 @@ use integration::{
 	LOCAL_HOST, PCR3_PRE_IMAGE_PATH, QOS_CLIENT_PATH, QOS_DIST_DIR,
 	hosted_enclave::{HostedEnclave, fresh_dir},
 };
-use qos_core::protocol::{ProtocolPhase, services::boot::ManifestV3};
+use qos_core::protocol::{
+	ProtocolPhase,
+	msg::ProtocolMsg,
+	services::boot::{
+		Approval, ManifestV3, QuorumMember, VersionedManifestEnvelope,
+	},
+};
+use qos_key_set::{EphemeralKeyIds, EphemeralKeys, seed::EphemeralSeed};
 use qos_nsm::{
 	mock::{MOCK_ROOT_CERT_DER, MOCK_SECONDS_SINCE_EPOCH, MockNsm},
 	nitro::unsafe_attestation_doc_from_der,
@@ -23,8 +30,8 @@ use qos_p256::{P256Pair, P256Public};
 use zeroize::Zeroizing;
 
 const QUORUM_SEED: [u8; 32] = [7; 32];
-const ML_KEM: &str = "QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87";
-const P256: &str = "QOS-HPKE-P256-EPH-P256";
+const ML_KEM: &str = "hpkeMlKem1024EphMlDsa87";
+const P256: &str = "hpkeP256EphP256";
 const PIVOT: &[u8] = b"client v3 pivot";
 
 fn client(args: &[&str]) -> Output {
@@ -132,7 +139,7 @@ fn v3_client_commands_exit_with_an_error_on_bad_input() {
 	for (output, error) in [
 		(generate("QOS-HPKE-NONE", &key_table), "InvalidTransportArg"),
 		(generate(ML_KEM, &[]), "MissingKeyTablePath"),
-		(generate(ML_KEM, &key_table), "InvalidJwkFile"),
+		(generate(ML_KEM, &key_table), "InvalidKeyRecordFile"),
 	] {
 		assert_eq!(output.status.code(), Some(1), "{output:?}");
 		let printed = [output.stdout.as_slice(), &output.stderr].concat();
@@ -243,42 +250,59 @@ async fn operators_boot_and_post_shares(
 		"--manifest-path",
 		path(&manifest),
 	];
-	let mut generate = vec![
-		"generate-manifest",
-		"--use-manifest-version",
-		"3",
-		"--nonce",
-		"1",
-		"--namespace",
-		"pq",
-		"--restart-policy",
-		"never",
-		"--share-post-transport",
-		share_post_transport,
-		"--key-forward-transport",
-		key_forward_transport,
-		"--key-table-path",
-		path(&key_table),
-	];
-	generate.extend(local_inputs);
-	client_ok(&generate);
-	operator_reviews_the_manifest(tmp, &local_inputs);
-
-	for operator in ["op1", "op2"] {
-		let seed = tmp.join(format!("{operator}.seed"));
-		let mut approve = vec![
-			"approve-manifest",
-			"--operator-seed-path",
-			path(&seed),
-			"--alias",
-			operator,
-			"--manifest-approvals-dir",
-			path(&approvals),
-			"--unsafe-auto-confirm",
+	// The approvals of an earlier nonce stay in the directory and are
+	// ignored when the envelope of the last nonce is generated.
+	for nonce in ["0", "1"] {
+		let mut generate = vec![
+			"generate-manifest",
+			"--use-manifest-version",
+			"3",
+			"--nonce",
+			nonce,
+			"--namespace",
+			"pq",
+			"--restart-policy",
+			"never",
+			"--share-post-transport",
+			share_post_transport,
+			"--key-forward-transport",
+			key_forward_transport,
+			"--key-table-path",
+			path(&key_table),
 		];
-		approve.extend(local_inputs);
-		client_ok(&approve);
+		generate.extend(local_inputs);
+		client_ok(&generate);
+
+		for operator in ["op1", "op2"] {
+			let seed = tmp.join(format!("{operator}.seed"));
+			let mut approve = vec![
+				"approve-manifest",
+				"--operator-seed-path",
+				path(&seed),
+				"--alias",
+				operator,
+				"--manifest-approvals-dir",
+				path(&approvals),
+				"--unsafe-auto-confirm",
+			];
+			approve.extend(local_inputs);
+			client_ok(&approve);
+		}
 	}
+	operator_reviews_the_manifest(tmp, &local_inputs);
+	let legacy = P256Pair::generate().unwrap();
+	let legacy_approval = Approval {
+		member: QuorumMember {
+			alias: "legacy".to_string(),
+			pub_key: legacy.public_key().to_bytes(),
+		},
+		signature: legacy.sign(b"a pre-v3 manifest hash").unwrap(),
+	};
+	std::fs::write(
+		approvals.join("legacy-pq-1.approval"),
+		serde_json::to_vec(&legacy_approval).unwrap(),
+	)
+	.unwrap();
 
 	let envelope = tmp.join("manifest_envelope");
 	client_ok(&[
@@ -292,6 +316,9 @@ async fn operators_boot_and_post_shares(
 		"--key-table-path",
 		path(&key_table),
 	]);
+	let written: serde_json::Value =
+		serde_json::from_slice(&std::fs::read(&envelope).unwrap()).unwrap();
+	assert_eq!(written["shareSetApprovals"], serde_json::json!([]));
 
 	let enclave_config = serde_json::from_slice::<ManifestV3>(
 		&std::fs::read(&manifest).unwrap(),
@@ -358,7 +385,8 @@ async fn operators_boot_and_post_shares(
 	get_ephemeral_key_hex_takes_the_p256_key(
 		tmp,
 		&host,
-		share_post_transport == P256 || key_forward_transport == P256,
+		&enclave.ephemeral_file,
+		share_post_transport == ML_KEM || key_forward_transport == ML_KEM,
 	);
 
 	if share_post_transport == P256 {
@@ -373,6 +401,7 @@ async fn operators_boot_and_post_shares(
 			std::fs::read_to_string(&enclave.quorum_file).unwrap(),
 			qos_hex::encode(&QUORUM_SEED)
 		);
+		share_holders_approvals_are_recorded(&enclave, &share_set);
 		return;
 	}
 
@@ -426,6 +455,57 @@ async fn operators_boot_and_post_shares(
 		std::fs::read_to_string(&enclave.quorum_file).unwrap(),
 		qos_hex::encode(&QUORUM_SEED)
 	);
+	share_holders_approvals_are_recorded(&enclave, &share_set);
+}
+
+/// The enclave's manifest envelope holds one share-set approval per holder
+/// whose share it took, each verifying under the holder's P-256 key: a
+/// `p256Approval` signs the manifest hash, and a `sharePost` signs its
+/// record, which names the manifest hash.
+fn share_holders_approvals_are_recorded(
+	enclave: &HostedEnclave,
+	share_set: &Path,
+) {
+	let ProtocolMsg::ManifestEnvelopeResponse { manifest_envelope } =
+		enclave.send(&ProtocolMsg::ManifestEnvelopeRequest)
+	else {
+		panic!("no manifest envelope response");
+	};
+	let Some(VersionedManifestEnvelope::V3(envelope)) = *manifest_envelope
+	else {
+		panic!("the enclave holds no v3 manifest envelope");
+	};
+	let manifest_hash = envelope.manifest.manifest_hash();
+	let json = serde_json::to_value(&envelope).unwrap();
+	let approvals = json["shareSetApprovals"].as_array().unwrap();
+	assert_eq!(approvals.len(), 2, "{json}");
+	for (approval, holder) in approvals.iter().zip(["holder1", "holder2"]) {
+		assert_eq!(approval["member"]["alias"], holder);
+		let key =
+			P256Public::from_hex_file(share_set.join(format!("{holder}.pub")))
+				.unwrap();
+		let hex = |field: &str| {
+			qos_hex::decode(approval[field].as_str().unwrap()).unwrap()
+		};
+		match approval["type"].as_str().unwrap() {
+			"p256Approval" => {
+				assert_eq!(hex("publicKey"), key.to_bytes());
+				key.verify(&manifest_hash, &hex("signature")).unwrap();
+			}
+			"sharePost" => {
+				assert_eq!(hex("memberKey"), key.to_bytes());
+				let record = approval["record"].as_str().unwrap();
+				let fields: serde_json::Value =
+					serde_json::from_str(record).unwrap();
+				assert_eq!(
+					fields["manifest_hash"],
+					qos_key_set::base64url::encode(&manifest_hash)
+				);
+				key.verify(record.as_bytes(), &hex("signature")).unwrap();
+			}
+			other => panic!("unexpected share approval type {other}"),
+		}
+	}
 }
 
 fn post_shares_to_the_p256_ephemeral_key(
@@ -451,12 +531,14 @@ fn post_shares_to_the_p256_ephemeral_key(
 	{
 		let approval = tmp.join(format!("{holder}.approval"));
 		let wrapped = tmp.join(format!("{holder}.wrapped"));
-		client_ok(&[
+		let secret = tmp.join(format!("{holder}.secret"));
+		let share = tmp.join(format!("{holder}.share"));
+		let re_encrypt = [
 			"proxy-re-encrypt-share",
 			"--secret-path",
-			path(&tmp.join(format!("{holder}.secret"))),
+			path(&secret),
 			"--share-path",
-			path(&tmp.join(format!("{holder}.share"))),
+			path(&share),
 			"--attestation-doc-path",
 			path(&attestation_doc),
 			"--approval-path",
@@ -473,7 +555,19 @@ fn post_shares_to_the_p256_ephemeral_key(
 			holder,
 			"--unsafe-skip-attestation",
 			"--unsafe-auto-confirm",
-		]);
+		];
+		let mut below_minimum = re_encrypt.to_vec();
+		below_minimum
+			.extend(["--min-share-post-transport", "hpkeMlKem1024EphMlDsa87"]);
+		let refused = client(&below_minimum);
+		assert!(!refused.status.success(), "{refused:?}");
+		assert!(
+			String::from_utf8_lossy(&refused.stderr)
+				.contains("SharePostTransportBelowMinimum"),
+			"{refused:?}"
+		);
+		assert!(!wrapped.exists());
+		client_ok(&re_encrypt);
 		let mut post = vec![
 			"post-share",
 			"--approval-path",
@@ -540,11 +634,13 @@ fn operator_reviews_the_manifest(tmp: &Path, local_inputs: &[&str]) {
 }
 
 /// `get-ephemeral-key-hex` writes the P-256 key that begins the attested
-/// `public_key`, and refuses a document that attests only an auth key.
+/// `public_key`, which is the pair at the ephemeral key path, followed by the
+/// id of the auth key beside it when a transport is ML-KEM-1024.
 fn get_ephemeral_key_hex_takes_the_p256_key(
 	tmp: &Path,
 	host: &[&str; 4],
-	has_p256: bool,
+	ephemeral_file: &Path,
+	has_auth_key: bool,
 ) {
 	let attestation_doc = tmp.join("ephemeral_key_attestation_doc");
 	let enclave_envelope = tmp.join("ephemeral_key_manifest_envelope");
@@ -559,31 +655,40 @@ fn get_ephemeral_key_hex_takes_the_p256_key(
 	client_ok(&get_doc);
 
 	let ephemeral_key = tmp.join("ephemeral_key.pub");
-	let output = client(&[
+	client_ok(&[
 		"get-ephemeral-key-hex",
 		"--attestation-doc-path",
 		path(&attestation_doc),
 		"--ephemeral-key-path",
 		path(&ephemeral_key),
 	]);
-	if has_p256 {
-		assert!(output.status.success(), "{output:?}");
-		let public_key = unsafe_attestation_doc_from_der(
-			&std::fs::read(&attestation_doc).unwrap(),
+	let public_key = unsafe_attestation_doc_from_der(
+		&std::fs::read(&attestation_doc).unwrap(),
+	)
+	.unwrap()
+	.public_key
+	.unwrap();
+	let written = P256Public::from_hex_file(&ephemeral_key).unwrap().to_bytes();
+	let pair = P256Pair::from_hex_file(ephemeral_file).unwrap();
+	assert_eq!(written, pair.public_key().to_bytes());
+	let info: serde_json::Value =
+		ureq::get(&format!("http://{LOCAL_HOST}:{}/qos/enclave-info", host[3]))
+			.call()
+			.unwrap()
+			.into_json()
+			.unwrap();
+	assert_eq!(info["ephemeralKey"], qos_hex::encode(&written));
+	let auth_key_id = public_key.strip_prefix(written.as_slice()).unwrap();
+	let auth_seed = qos_core::handles::ephemeral_auth_seed_path(ephemeral_file);
+	if has_auth_key {
+		let keys = EphemeralKeys::from_seed(
+			EphemeralSeed::from_file(&auth_seed).unwrap(),
 		)
-		.unwrap()
-		.public_key
 		.unwrap();
-		let written =
-			P256Public::from_hex_file(&ephemeral_key).unwrap().to_bytes();
-		assert!(public_key.starts_with(&written));
+		let ids = EphemeralKeyIds::from_cbor(auth_key_id).unwrap();
+		assert_eq!(ids.auth(), Some(&keys.auth_key().id()));
 	} else {
-		assert_eq!(output.status.code(), Some(1), "{output:?}");
-		assert!(
-			String::from_utf8_lossy(&output.stderr)
-				.contains("AttestationDocHasNoP256Key"),
-			"{output:?}"
-		);
-		assert!(!ephemeral_key.exists());
+		assert!(auth_key_id.is_empty());
+		assert!(!auth_seed.exists());
 	}
 }

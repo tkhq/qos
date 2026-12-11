@@ -14,10 +14,10 @@ use qos_core::{
 		ProtocolPhase,
 		msg::ProtocolMsg,
 		services::boot::{
-			ApprovalV3, ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3,
-			ManifestV3, ManifestVersionV3, NamespaceV3, NitroConfig,
-			PivotConfigV3, PivotEnv, RestartPolicy, ShareSetMemberV3,
-			ShareSetV3, Transport,
+			ApprovalV3, EphemeralKinds, KeyTableEntry, ManifestEnvelopeV3,
+			ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
+			NamespaceV3, NitroConfig, PivotConfigV3, RestartPolicy,
+			ShareSetMemberV3, ShareSetV3, Transport,
 		},
 		services::provision::share_post_auth_record,
 	},
@@ -25,8 +25,8 @@ use qos_core::{
 };
 use qos_host::host::HostServer;
 use qos_key_set::{
-	OperatorKeys, QuorumKeys, SignedTarget,
-	context::{MANIFEST_APPROVAL, SHARE_POST, SHARE_POST_AUTH},
+	OperatorKeys, QuorumKeys, SignedTarget, base64url,
+	context::{MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST},
 	encrypt_to_attested_target,
 	legacy::{AnyKeyId, P256Public},
 	role::{Operator, Quorum},
@@ -36,7 +36,6 @@ use qos_nsm::{
 	mock::MockNsm, nitro::unsafe_attestation_doc_from_der, types::NsmResponse,
 };
 use qos_test_primitives::PathWrapper;
-use serde_json::value::RawValue;
 use zeroize::Zeroizing;
 
 use crate::{wait_for_tcp_sock, wait_for_usock};
@@ -129,7 +128,7 @@ pub fn v3_manifest(
 			bridge_config: vec![],
 			debug_mode: false,
 			args: vec![],
-			env: PivotEnv::new(),
+			env: None,
 		},
 		manifest_set: ManifestSetV3 { threshold: 1, members: vec![approver()] },
 		share_set: ShareSetV3 {
@@ -151,8 +150,9 @@ pub fn v3_manifest(
 }
 
 /// Wrap `manifest` in an envelope approved by `approver`, with a key table
-/// holding `operator(1..=3)` and, for an ML-DSA-87 quorum key, the quorum
-/// key derived from `quorum_seed`.
+/// holding `operator(1..=3)` and the quorum key derived from `quorum_seed`:
+/// a COSE key for an ML-DSA-87 quorum key, or a `p256LegacyKey` entry for a
+/// P-256 quorum key.
 ///
 /// # Panics
 /// Panics if the manifest's ML-DSA-87 quorum key is not derived from
@@ -164,26 +164,44 @@ pub fn approve(
 ) -> ManifestEnvelopeV3 {
 	let mut table: Vec<(String, String)> = (1..=3)
 		.map(operator)
-		.map(|o| (o.auth_key().id().to_string(), o.auth_key().to_jwk()))
+		.map(|o| {
+			(o.auth_key().id().to_string(), o.auth_key().key_table_entry())
+		})
 		.collect();
-	if let AnyKeyId::MlDsa87(id) = manifest.namespace.quorum_key {
-		let key = ml_dsa_quorum_key(quorum_seed);
-		assert_eq!(key.quorum_key().id(), id);
-		table.push((id.to_string(), key.quorum_key().to_jwk()));
+	match manifest.namespace.quorum_key {
+		AnyKeyId::MlDsa87(id) => {
+			let key = ml_dsa_quorum_key(quorum_seed);
+			assert_eq!(key.quorum_key().id(), id);
+			table.push((id.to_string(), key.quorum_key().key_table_entry()));
+		}
+		AnyKeyId::P256(id) => {
+			let pair = qos_p256::P256Pair::from_master_seed(&Zeroizing::new(
+				quorum_seed,
+			))
+			.unwrap();
+			let entry = KeyTableEntry::P256LegacyKey {
+				id: *qos_key_set::TypedKeyId::key_id(&id),
+				key: pair.public_key().to_bytes(),
+			};
+			table
+				.push((id.to_string(), serde_json::to_string(&entry).unwrap()));
+		}
 	}
 	table.sort();
-	let table: Vec<String> = table.into_iter().map(|(_, jwk)| jwk).collect();
 
 	let signature =
 		operator(1).sign(MANIFEST_APPROVAL, &manifest.manifest_hash()).unwrap();
 	ManifestEnvelopeV3 {
-		key_table: RawValue::from_string(format!("[{}]", table.join(",")))
-			.unwrap(),
+		key_table: table
+			.iter()
+			.map(|(_, entry)| serde_json::from_str(entry).unwrap())
+			.collect(),
 		manifest_set_approvals: vec![ApprovalV3 {
 			member: approver(),
 			signature,
 		}],
 		manifest,
+		share_set_approvals: vec![],
 	}
 }
 
@@ -219,7 +237,8 @@ impl HostedEnclave {
 		let enclave_socket = SocketAddress::new_unix(&socket);
 		tokio::spawn(async move {
 			Reaper::execute(&handles, Box::new(nsm), enclave_socket, None)
-				.await;
+				.await
+				.unwrap();
 		});
 		let port = qos_test_primitives::find_free_port().unwrap();
 		let host = HostServer::new(
@@ -302,18 +321,21 @@ impl HostedEnclave {
 			panic!("unexpected share target response");
 		};
 		let document = unsafe_attestation_doc_from_der(&document).unwrap();
-		let target = SignedTarget::from_json(target.as_bytes()).unwrap();
+		let target =
+			SignedTarget::from_cbor(&base64url::decode(&target).unwrap())
+				.unwrap();
+		let public_key = document.public_key.unwrap();
 		let envelope = encrypt_to_attested_target(
-			&document.public_key.unwrap(),
+			EphemeralKinds { auth: true }.split_public_key(&public_key).1,
 			&document.user_data.unwrap(),
-			ephemeral_auth_key.as_bytes(),
+			&base64url::decode(&ephemeral_auth_key).unwrap(),
 			&target,
 			SHARE_POST,
 			manifest_hash,
 			share,
 		)
-		.unwrap()
-		.to_json();
+		.unwrap();
+		let envelope = base64url::encode(&envelope.to_cbor());
 		EncryptedShare { target, envelope }
 	}
 
@@ -342,7 +364,7 @@ impl HostedEnclave {
 pub struct EncryptedShare {
 	/// The target the share is encrypted to.
 	pub target: SignedTarget,
-	/// The share's encryption envelope as JSON.
+	/// The share's encryption envelope as base64url CBOR.
 	pub envelope: String,
 }
 
@@ -383,10 +405,13 @@ impl ShareHolder {
 				qos_hex::encode(&pair.sign(record.as_bytes()).unwrap()),
 			),
 			Self::MlDsa87(keys) => (
-				keys.auth_key().to_jwk(),
-				keys.sign(SHARE_POST_AUTH, record.as_bytes())
-					.unwrap()
-					.to_string(),
+				base64url::encode(&keys.auth_key().to_cbor()),
+				base64url::encode(
+					&keys
+						.sign(SHARE_APPROVAL, record.as_bytes())
+						.unwrap()
+						.to_cbor(),
+				),
 			),
 		}
 	}

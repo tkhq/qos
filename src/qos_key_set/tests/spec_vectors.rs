@@ -1,14 +1,19 @@
 //! Every vector in vectors.json.
 
 use qos_key_set::{
-	Error, Jwk, KeyId, base64url, context,
+	CommitmentDomain, CoseKey, Envelope, EphemeralKeyIds, EphemeralKeys, Error,
+	KeyId, KeyTable, QuorumKeyId, QuorumKeys, Signature, SignedTarget,
+	TypedKeyId, base64url,
+	context::{KEY_FORWARD, KEY_FORWARD_AUTH, SHARE_POST},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
+	legacy::{self, P256Public},
 	ml_dsa::{self, SigningKey},
+	pcr_commitment_v2,
 	seed::{EphemeralSeed, QuorumSeed},
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha384};
 
 fn vectors() -> Value {
 	serde_json::from_str(include_str!("../vectors.json")).unwrap()
@@ -18,275 +23,437 @@ fn hex(value: &Value) -> Vec<u8> {
 	qos_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
-fn jwk(entry: &Value) -> Jwk {
-	let id: KeyId = entry["key_id"].as_str().unwrap().parse().unwrap();
-	Jwk::parse(entry["jwk"].as_str().unwrap().as_bytes(), &id).unwrap()
+fn text(value: &Value) -> &str {
+	value.as_str().unwrap()
+}
+
+fn seed() -> [u8; 32] {
+	hex(&vectors()["derivation"]["seed"]).try_into().unwrap()
+}
+
+fn quorum() -> QuorumKeys {
+	QuorumKeys::from_seed(
+		QuorumSeed::from_file_contents(&qos_hex::encode(&seed())).unwrap(),
+	)
+	.unwrap()
+}
+
+fn ephemeral() -> EphemeralKeys {
+	let contents = format!("eph-seed-v1:{}", qos_hex::encode(&seed()));
+	EphemeralKeys::from_seed(
+		EphemeralSeed::from_file_contents(&contents).unwrap(),
+	)
+	.unwrap()
 }
 
 fn signing_key(label: Label) -> SigningKey {
-	let seed = hex(&vectors()["derivation"]["seed"]).try_into().unwrap();
-	SigningKey::from_xi(&derive(&seed, label).unwrap()).unwrap()
+	SigningKey::from_xi(&derive(&seed(), label)).unwrap()
 }
 
-fn signature_bytes(jws: &str) -> Vec<u8> {
-	base64url::decode(jws.split_once("..").unwrap().1).unwrap()
+fn bstr(bytes: &[u8]) -> Vec<u8> {
+	let head = match u16::try_from(bytes.len()).unwrap() {
+		len @ 0..=23 => vec![0x40 | u8::try_from(len).unwrap()],
+		len @ 24..=255 => vec![0x58, u8::try_from(len).unwrap()],
+		len => [&[0x59][..], &len.to_be_bytes()].concat(),
+	};
+	[head.as_slice(), bytes].concat()
 }
 
-fn header(ctx: &str, key: &Jwk) -> String {
-	let kid = base64url::encode(key.key_id().digest());
-	qos_json::to_string(&json!({"alg": "ML-DSA-87", "crit": ["ctx"], "ctx": ctx, "kid": kid, "typ": "qos-sig"})).unwrap()
+fn context_record(label: &str) -> Vec<u8> {
+	let len = u8::try_from(label.len()).unwrap();
+	let head = if len < 24 { vec![0x60 | len] } else { vec![0x78, len] };
+	[&[0xa2, 0x00, 0x06, 0x01][..], &head, label.as_bytes()].concat()
 }
 
-fn signing_input(ctx: &str, key: &Jwk, msg: &[u8]) -> String {
-	format!(
-		"{}.{}",
-		base64url::encode(header(ctx, key).as_bytes()),
-		base64url::encode(msg)
-	)
+fn sig_structure(protected: &[u8], label: &str, msg: &[u8]) -> Vec<u8> {
+	[
+		&b"\x84\x6aSignature1"[..],
+		&bstr(protected),
+		&bstr(&context_record(label)),
+		&bstr(msg),
+	]
+	.concat()
 }
 
 #[test]
-fn signing_keys_from_fixed_seeds_reproduce_their_jwks_and_ids() {
+fn signing_keys_from_the_spec_seed_reproduce_their_records_and_ids() {
 	let v = vectors();
-	for (name, label, sha) in [
+	let (quorum, ephemeral) = (quorum(), ephemeral());
+	for (entry, label, record, id) in [
 		(
-			"quorum",
+			&v["signing_keys"]["quorum"],
 			Label::QuorumMlDsa87,
-			"8801144ec395dc135d9dbf464d252d98b180ac7ae8ce6bbe4f02172ab174a1cf",
+			quorum.quorum_key().to_cbor(),
+			*quorum.quorum_key().id().key_id(),
 		),
 		(
-			"ephemeral",
+			&v["signing_keys"]["ephemeral"],
 			Label::EphemeralMlDsa87,
-			"a4a2595baa0c9e691c3238581f8dc90bd409ba4dd2eb8cadf71726b7e9087c7e",
+			ephemeral.auth_key().to_cbor(),
+			*ephemeral.auth_key().id().key_id(),
 		),
 	] {
-		let entry = &v["signing_keys"][name];
-		let key = signing_key(label).public_jwk();
-		assert_eq!(key.to_json(), entry["jwk"].as_str().unwrap());
-		assert_eq!(key.to_json().len(), 3496);
-		assert_eq!(key.key_id().to_string(), entry["key_id"].as_str().unwrap());
-		assert_eq!(qos_hex::encode(&Sha256::digest(key.public_key())), sha);
-		assert_eq!(jwk(entry), key);
+		let public = signing_key(label).public_key();
+		assert_eq!(public.public_key(), hex(&entry["public_key"]));
+		assert_eq!(public.to_cbor(), hex(&entry["public_key_record"]));
+		assert_eq!(record, hex(&entry["public_key_record"]));
+		assert_eq!(record[4..], hex(&entry["cose_key"]));
+		assert_eq!(id.digest()[..], hex(&entry["digest"]));
+		assert_eq!(id.to_cbor(), hex(&entry["key_id"]));
+		assert_eq!(id.to_cbor().len(), 41);
+		assert_eq!(id.to_text(), text(&entry["key_id_text"]));
+		assert_eq!(KeyId::from_text(text(&entry["key_id_text"])), Ok(id));
 	}
 }
 
 #[test]
-fn one_time_target_key_reproduces_its_jwk_and_id() {
-	let entry = &vectors()["one_time_target_key"];
-	let key = DecapsulationKey::from_bytes(&hex(&entry["decapsulation_key"]))
+fn the_one_time_target_key_reproduces_its_record_and_id() {
+	let v = &vectors()["one_time_target_key"];
+	let key = DecapsulationKey::from_bytes(&hex(&v["decapsulation_key"]))
 		.unwrap()
-		.public_jwk();
-	assert_eq!(key.to_json(), entry["jwk"].as_str().unwrap());
-	assert_eq!(key.to_json().len(), 2142);
-	assert_eq!(
-		key.key_id().to_string(),
-		"ml-kem-1024:Q3AnwnpRwPivGLoK2XuMtd3KbRtpEQEUecEW9iTv_4U"
-	);
-	assert_eq!(
-		qos_hex::encode(&Sha256::digest(key.public_key())),
-		"b88cea32bb54ed0f4224e9a3d9256a636505c22e339d1e1dbba7307a82823bc0"
-	);
+		.public_key();
+	assert_eq!(key.public_key(), hex(&v["public_key"]));
+	assert_eq!(key.to_cbor(), hex(&v["public_key_record"]));
+	assert_eq!(key.to_cbor()[4..], hex(&v["cose_key"]));
+	assert_eq!(key.key_id().digest()[..], hex(&v["digest"]));
+	assert_eq!(key.key_id().to_cbor(), hex(&v["key_id"]));
+	assert_eq!(key.key_id().to_cbor().len(), 44);
+	assert_eq!(key.key_id().to_text(), text(&v["key_id_text"]));
 }
 
 #[test]
-fn decapsulation_key_with_a_changed_ek_hash_is_refused() {
-	let mut bytes = hex(&vectors()["one_time_target_key"]["decapsulation_key"]);
-	bytes[3104] ^= 1;
-	assert_eq!(
-		DecapsulationKey::from_bytes(&bytes).unwrap_err(),
-		Error::PublicKey
-	);
+fn a_p256_key_id_is_the_sha256_of_the_130_byte_key() {
+	let v = &vectors()["p256_key_id"];
+	let id = P256Public::from_bytes(&hex(&v["public_key"])).unwrap().id();
+	assert_eq!(id.to_cbor(), hex(&v["key_id"]));
+	assert_eq!(id.to_cbor().len(), 44);
+	assert_eq!(id.to_string(), text(&v["key_id_text"]));
+	assert_eq!(KeyId::from_cbor(&hex(&v["key_id"])), Ok(*id.key_id()));
 }
 
 #[test]
-fn signature_vector_verifies_and_rejects_each_change() {
+fn the_spec_signature_verifies_only_for_its_key_context_and_message() {
 	let v = &vectors()["signature"];
-	let quorum = signing_key(Label::QuorumMlDsa87).public_jwk();
-	let ephemeral = signing_key(Label::EphemeralMlDsa87).public_jwk();
-	let jws = v["jws"].as_str().unwrap();
-	let msg = v["message"].as_str().unwrap().as_bytes();
-	assert_eq!(v["context"], context::KEY_FORWARD_AUTH.label());
-	assert_eq!(
-		header(context::KEY_FORWARD_AUTH.label(), &quorum),
-		v["header"].as_str().unwrap()
-	);
-	let input = signing_input(context::KEY_FORWARD_AUTH.label(), &quorum, msg);
-	assert_eq!(input, v["signing_input"].as_str().unwrap());
-	assert_eq!(jws.len(), 6351);
-	assert_eq!(
-		qos_hex::encode(&Sha256::digest(jws)),
-		"2e70c3969c162c1fc4580e701f297427101701d39c2bdc9322f5f6ef5937b2b1"
-	);
-	let sig = signature_bytes(jws);
-	assert_eq!(
-		qos_hex::encode(&Sha256::digest(&sig)),
-		"e817d6f25e06dc451ce357427c4eda1d06ff3500f5b1b895e9c404b2cbf435d4"
-	);
-	assert_eq!(
-		format!(
-			"{}..{}",
-			input.split_once('.').unwrap().0,
-			base64url::encode(&sig)
-		),
-		jws
-	);
-	ml_dsa::verify(&quorum, input.as_bytes(), &sig).unwrap();
+	let quorum = quorum();
+	let ctx = text(&v["context"]);
+	assert_eq!(ctx, KEY_FORWARD_AUTH.label());
+	let msg = text(&v["message"]).as_bytes();
+	let protected = hex(&v["protected"]);
+	assert_eq!(protected.len(), 60);
+	assert_eq!(context_record(ctx), hex(&v["external_aad"]));
+	assert_eq!(sig_structure(&protected, ctx, msg), hex(&v["sig_structure"]));
+	let record = hex(&v["signature_record"]);
+	assert_eq!(record.len(), 4700);
+	let sig = Signature::from_cbor(&record).unwrap();
+	assert_eq!(sig.to_cbor(), record);
+	quorum.quorum_key().verify(KEY_FORWARD_AUTH, msg, &sig).unwrap();
 
+	let signature = hex(&v["signature_bytes"]);
+	let quorum_key = signing_key(Label::QuorumMlDsa87).public_key();
+	let ephemeral_key = signing_key(Label::EphemeralMlDsa87).public_key();
+	ml_dsa::verify(
+		&quorum_key,
+		&sig_structure(&protected, ctx, msg),
+		&signature,
+	)
+	.unwrap();
 	for reject in v["rejects"].as_array().unwrap() {
-		let key = if reject["key"] == "quorum" { &quorum } else { &ephemeral };
-		let input = signing_input(
-			reject["context"].as_str().unwrap(),
-			key,
-			reject["message"].as_str().unwrap().as_bytes(),
+		let key = match text(&reject["key"]) {
+			"quorum" => &quorum_key,
+			_ => &ephemeral_key,
+		};
+		let input = sig_structure(
+			&protected,
+			text(&reject["context"]),
+			text(&reject["message"]).as_bytes(),
 		);
 		assert_eq!(
-			ml_dsa::verify(key, input.as_bytes(), &sig),
-			Err(Error::Signature),
-			"{reject}"
+			ml_dsa::verify(key, &input, &signature),
+			Err(Error::Signature)
 		);
 	}
-}
-
-#[test]
-fn signed_target_vector_verifies_only_for_its_context() {
-	let v = &vectors()["signed_target"];
-	let ephemeral = signing_key(Label::EphemeralMlDsa87).public_jwk();
-	let kem = jwk(&vectors()["one_time_target_key"]);
-	let binding = hex(&v["binding"]);
+	let ephemeral = ephemeral();
+	let other: QuorumKeyId =
+		QuorumKeyId::from_cbor(&ephemeral.auth_key().id().to_cbor()).unwrap();
+	let as_quorum =
+		qos_key_set::quorum_key(&other, &ephemeral.auth_key().to_cbor())
+			.unwrap();
 	assert_eq!(
-		binding,
-		Sha256::digest(b"qos_key_set example manifest").to_vec()
-	);
-	let target_for = |ctx: &str| -> String {
-		let key: Value = serde_json::from_str(&kem.to_json()).unwrap();
-		qos_json::to_string(&json!({"context": ctx, "key": key, "manifest_hash": base64url::encode(&binding)})).unwrap()
-	};
-	let target = target_for(context::SHARE_POST.label());
-	assert_eq!(target, v["target"].as_str().unwrap());
-	assert_eq!(
-		qos_hex::encode(&Sha256::digest(&target)),
-		"cec52bc8c982f1ffede849b87b35d5ff2b1e7d944b09458ae71b4671e3cfcb34"
-	);
-	let jws = v["jws"].as_str().unwrap();
-	assert_eq!(
-		qos_hex::encode(&Sha256::digest(jws)),
-		"3efd8322b69f6fc93bd1116a8760bb44a2fa58f7adcce11e34af55b78c74da62"
-	);
-	let sig = signature_bytes(jws);
-	let input = signing_input(
-		"qos/encryption-target/v1",
-		&ephemeral,
-		target.as_bytes(),
-	);
-	assert!(jws.starts_with(input.split_once('.').unwrap().0));
-	ml_dsa::verify(&ephemeral, input.as_bytes(), &sig).unwrap();
-
-	let other = target_for(v["rejected_context"].as_str().unwrap());
-	let input =
-		signing_input("qos/encryption-target/v1", &ephemeral, other.as_bytes());
-	assert_eq!(
-		ml_dsa::verify(&ephemeral, input.as_bytes(), &sig),
+		as_quorum.verify(KEY_FORWARD_AUTH, msg, &sig),
 		Err(Error::Signature)
 	);
 }
 
 #[test]
-fn envelope_vector_opens_and_a_changed_enc_does_not() {
+fn malformed_signature_records_are_refused() {
 	let v = vectors();
-	let kem = &v["one_time_target_key"];
-	let key =
-		DecapsulationKey::from_bytes(&hex(&kem["decapsulation_key"])).unwrap();
-	let kid = base64url::encode(key.public_jwk().key_id().digest());
-	let info = qos_json::to_string(&json!([
-		"qos_key_set/v1/envelope",
-		"QOS-HPKE-ML-KEM-1024",
-		kid,
-		context::SHARE_POST.label()
-	]))
+	let quorum = quorum();
+	let msg = text(&v["signature"]["message"]).as_bytes();
+	for reject in v["signature_parse_rejects"].as_array().unwrap() {
+		let verifies = Signature::from_cbor(&hex(&reject["signature_record"]))
+			.is_ok_and(|sig| {
+				quorum.quorum_key().verify(KEY_FORWARD_AUTH, msg, &sig).is_ok()
+			});
+		assert!(!verifies, "{}", reject["reason"]);
+	}
+}
+
+#[test]
+fn a_target_signature_does_not_verify_as_a_key_forward_auth_signature() {
+	let v = &vectors()["signature_wrong_context"];
+	let record = Signature::from_cbor(&hex(&v["signature_record"])).unwrap();
+	let target = hex(&v["message"]);
+	let key = signing_key(Label::EphemeralMlDsa87).public_key();
+	let record = record.to_cbor();
+	let protected = &record[8..68];
+	let signature = &record[record.len() - 4627..];
+	ml_dsa::verify(
+		&key,
+		&sig_structure(protected, "qos/encryption-target/v1", &target),
+		signature,
+	)
 	.unwrap();
-	assert_eq!(info, v["envelope_inputs"]["info"].as_str().unwrap());
-	let ephemeral_id =
-		signing_key(Label::EphemeralMlDsa87).public_jwk().key_id().to_string();
-	let aad = [hex(&v["signed_target"]["binding"]), ephemeral_id.into_bytes()]
-		.concat();
-	assert_eq!(aad, hex(&v["envelope_inputs"]["aad"]));
+	assert_eq!(
+		ml_dsa::verify(
+			&key,
+			&sig_structure(protected, text(&v["context"]), &target),
+			signature,
+		),
+		Err(Error::Signature)
+	);
+}
 
+#[test]
+fn malformed_public_key_records_are_refused() {
+	for reject in vectors()["public_key_parse_rejects"].as_array().unwrap() {
+		let pinned = KeyId::from_cbor(&hex(&reject["pinned_key_id"])).unwrap();
+		assert_eq!(
+			CoseKey::parse(&hex(&reject["record"]), &pinned),
+			Err(Error::PublicKey),
+			"{}",
+			reject["reason"]
+		);
+	}
+}
+
+#[test]
+fn the_spec_signed_target_verifies_only_for_its_context_and_binding() {
+	let v = vectors();
+	let t = &v["signed_target"];
+	let bytes = hex(&t["signed_target"]);
+	assert_eq!(bytes.len(), 6352);
+	let signed = SignedTarget::from_cbor(&bytes).unwrap();
+	assert_eq!(signed.to_cbor(), bytes);
+	assert_eq!(bytes[4..4 + hex(&t["target"]).len()], hex(&t["target"]));
+	let binding: [u8; 32] = hex(&t["binding"]).try_into().unwrap();
+	let wrong: [u8; 32] = hex(&t["wrong_binding"]).try_into().unwrap();
+	let auth = ephemeral();
+	let key = signed.verify(auth.auth_key(), SHARE_POST, &binding).unwrap();
+	assert_eq!(
+		key.to_cbor(),
+		hex(&v["one_time_target_key"]["public_key_record"])
+	);
+	assert_eq!(key.id().to_cbor(), hex(&v["one_time_target_key"]["key_id"]));
+	assert_eq!(text(&t["rejected_context"]), KEY_FORWARD.label());
+	assert_eq!(
+		signed.verify(auth.auth_key(), KEY_FORWARD, &binding).unwrap_err(),
+		Error::Target
+	);
+	assert_eq!(
+		signed.verify(auth.auth_key(), SHARE_POST, &wrong).unwrap_err(),
+		Error::Target
+	);
+}
+
+#[test]
+fn the_spec_envelope_opens_with_its_info_and_aad() {
+	let v = vectors();
 	let e = &v["envelope"];
+	let info = hex(&v["envelope_inputs"]["info"]);
+	let aad = hex(&v["envelope_inputs"]["aad"]);
+	assert_eq!(info.len(), 67);
+	let kid = &hex(&v["one_time_target_key"]["digest"]);
+	let info_for = |label: &str| {
+		[
+			&[
+				0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02,
+				0x58, 0x20,
+			][..],
+			kid,
+			&[0x03],
+			&context_record(label),
+		]
+		.concat()
+	};
+	assert_eq!(info, info_for(text(&e["context"])));
+	let key_forward_info = info_for(KEY_FORWARD.label());
+	let expected_aad = [
+		hex(&v["signed_target"]["binding"]),
+		hex(&v["signing_keys"]["ephemeral"]["key_id"]),
+	]
+	.concat();
+	assert_eq!(aad, expected_aad);
 	assert_eq!(hex(&e["aad"]), aad);
-	let envelope: Value =
-		serde_json::from_str(e["envelope"].as_str().unwrap()).unwrap();
-	assert_eq!(envelope["alg"], "QOS-HPKE-ML-KEM-1024");
-	assert_eq!(envelope["kid"], kid);
-	let mut enc = base64url::decode(envelope["enc"].as_str().unwrap()).unwrap();
-	let ciphertext =
-		base64url::decode(envelope["ciphertext"].as_str().unwrap()).unwrap();
-	let plaintext = key.open(&enc, info.as_bytes(), &aad, &ciphertext).unwrap();
+
+	let bytes = hex(&e["envelope"]);
+	assert_eq!(Envelope::from_cbor(&bytes).unwrap().to_cbor(), bytes);
+	assert_eq!(bytes[12..44], kid[..]);
+	let enc = &bytes[48..48 + 1568];
+	let ciphertext = &bytes[48 + 1568 + 3..];
+	let key = DecapsulationKey::from_bytes(&hex(
+		&v["one_time_target_key"]["decapsulation_key"],
+	))
+	.unwrap();
 	assert_eq!(
-		plaintext.as_slice(),
-		e["plaintext"].as_str().unwrap().as_bytes()
+		key.decapsulate(enc).unwrap().as_slice(),
+		hex(&e["shared_secret"])
 	);
-
-	enc[0] ^= 1;
 	assert_eq!(
-		key.open(&enc, info.as_bytes(), &aad, &ciphertext),
-		Err(Error::Decryption)
+		key.open(enc, &info, &aad, ciphertext).unwrap().as_slice(),
+		text(&e["plaintext"]).as_bytes()
 	);
-}
-
-#[test]
-fn seed_file_vectors_accept_and_reject() {
-	for case in vectors()["seed_files"].as_array().unwrap() {
-		let input = case["input"].as_str().unwrap();
-		let accepted = match case["kind"].as_str().unwrap() {
-			"ephemeral" => {
-				EphemeralSeed::from_file_contents(input).map(|s| *s.as_bytes())
-			}
-			"quorum" => {
-				QuorumSeed::from_file_contents(input).map(|s| *s.as_bytes())
-			}
-			kind => panic!("unknown seed kind {kind}"),
-		};
-		if case["accept"].as_bool().unwrap() {
-			assert_eq!(
-				accepted,
-				Ok(core::array::from_fn(|i| u8::try_from(i).unwrap())),
-				"{input:?}"
-			);
-		} else {
-			assert_eq!(accepted, Err(Error::SeedFile), "{input:?}");
-		}
-	}
-}
-
-#[test]
-fn base64url_vectors_accept_only_the_canonical_form() {
-	for case in vectors()["base64url"].as_array().unwrap() {
-		let input = case["input"].as_str().unwrap();
-		match case["bytes"].as_str() {
-			Some(bytes) => {
-				let decoded = base64url::decode(input).unwrap();
-				assert_eq!(qos_hex::encode(&decoded), bytes);
-				assert_eq!(base64url::encode(&decoded), input);
-			}
-			None => assert_eq!(
-				base64url::decode(input),
-				Err(Error::Base64Url),
-				"{input:?}"
-			),
-		}
-	}
-}
-
-#[test]
-fn key_id_text_round_trips_and_rejects_other_forms() {
-	let text = "ml-dsa-87:tg94trTeZhX9dBufGJa0hHuXoQXb5R_1P3tuhDlKtGs";
-	assert_eq!(text.parse::<KeyId>().unwrap().to_string(), text);
-	for bad in [
-		"ml-dsa-87:tg94trTeZhX9dBufGJa0hHuXoQXb5R_1P3tuhDlKtG",
-		"ml-dsa-87:tg94trTeZhX9dBufGJa0hHuXoQXb5R_1P3tuhDlKtGs=",
-		"ML-DSA-87:tg94trTeZhX9dBufGJa0hHuXoQXb5R_1P3tuhDlKtGs",
-		"tg94trTeZhX9dBufGJa0hHuXoQXb5R_1P3tuhDlKtGs",
+	let mut changed_enc = enc.to_vec();
+	changed_enc[0] ^= 1;
+	for (enc, info) in [
+		(enc, &info[..info.len() - 1]),
+		(&changed_enc[..], &info[..]),
+		(enc, &key_forward_info[..]),
 	] {
-		assert_eq!(bad.parse::<KeyId>(), Err(Error::KeyId), "{bad}");
+		assert_eq!(
+			key.open(enc, info, &aad, ciphertext),
+			Err(Error::Decryption)
+		);
+	}
+}
+
+#[test]
+fn the_spec_pcr_commitments_reproduce_for_both_domains() {
+	let v = &vectors()["pcr_commitment"];
+	let bytes = hex(&v["ephemeral_key_ids"]);
+	assert_eq!(bytes.len(), 90);
+	let ids = EphemeralKeyIds::from_cbor(&bytes).unwrap();
+	assert_eq!(ids.to_cbor(), bytes);
+	let hash: [u8; 32] = hex(&v["manifest_hash"]).try_into().unwrap();
+	for (name, domain) in
+		[("setup", CommitmentDomain::Setup), ("live", CommitmentDomain::Live)]
+	{
+		let d = &v[name];
+		let commitment = pcr_commitment_v2(domain, &hash, &ids);
+		assert_eq!(Sha384::digest(hex(&d["input"]))[..], commitment[..]);
+		assert_eq!(commitment[..], hex(&d["commitment"]));
+		let pcr = Sha384::digest([[0u8; 48], commitment].concat());
+		assert_eq!(pcr[..], hex(&d["pcr"]));
+	}
+}
+
+#[test]
+fn the_spec_key_table_loads_in_any_json_layout_and_each_malformed_table_is_refused()
+ {
+	let v = &vectors()["key_table"];
+	let load = |case: &Value, table: &str| {
+		let ids: Vec<KeyId> = case["ids"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|id| KeyId::from_text(text(id)).unwrap())
+			.collect();
+		let quorum = QuorumKeyId::try_from(
+			KeyId::from_text(text(&case["quorum_key_id"])).unwrap(),
+		)
+		.unwrap();
+		KeyTable::from_json(table.as_bytes(), &ids, &quorum)
+			.map(|t| (t, quorum))
+	};
+	let entries: Value = serde_json::from_str(text(&v["table"])).unwrap();
+	let reordered: Vec<String> = entries
+		.as_array()
+		.unwrap()
+		.iter()
+		.map(|e| {
+			format!(
+				r#"{{ "type": {}, "key": {}, "id": {{ "type": {}, "id": {} }} }}"#,
+				e["type"], e["key"], e["id"]["type"], e["id"]["id"]
+			)
+		})
+		.collect();
+	for layout in [
+		serde_json::to_string_pretty(&entries).unwrap(),
+		format!("[\n  {}\n]\n", reordered.join(",\n  ")),
+	] {
+		load(v, &layout).unwrap();
+	}
+	let (table, quorum_id) = load(v, text(&v["table"])).unwrap();
+	let p256 = legacy::quorum_key_p256(
+		&quorum_id,
+		table.key(quorum_id.key_id()).unwrap(),
+	)
+	.unwrap();
+	assert_eq!(p256.to_bytes(), hex(&vectors()["p256_key_id"]["public_key"]));
+	let quorum = quorum();
+	let ml_dsa = quorum.quorum_key().id();
+	assert_eq!(
+		&qos_key_set::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
+			.unwrap(),
+		quorum.quorum_key()
+	);
+	let e = &entries[0];
+	for entry in [
+		json!([e["id"], e["key"], e["type"]]),
+		json!({"id": [e["id"]["id"], e["id"]["type"]], "key": e["key"], "type": e["type"]}),
+	] {
+		let mut table = entries.clone();
+		table[0] = entry;
+		assert_eq!(load(v, &table.to_string()).unwrap_err(), Error::KeyTable);
+	}
+	for reject in v["rejects"].as_array().unwrap() {
+		assert!(
+			load(reject, text(&reject["table"])).is_err(),
+			"{}",
+			reject["reason"]
+		);
+	}
+}
+
+#[test]
+fn seed_files_load_only_as_their_own_kind() {
+	for case in vectors()["seed_files"].as_array().unwrap() {
+		let input = text(&case["input"]);
+		let loaded = match text(&case["kind"]) {
+			"ephemeral" => EphemeralSeed::from_file_contents(input).map(|_| ()),
+			_ => QuorumSeed::from_file_contents(input).map(|_| ()),
+		};
+		assert_eq!(
+			loaded.is_ok(),
+			case["accept"].as_bool().unwrap(),
+			"{input:?}"
+		);
+	}
+}
+
+#[test]
+fn strict_decoding_accepts_only_the_deterministic_key_id_record() {
+	for case in vectors()["strict_decoding"].as_array().unwrap() {
+		let input = hex(&case["input"]);
+		let parsed = KeyId::from_cbor(&input);
+		assert_eq!(
+			parsed.is_ok(),
+			case["accept"].as_bool().unwrap(),
+			"{}",
+			case["reason"]
+		);
+		if let Ok(id) = parsed {
+			assert_eq!(id.to_cbor(), input);
+		}
+	}
+}
+
+#[test]
+fn base64url_accepts_only_canonical_text() {
+	for case in vectors()["base64url"].as_array().unwrap() {
+		let decoded = base64url::decode(text(&case["input"])).ok();
+		assert_eq!(
+			decoded,
+			case["bytes"].as_str().map(|b| qos_hex::decode(b).unwrap())
+		);
 	}
 }

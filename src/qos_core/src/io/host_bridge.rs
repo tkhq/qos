@@ -21,16 +21,18 @@ impl HostBridge {
 	/// Create a new `HostBridge` with given `StreamPool` VSOCK connections and target `SocketAddr`.
 	/// NOTE: bridge operation is decided by run calls e.g. `tcp_to_vsock`.
 	///
-	/// # Panics
-	/// This panics in case the pool size + start port is bigger than `u16::MAX`
-	#[must_use]
-	pub fn new(stream_pool: StreamPool, host_addr: SocketAddr) -> Self {
-		// ensure we have ports to spare
-		assert!(
-			stream_pool.len() + usize::from(host_addr.port()) < u16::MAX.into()
-		);
-
-		Self { stream_pool, host_addr }
+	/// # Errors
+	///
+	/// Returns [`IOError::BridgePortOutOfRange`] if the pool size plus the
+	/// start port is not below `u16::MAX`.
+	pub fn new(
+		stream_pool: StreamPool,
+		host_addr: SocketAddr,
+	) -> Result<Self, IOError> {
+		if !bridge_ports_fit(stream_pool.len(), host_addr.port()) {
+			return Err(IOError::BridgePortOutOfRange);
+		}
+		Ok(Self { stream_pool, host_addr })
 	}
 
 	/// Create a TCP to VSOCK bridge using the provided `StreamPool` and `SocketAddr` from constructor.
@@ -47,7 +49,7 @@ impl HostBridge {
 				println!("tcp to vsock bridge listening on {host_addr}");
 				tasks.push(tokio::spawn(tcp_to_vsock(stream, host_addr)));
 				// bump port by 1 for next listener
-				host_addr.set_port(host_addr.port() + 1);
+				host_addr.set_port(host_addr.port().saturating_add(1));
 			}
 
 			await_all(tasks).await;
@@ -82,12 +84,18 @@ impl HostBridge {
 				);
 				tasks.push(tokio::spawn(vsock_to_tcp(listener, host_addr)));
 				// bump port by 1 for next listener
-				host_addr.set_port(host_addr.port() + 1);
+				host_addr.set_port(host_addr.port().saturating_add(1));
 			}
 
 			await_all(tasks).await;
 		});
 	}
+}
+
+/// Whether a bridge of `pool_len` streams from `port` has its ports below
+/// `u16::MAX`.
+pub(crate) fn bridge_ports_fit(pool_len: usize, port: u16) -> bool {
+	pool_len.saturating_add(usize::from(port)) < usize::from(u16::MAX)
 }
 
 async fn await_all(tasks: Vec<JoinHandle<Result<(), IOError>>>) {

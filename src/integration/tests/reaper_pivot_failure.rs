@@ -8,7 +8,7 @@ use qos_core::{
 	handles::Handles,
 	io::SocketAddress,
 	protocol::services::boot::{BridgeConfig, ManifestEnvelope},
-	reaper::Reaper,
+	reaper::{PivotError, Reaper},
 };
 use qos_nsm::mock::MockNsm;
 use qos_test_primitives::PathWrapper;
@@ -21,7 +21,7 @@ async fn execute_booted(
 	dir: &str,
 	pivot_path: String,
 	manifest_envelope: &ManifestEnvelope,
-) {
+) -> Result<(), PivotError> {
 	drop(std::fs::remove_dir_all(dir));
 	std::fs::create_dir_all(dir).unwrap();
 	let _dir = PathWrapper::from(dir);
@@ -40,7 +40,7 @@ async fn execute_booted(
 		Reaper::execute(&handles, Box::new(MockNsm::new()), socket, None),
 	)
 	.await
-	.expect("the reaper did not shut down");
+	.expect("the reaper did not shut down")
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -50,8 +50,13 @@ async fn reaper_shuts_down_when_the_pivot_cannot_spawn() {
 	let pivot_dir = "/tmp/reaper_pivot_spawn_failure_pivot";
 	std::fs::create_dir_all(pivot_dir).unwrap();
 	let _pivot_dir = PathWrapper::from(pivot_dir);
-	execute_booted(dir, pivot_dir.to_string(), &ManifestEnvelope::default())
-		.await;
+	let result = execute_booted(
+		dir,
+		pivot_dir.to_string(),
+		&ManifestEnvelope::default(),
+	)
+	.await;
+	assert!(matches!(result, Err(PivotError::Spawn(_))), "{result:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -62,10 +67,17 @@ async fn reaper_shuts_down_when_a_bridge_cannot_start() {
 
 	// The pivot loops forever, so the reaper returns only if it never
 	// starts it.
-	execute_booted(
+	let result = execute_booted(
 		"/tmp/reaper_bridge_failure",
 		PIVOT_LOOP_PATH.to_string(),
 		&manifest_envelope,
 	)
 	.await;
+	assert!(
+		matches!(
+			result,
+			Err(PivotError::Bridge(_) | PivotError::EgressNotSupported)
+		),
+		"{result:?}"
+	);
 }

@@ -1,5 +1,5 @@
 //! Provisioning of a v3 manifest whose `share_post_transport` is
-//! `QOS-HPKE-ML-KEM-1024-EPH-ML-DSA-87`: each share holder fetches a one-time
+//! `hpkeMlKem1024EphMlDsa87`: each share holder fetches a one-time
 //! target through `qos_host` and posts their share to it, signed by their
 //! share-set key.
 
@@ -16,7 +16,7 @@ use qos_core::protocol::{
 		ManifestEnvelopeV3, RestartPolicy, Transport, VersionedManifestEnvelope,
 	},
 };
-use qos_key_set::{legacy::AnyKeyId, role::Quorum};
+use qos_key_set::{base64url, legacy::AnyKeyId, role::Quorum};
 use qos_nsm::{
 	mock::{MockClock, MockNsm},
 	types::NsmResponse,
@@ -25,7 +25,8 @@ use zeroize::Zeroizing;
 
 const QUORUM_SEED: [u8; 32] = [9; 32];
 const PIVOT: &[u8] = b"share post pivot";
-const SHARE_TARGET_LIFETIME_MS: u64 = 15 * 60 * 1000;
+const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
+const MAX_OPEN_TARGETS: u8 = 32;
 
 /// A legacy P-256 share holder and two ML-DSA-87 share holders.
 fn holders() -> Vec<ShareHolder> {
@@ -48,8 +49,8 @@ fn envelope(
 		PIVOT,
 		RestartPolicy::Never,
 		holders.iter().map(ShareHolder::id).collect(),
-		Transport::MlKem1024,
-		Transport::MlKem1024,
+		Transport::MlKem1024 {},
+		Transport::MlKem1024 {},
 	);
 	approve(manifest, QUORUM_SEED)
 }
@@ -76,6 +77,14 @@ impl Deref for Enclave {
 
 impl Enclave {
 	async fn boot(name: &str, quorum_key: AnyKeyId<Quorum>) -> Self {
+		Self::boot_with(name, quorum_key, holders()).await
+	}
+
+	async fn boot_with(
+		name: &str,
+		quorum_key: AnyKeyId<Quorum>,
+		holders: Vec<ShareHolder>,
+	) -> Self {
 		let nsm = MockNsm::new();
 		let clock = nsm.clock();
 		let host = HostedEnclave::start_in_fresh_dir(
@@ -84,7 +93,6 @@ impl Enclave {
 		)
 		.await;
 
-		let holders = holders();
 		let envelope = envelope(quorum_key, &holders);
 		let enclave = Self {
 			host,
@@ -195,9 +203,7 @@ async fn ml_kem_share_posts_provision_the_quorum_key_at_the_threshold() {
 #[tokio::test(flavor = "multi_thread")]
 async fn ml_kem_share_posts_are_refused() {
 	type Case = fn(&Enclave) -> ProtocolMsg;
-	let waiting = ProtocolPhase::WaitingForQuorumShards;
-	let unrecoverable = ProtocolPhase::UnrecoverableError;
-	let cases: [(&str, Case, ProtocolError, ProtocolPhase); 7] = [
+	let cases: [(&str, Case, ProtocolError); 7] = [
 		(
 			"unknown-member",
 			|enclave| {
@@ -209,7 +215,6 @@ async fn ml_kem_share_posts_are_refused() {
 				})
 			},
 			ProtocolError::NotShareSetMember,
-			waiting,
 		),
 		(
 			"unsigned",
@@ -222,7 +227,6 @@ async fn ml_kem_share_posts_are_refused() {
 				})
 			},
 			ProtocolError::ShareHolderUnauthenticated,
-			waiting,
 		),
 		(
 			"wrong-target",
@@ -239,7 +243,6 @@ async fn ml_kem_share_posts_are_refused() {
 				)
 			},
 			ProtocolError::DecryptionFailed,
-			waiting,
 		),
 		(
 			"reused-target",
@@ -250,7 +253,6 @@ async fn ml_kem_share_posts_are_refused() {
 				enclave.post(1, &encrypted)
 			},
 			ProtocolError::NoShareTarget,
-			waiting,
 		),
 		(
 			"wrong-share",
@@ -261,7 +263,6 @@ async fn ml_kem_share_posts_are_refused() {
 				enclave.post_share(1, &shares[1])
 			},
 			ProtocolError::ReconstructionErrorIncorrectPubKey,
-			unrecoverable,
 		),
 		(
 			"other-quorum-key",
@@ -271,7 +272,6 @@ async fn ml_kem_share_posts_are_refused() {
 				enclave.post_share(1, &shares[1])
 			},
 			ProtocolError::ReconstructionErrorIncorrectPubKey,
-			unrecoverable,
 		),
 		(
 			"p256-transport",
@@ -289,135 +289,128 @@ async fn ml_kem_share_posts_are_refused() {
 				})
 			},
 			ProtocolError::ShareTransportNotP256,
-			waiting,
 		),
 	];
 
-	for (name, case, error, phase) in cases {
+	for (name, case, error) in cases {
 		let enclave = Enclave::boot(name, ml_dsa_quorum_key_id()).await;
 		assert_eq!(
 			case(&enclave),
 			ProtocolMsg::ProtocolErrorResponse(error),
 			"{name}"
 		);
-		assert_eq!(enclave.phase(), phase, "{name}");
+		assert_eq!(
+			enclave.phase(),
+			ProtocolPhase::UnrecoverableError,
+			"{name}"
+		);
 		assert!(!enclave.quorum_file.exists(), "{name}");
-		if phase == waiting {
-			let _ = enclave.encrypt_to_target_of(0, &shares(QUORUM_SEED)[0]);
-		}
 	}
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn unauthenticated_share_posts_leave_the_target_open() {
+async fn forged_share_posts_are_refused() {
 	for (name, holder) in [("p256-holder", 0), ("ml-dsa-87-holder", 1)] {
-		let enclave = Enclave::boot(
-			&format!("unauthenticated-{name}"),
-			ml_dsa_quorum_key_id(),
-		)
-		.await;
-		let shares = shares(QUORUM_SEED);
-		let encrypted = enclave.encrypt_to_target_of(holder, &shares[holder]);
-		let unauthenticated = ProtocolMsg::ProtocolErrorResponse(
-			ProtocolError::ShareHolderUnauthenticated,
-		);
-
-		let ProtocolMsg::SharePostAuthRequest {
-			member,
-			envelope,
-			member_key,
-			signature,
-		} = enclave.holders[holder].post(&enclave.manifest_hash, &encrypted)
-		else {
-			panic!("unexpected share post request");
-		};
-		let (other_key, other_signature) = enclave.holders[2].sign("other");
-		let forged = [
-			(other_key.clone(), signature.clone()),
-			(member_key.clone(), other_signature),
-			(member_key.clone(), String::new()),
-		];
-		for (member_key, signature) in forged {
+		for forgery in 0..4 {
+			let name = format!("forged-{name}-{forgery}");
+			let enclave = Enclave::boot(&name, ml_dsa_quorum_key_id()).await;
+			let shares = shares(QUORUM_SEED);
+			let encrypted =
+				enclave.encrypt_to_target_of(holder, &shares[holder]);
+			let ProtocolMsg::SharePostAuthRequest {
+				member,
+				envelope,
+				member_key,
+				signature,
+			} = enclave.holders[holder].post(&enclave.manifest_hash, &encrypted)
+			else {
+				panic!("unexpected share post request");
+			};
+			let (other_key, other_signature) = enclave.holders[2].sign("other");
+			let (member_key, signature) = match forgery {
+				0 => (other_key, signature),
+				1 => (member_key, other_signature),
+				2 => (member_key, String::new()),
+				_ => {
+					let ProtocolMsg::SharePostAuthRequest {
+						signature: other_post,
+						..
+					} = enclave.holders[holder].post(
+						&enclave.manifest_hash,
+						&enclave.encrypt_to_target_of(holder, &shares[2]),
+					)
+					else {
+						panic!("unexpected share post request");
+					};
+					(member_key, other_post)
+				}
+			};
 			assert_eq!(
 				enclave.send(&ProtocolMsg::SharePostAuthRequest {
-					member: member.clone(),
-					envelope: envelope.clone(),
+					member,
+					envelope,
 					member_key,
 					signature,
 				}),
-				unauthenticated,
+				ProtocolMsg::ProtocolErrorResponse(
+					ProtocolError::ShareHolderUnauthenticated
+				),
 				"{name}"
 			);
+			assert_eq!(
+				enclave.phase(),
+				ProtocolPhase::UnrecoverableError,
+				"{name}"
+			);
+			assert!(!enclave.quorum_file.exists(), "{name}");
 		}
-		let resigned = enclave.holders[holder].post(
-			&enclave.manifest_hash,
-			&enclave.encrypt_to_target_of(holder, &shares[2]),
-		);
-		let ProtocolMsg::SharePostAuthRequest { signature: other_post, .. } =
-			resigned
-		else {
-			panic!("unexpected share post request");
-		};
-		assert_eq!(
-			enclave.send(&ProtocolMsg::SharePostAuthRequest {
-				member: member.clone(),
-				envelope: envelope.clone(),
-				member_key: member_key.clone(),
-				signature: other_post,
-			}),
-			unauthenticated,
-			"{name}"
-		);
-		assert_eq!(
-			enclave.phase(),
-			ProtocolPhase::WaitingForQuorumShards,
-			"{name}"
-		);
-		assert_eq!(
-			target(enclave.target_of(holder)),
-			encrypted.target.to_json(),
-			"{name}"
-		);
-
-		assert_eq!(
-			enclave.post(holder, &encrypted),
-			ProtocolMsg::ProvisionResponse { reconstructed: false },
-			"{name}"
-		);
 	}
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_expired_target_is_refused_and_replaced() {
+async fn an_expired_target_is_replaced_and_a_post_to_it_is_refused() {
 	let enclave = Enclave::boot("expiry", ml_dsa_quorum_key_id()).await;
 	let shares = shares(QUORUM_SEED);
 	let first = target(enclave.target_of(1));
+	let unused = target(enclave.target_of(2));
 
-	enclave.clock.advance(SHARE_TARGET_LIFETIME_MS - 1);
+	enclave.clock.advance(TARGET_LIFETIME_MS - 1);
 	assert_eq!(target(enclave.target_of(1)), first);
+	assert_eq!(target(enclave.target_of(2)), unused);
 	let encrypted = enclave.encrypt_to_target_of(1, &shares[1]);
-	assert_eq!(encrypted.target.to_json(), first);
+	assert_eq!(base64url::encode(&encrypted.target.to_cbor()), first);
 
 	enclave.clock.advance(1);
-	assert_eq!(
-		enclave.post(1, &encrypted),
-		ProtocolMsg::ProtocolErrorResponse(ProtocolError::ShareTargetExpired)
-	);
-	assert_eq!(enclave.phase(), ProtocolPhase::WaitingForQuorumShards);
-
-	let reissued = enclave.encrypt_to_target_of(1, &shares[1]);
-	assert_ne!(reissued.target.to_json(), first);
-	assert_eq!(
-		enclave.post(1, &reissued),
-		ProtocolMsg::ProvisionResponse { reconstructed: false }
-	);
-
-	let unused = target(enclave.target_of(2));
-	enclave.clock.advance(SHARE_TARGET_LIFETIME_MS);
 	assert_ne!(target(enclave.target_of(2)), unused);
 	assert_eq!(
-		enclave.post_share(2, &shares[2]),
-		ProtocolMsg::ProvisionResponse { reconstructed: true }
+		enclave.post(1, &encrypted),
+		ProtocolMsg::ProtocolErrorResponse(ProtocolError::NoShareTarget)
 	);
-	assert_eq!(enclave.phase(), ProtocolPhase::QuorumKeyProvisioned);
+	assert_eq!(enclave.phase(), ProtocolPhase::UnrecoverableError);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_target_past_the_bound_evicts_the_oldest_open_target() {
+	let mut holders = holders();
+	holders.extend(
+		(2..MAX_OPEN_TARGETS).map(|_| {
+			ShareHolder::P256(qos_p256::P256Pair::generate().unwrap())
+		}),
+	);
+	let enclave =
+		Enclave::boot_with("eviction", ml_dsa_quorum_key_id(), holders).await;
+	let shares = shares(QUORUM_SEED);
+	let oldest = enclave.encrypt_to_target_of(0, &shares[0]);
+	let second = target(enclave.target_of(1));
+	for holder in 2..usize::from(MAX_OPEN_TARGETS) {
+		target(enclave.target_of(holder));
+	}
+
+	target(enclave.target_of(usize::from(MAX_OPEN_TARGETS)));
+	assert_eq!(target(enclave.target_of(1)), second);
+	assert_eq!(
+		enclave.post(0, &oldest),
+		ProtocolMsg::ProtocolErrorResponse(ProtocolError::NoShareTarget)
+	);
+	assert_eq!(enclave.phase(), ProtocolPhase::UnrecoverableError);
 }

@@ -11,11 +11,7 @@ fn parse(
 ) -> Result<(), Error> {
 	let body = contents.strip_prefix(prefix).ok_or(Error::SeedFile)?;
 	let hex = body.strip_suffix('\n').unwrap_or(body);
-	if hex.len() != 64
-		|| !hex
-			.bytes()
-			.all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-	{
+	if !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
 		return Err(Error::SeedFile);
 	}
 	qos_hex::decode_to_buf(hex, out).map_err(|_| Error::SeedFile)

@@ -22,10 +22,7 @@ fn spec_derivation_vectors_reproduce() {
 			label.as_bytes(),
 			output["label"].as_str().unwrap().as_bytes()
 		);
-		assert_eq!(
-			derive(&seed, label).unwrap().to_vec(),
-			hex(&output["output"])
-		);
+		assert_eq!(derive(&seed, label).to_vec(), hex(&output["output"]));
 	}
 }
 
