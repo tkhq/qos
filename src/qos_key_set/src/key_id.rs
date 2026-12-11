@@ -98,9 +98,9 @@ typed_key_id!(
 	Suite::MlDsa87
 );
 typed_key_id!(
-	/// The id of a one-time encryption target key: `ml-kem-1024`.
+	/// The id of a one-time encryption target key: `ml-kem-1024-p384`.
 	KemKeyId,
-	Suite::MlKem1024Hpke
+	Suite::MlKem1024P384Hpke
 );
 typed_key_id!(
 	/// The id of a legacy `qos_p256` public key: `p256`.

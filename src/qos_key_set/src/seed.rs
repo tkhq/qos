@@ -62,8 +62,7 @@ macro_rules! seed_type {
 }
 
 seed_type!(
-	/// The quorum seed. Its file is unchanged from `qos_p256`: 64 hex
-	/// characters with no prefix.
+	/// The quorum seed, in the unchanged `qos_p256` quorum key file format.
 	QuorumSeed,
 	/// Parse quorum key file contents as `qos_p256` does: 64 hex characters
 	/// of either case, with an optional `0x` prefix and surrounding

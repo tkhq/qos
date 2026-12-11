@@ -3,8 +3,9 @@ use crate::{
 	alg::{KeySuite, Suite},
 	base64url,
 	cbor::{self, Value},
-	hpke::is_valid_encapsulation_key,
+	hpke::is_valid_public_key,
 };
+use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 
@@ -31,9 +32,10 @@ impl CoseKey {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record that
 	/// is not a key record, [`Error::PublicKey`] for a `COSE_Key` with another
-	/// parameter, `kty` or `alg`, a wrong `pub` length or an ML-KEM-1024 key
-	/// that fails the FIPS 203 check, and [`Error::KeyId`] if the key does
-	/// not hash to `pinned`.
+	/// parameter, `kty` or `alg`, a wrong `pub` length or an
+	/// ML-KEM-1024+P-384 key whose ML-KEM half fails the FIPS 203 check or
+	/// whose P-384 half is not an uncompressed point on the curve, and
+	/// [`Error::KeyId`] if the key does not hash to `pinned`.
 	pub fn parse(record: &[u8], pinned: &KeyId) -> Result<Self, Error> {
 		let key = Self::from_value(&cbor::decode(record)?)?;
 		if key.key_id() != *pinned {
@@ -53,8 +55,8 @@ impl CoseKey {
 		let public_key = public_key.as_bytes().ok_or(Error::PublicKey)?;
 		if *kty != Value::Uint(KTY_AKP)
 			|| public_key.len() != suite.public_key_len()
-			|| (suite == KeySuite::MlKem1024Hpke
-				&& !is_valid_encapsulation_key(public_key))
+			|| (suite == KeySuite::MlKem1024P384Hpke
+				&& !is_valid_public_key(public_key))
 		{
 			return Err(Error::PublicKey);
 		}
@@ -158,7 +160,7 @@ impl KeyId {
 	}
 
 	/// The key id record in deterministic CBOR: 41 bytes for ML-DSA-87, 44
-	/// for ML-KEM-1024 HPKE and legacy P-256.
+	/// for ML-KEM-1024+P-384 HPKE and legacy P-256.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
 		self.value().encode()
@@ -170,8 +172,9 @@ impl KeyId {
 	///
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
-	/// not a key id record, and [`Error::KeyId`] for a type and `alg` pair
-	/// that is not registered or a digest that is not 32 bytes.
+	/// not a record of a registered type or a key id record with other
+	/// fields, and [`Error::KeyId`] for a record of another type, a type and
+	/// `alg` pair that is not registered or a digest that is not 32 bytes.
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		Self::from_value(&cbor::decode(bytes)?)
 	}
@@ -195,16 +198,14 @@ impl KeyId {
 	pub fn from_text(text: &str) -> Result<Self, Error> {
 		let (name, digest) = text.split_once(':').ok_or(Error::KeyId)?;
 		let suite = Suite::from_text_name(name).ok_or(Error::KeyId)?;
-		Self::from_digest_text(suite, digest)
-	}
-
-	/// The key id of `suite` whose digest is the base64url `digest`.
-	fn from_digest_text(suite: Suite, digest: &str) -> Result<Self, Error> {
-		let digest = base64url::decode(digest)
+		let mut buf = [0u8; 32];
+		let decoded_len = Base64UrlUnpadded::decode(digest, &mut buf)
 			.map_err(|_| Error::KeyId)?
-			.try_into()
-			.map_err(|_| Error::KeyId)?;
-		Ok(Self { suite, digest })
+			.len();
+		if decoded_len != buf.len() {
+			return Err(Error::KeyId);
+		}
+		Ok(Self { suite, digest: buf })
 	}
 }
 

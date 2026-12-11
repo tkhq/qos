@@ -1,15 +1,7 @@
 //! HKDF-SHA512 derivation.
 
+use super::{hex, vectors};
 use crate::derive::{Label, derive};
-use serde_json::Value;
-
-fn vectors() -> Value {
-	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
-}
-
-fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
-}
 
 #[test]
 fn spec_derivation_vectors_reproduce() {

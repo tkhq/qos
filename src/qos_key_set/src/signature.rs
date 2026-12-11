@@ -17,31 +17,17 @@ const TYP: &str = "application/qos-sig";
 /// names the scheme; ML-DSA-87 is the only one today.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
-	protected: Vec<u8>,
+	kid: [u8; 32],
 	signature: Box<[u8; SIGNATURE_LEN]>,
 }
 
-fn protected(kid: &KeyId) -> Vec<u8> {
+fn protected_header(kid: &[u8; 32]) -> Vec<u8> {
 	Value::Map(vec![
-		(Value::Uint(1), Value::int(kid.suite().alg())),
-		(Value::Uint(4), Value::Bytes(kid.digest())),
+		(Value::Uint(1), Value::int(Suite::MlDsa87.alg())),
+		(Value::Uint(4), Value::Bytes(kid)),
 		(Value::Uint(16), Value::Text(TYP)),
 	])
 	.encode()
-}
-
-/// Check that `protected` is the strict `Header` of an ML-DSA-87
-/// signature: exactly `alg`, `kid` and `typ`.
-fn check_protected(protected: &[u8]) -> Result<(), Error> {
-	let header = cbor::decode(protected).map_err(|_| Error::Signature)?;
-	let [alg, kid, typ] = header.fields([1, 4, 16]).ok_or(Error::Signature)?;
-	if alg.as_int().and_then(Suite::from_alg) != Some(Suite::MlDsa87)
-		|| kid.as_byte_array::<32>().is_none()
-		|| *typ != Value::Text(TYP)
-	{
-		return Err(Error::Signature);
-	}
-	Ok(())
 }
 
 fn sig_structure(
@@ -68,10 +54,13 @@ impl Signature {
 		ctx: SignContext<R>,
 		msg: &[u8],
 	) -> Result<Self, Error> {
-		let protected = protected(kid);
-		let signature =
-			key.sign(&sig_structure(&protected, ctx.label(), msg))?;
-		Ok(Self { protected, signature })
+		let kid = *kid.digest();
+		let signature = key.sign(&sig_structure(
+			&protected_header(&kid),
+			ctx.label(),
+			msg,
+		))?;
+		Ok(Self { kid, signature })
 	}
 
 	pub(crate) fn verify<R: SigningRole>(
@@ -81,24 +70,27 @@ impl Signature {
 		ctx: SignContext<R>,
 		msg: &[u8],
 	) -> Result<(), Error> {
-		let expected = protected(kid);
-		if self.protected != expected {
+		if *kid.digest() != self.kid {
 			return Err(Error::Signature);
 		}
 		ml_dsa::verify(
 			key,
-			&sig_structure(&expected, ctx.label(), msg),
+			&sig_structure(&self.protected_header(), ctx.label(), msg),
 			&self.signature[..],
 		)
 	}
 
-	pub(crate) fn value(&self) -> Value<'_> {
+	pub(crate) fn protected_header(&self) -> Vec<u8> {
+		protected_header(&self.kid)
+	}
+
+	pub(crate) fn value<'a>(&'a self, protected: &'a [u8]) -> Value<'a> {
 		Value::record(
 			ObjectType::Signature,
 			[Value::Tag(
 				TAG_COSE_SIGN1,
 				Box::new(Value::Array(vec![
-					Value::Bytes(&self.protected),
+					Value::Bytes(protected),
 					Value::Map(Vec::new()),
 					Value::Null,
 					Value::Bytes(&self.signature[..]),
@@ -118,20 +110,22 @@ impl Signature {
 			return Err(Error::Signature);
 		}
 		let protected = protected.as_bytes().ok_or(Error::Signature)?;
-		check_protected(protected)?;
+		let header = cbor::decode(protected).map_err(|_| Error::Signature)?;
+		let [_, kid, _] = header.fields([1, 4, 16]).ok_or(Error::Signature)?;
+		let kid = kid.as_byte_array().ok_or(Error::Signature)?;
+		if protected != protected_header(&kid) {
+			return Err(Error::Signature);
+		}
 		let signature = signature
 			.as_byte_array::<SIGNATURE_LEN>()
 			.ok_or(Error::Signature)?;
-		Ok(Self {
-			protected: protected.to_vec(),
-			signature: Box::new(signature),
-		})
+		Ok(Self { kid, signature: Box::new(signature) })
 	}
 
 	/// The signature record in deterministic CBOR.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
-		self.value().encode()
+		self.value(&self.protected_header()).encode()
 	}
 
 	/// Parse a signature record.

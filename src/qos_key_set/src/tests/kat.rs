@@ -1,22 +1,21 @@
-//! Known-answer vectors from NIST ACVP and Wycheproof.
+//! Known-answer vectors from NIST ACVP, Wycheproof and draft-ietf-hpke-pq.
 
+use super::hex;
 use crate::{
 	CoseKey, Error, KeyId,
-	hpke::DecapsulationKey,
+	hpke::{self, DecapsulationKey},
 	ml_dsa::{self, SigningKey},
 };
+use ::hpke::rand_core::{TryCryptoRng, TryRng};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::convert::Infallible;
 
 fn kat(name: &str) -> Vec<Value> {
 	let all: Value =
 		serde_json::from_str(include_str!("../../tests/vectors/kat.json"))
 			.unwrap();
 	all[name]["tests"].as_array().unwrap().clone()
-}
-
-fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
 fn ml_dsa_key(public_key: &[u8]) -> CoseKey {
@@ -69,50 +68,60 @@ fn ml_dsa_87_verify_accepts_exactly_the_valid_wycheproof_signatures() {
 	}
 }
 
+/// From <https://github.com/hpkewg/hpke-pq/blob/11b5b9541e9976fc9ce25902011d20dacc089066/test-vectors.json>.
 #[test]
-fn acvp_ml_kem_1024_seeds_give_their_encapsulation_keys() {
-	for test in kat("ml_kem_1024_keygen") {
-		let seed = [hex(&test["d"]), hex(&test["z"])].concat();
-		let key = DecapsulationKey::from_bytes(&seed).unwrap();
+fn hpke_matches_the_draft_ietf_hpke_pq_vector() {
+	for test in kat("hpke_mlkem1024_p384") {
+		let key = DecapsulationKey::from_bytes(&hex(&test["skRm"])).unwrap();
+		let public_key = hex(&test["pkRm"]);
+		assert_eq!(key.public_key().public_key(), public_key);
+		let mut rng = FixedRng(hex(&test["ikmE"]).into_iter());
+		let (enc, ciphertext) = hpke::seal_with_rng(
+			&public_key,
+			&hex(&test["info"]),
+			&hex(&test["aad"]),
+			&hex(&test["pt"]),
+			&mut rng,
+		)
+		.unwrap();
+		assert_eq!(rng.0.len(), 0);
+		assert_eq!(enc[..], hex(&test["enc"]));
+		assert_eq!(ciphertext, hex(&test["ct"]));
 		assert_eq!(
-			key.public_key().public_key(),
-			hex(&test["ek"]),
-			"tcId {}",
-			test["tcId"]
+			key.decapsulate(&enc).unwrap().as_slice(),
+			hex(&test["shared_secret"])
+		);
+		assert_eq!(
+			key.open(
+				&enc,
+				&hex(&test["info"]),
+				&hex(&test["aad"]),
+				&ciphertext
+			)
+			.unwrap()
+			.as_slice(),
+			hex(&test["pt"])
 		);
 	}
 }
 
-#[test]
-fn ml_kem_1024_decapsulation_matches_wycheproof() {
-	for test in kat("ml_kem_1024") {
-		let shared_secret = DecapsulationKey::from_bytes(&hex(&test["seed"]))
-			.and_then(|key| {
-				if test["valid"].as_bool().unwrap() {
-					assert_eq!(
-						key.public_key().public_key(),
-						hex(&test["ek"]),
-						"tcId {}",
-						test["tcId"]
-					);
-				}
-				key.decapsulate(&hex(&test["c"]))
-			});
-		if test["valid"].as_bool().unwrap() {
-			assert_eq!(
-				shared_secret.unwrap().as_slice(),
-				hex(&test["K"]),
-				"tcId {} {}",
-				test["tcId"],
-				test["comment"]
-			);
-		} else {
-			assert!(
-				shared_secret.is_err(),
-				"tcId {} {}",
-				test["tcId"],
-				test["comment"]
-			);
-		}
+struct FixedRng(std::vec::IntoIter<u8>);
+
+impl TryRng for FixedRng {
+	type Error = Infallible;
+
+	fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+		unimplemented!()
+	}
+
+	fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+		unimplemented!()
+	}
+
+	fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Infallible> {
+		dst.fill_with(|| self.0.next().unwrap());
+		Ok(())
 	}
 }
+
+impl TryCryptoRng for FixedRng {}

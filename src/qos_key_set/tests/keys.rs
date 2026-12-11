@@ -38,10 +38,6 @@ fn ephemeral() -> EphemeralKeys {
 	ephemeral_from(SEED_HEX)
 }
 
-fn other_ephemeral() -> EphemeralKeys {
-	ephemeral_from(&"01".repeat(32))
-}
-
 fn operator(byte: u8) -> OperatorKeys {
 	let hex = qos_hex::encode(&[byte; 32]);
 	OperatorKeys::from_seed(
@@ -122,7 +118,11 @@ fn a_target_opens_one_envelope_from_a_sender_that_checked_it() {
 		target.verify(ephemeral().auth_key(), SHARE_POST, &binding).unwrap();
 	assert_eq!(
 		target
-			.verify(other_ephemeral().auth_key(), SHARE_POST, &binding)
+			.verify(
+				ephemeral_from(&"01".repeat(32)).auth_key(),
+				SHARE_POST,
+				&binding
+			)
 			.unwrap_err(),
 		Error::Signature
 	);
@@ -153,11 +153,13 @@ fn an_envelope_with_any_changed_byte_does_not_open() {
 fn envelope_parsing_rejects_other_labels_alg_and_lengths() {
 	let (_, key) = verified_target(SHARE_POST);
 	let bytes = key.encrypt(b"").unwrap().to_cbor();
-	assert_eq!(bytes.len(), 4 + 6 + 2 + 32 + 4 + 1568 + 2 + 16);
+	assert_eq!(bytes.len(), 4 + 6 + 2 + 32 + 4 + 1665 + 2 + 16);
 	let mut wrong_type = bytes.clone();
 	wrong_type[2] = 0x09;
 	let mut other_alg = bytes.clone();
-	other_alg[8] = 0x01;
+	other_alg[8] = 0x02;
+	let mut retired_alg = bytes.clone();
+	retired_alg[8] = 0x00;
 	let mut short_kid = bytes.clone();
 	short_kid[11] = 0x1f;
 	let mut short_ciphertext = bytes[..bytes.len() - 1].to_vec();
@@ -165,6 +167,7 @@ fn envelope_parsing_rejects_other_labels_alg_and_lengths() {
 	for (bad, error) in [
 		(wrong_type, Error::Schema),
 		(other_alg, Error::Envelope),
+		(retired_alg, Error::Envelope),
 		(short_kid, Error::Cbor),
 		(short_ciphertext, Error::Envelope),
 		([&bytes[..], &[0]].concat(), Error::Cbor),
@@ -197,7 +200,7 @@ fn pinned_keys_load_only_against_their_own_id_and_suite() {
 	let as_operator = OperatorKeyId::from_cbor(&id.to_cbor()).unwrap();
 	assert_eq!(operator_key(&as_operator, &record).unwrap().to_cbor(), record);
 	let digest = id.to_string().split_once(':').unwrap().1.to_owned();
-	let kem = format!("ml-kem-1024:{digest}");
+	let kem = format!("ml-kem-1024-p384:{digest}");
 	assert_eq!(kem.parse::<QuorumKeyId>(), Err(Error::KeyId));
 	assert_eq!(kem.parse::<EphemeralKeyId>(), Err(Error::KeyId));
 	assert!(kem.parse::<KeyId>().is_ok());
@@ -208,7 +211,7 @@ fn a_signed_target_parses_strictly() {
 	let binding = Sha256::digest(b"manifest").into();
 	let (_, target) = ephemeral().new_target(KEY_FORWARD, &binding).unwrap();
 	let bytes = target.to_cbor();
-	assert_eq!(bytes.len(), 6353);
+	assert_eq!(bytes.len(), 6450);
 	let parsed = SignedTarget::from_cbor(&bytes).unwrap();
 	assert_eq!(parsed, target);
 	parsed.verify(ephemeral().auth_key(), KEY_FORWARD, &binding).unwrap();

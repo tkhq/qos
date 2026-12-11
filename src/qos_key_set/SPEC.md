@@ -9,7 +9,7 @@ A QOS Key Set has two algorithms and four kinds of key:
 1. **Quorum Key** - ML-DSA-87 signing key, derived from the quorum seed
 2. **Ephemeral Auth Key** - ML-DSA-87 signing key, derived from the ephemeral seed of one boot
 3. **Operator Auth Key** - ML-DSA-87 signing key, derived from an operator seed
-4. **One-Time Encryption Target** - ML-KEM-1024 key from fresh randomness, used for one message
+4. **One-Time Encryption Target** - ML-KEM-1024+P-384 key from fresh randomness, used for one message
 
 - A key either signs or receives encrypted data, never both.
 - There is no long-lived encryption key. A sender encrypts only to a one-time target that an ephemeral auth key signed (section 5).
@@ -114,7 +114,7 @@ A public key has one byte form. A key id names that form. Manifests, attestation
 | Algorithm | `alg` | Text name | Public key size |
 |---|---|---|---|
 | ML-DSA-87 | `-50` | `ml-dsa-87` | 2592 bytes |
-| ML-KEM-1024 HPKE | `-65537` (private use) | `ml-kem-1024` | 1568 bytes |
+| ML-KEM-1024+P-384 HPKE | `-65538` (private use) | `ml-kem-1024-p384` | 1665 bytes |
 | Legacy P-256 (key ids only) | `-65540` (private use) | `p256` | 130 bytes (`qos_p256` encoding, no `COSE_Key`) |
 
 ```text
@@ -133,7 +133,7 @@ PublicKey = {
   0 => 1,                   ; type: TYPE_PUBLIC_KEY
   1 => {
     1 => 7,                 ; kty: AKP
-    3 => -50 / -65537,      ; alg, from the Constants table
+    3 => -50 / -65538,      ; alg, from the Constants table
     -1 => bstr,             ; pub: the public key bytes
   },
 }
@@ -145,7 +145,7 @@ PublicKey = {
 KeyId = ThumbprintKeyId / P256KeyId
 ThumbprintKeyId = {
   0 => 2,                   ; type: TYPE_KEY_ID
-  1 => -50 / -65537,        ; alg
+  1 => -50 / -65538,        ; alg
   2 => bstr .size 32,       ; digest: COSE key thumbprint
 }
 P256KeyId = {
@@ -204,7 +204,8 @@ Process:
   3. Reject unless the COSE_Key has exactly labels 1, 3 and -1, and kty == KTY_AKP
   4. Reject an alg that is not in the Constants table
   5. Reject a pub that is not a byte string of the size for alg
-  6. For ML-KEM-1024, run the FIPS 203 encapsulation key check
+  6. For ML-KEM-1024+P-384, run the FIPS 203 encapsulation key check on the first 1568 bytes and
+     reject unless the last 97 bytes are an uncompressed P-384 point on the curve
   7. Reject if KEY_ID(public_key) != pinned_id
   8. Return public_key
 ```
@@ -306,26 +307,27 @@ Process:
 
 The verifier builds the header and the context record itself. It never takes the algorithm, the key or the context from the received signature.
 
-## 4. ML-KEM-1024 HPKE
+## 4. ML-KEM-1024+P-384 HPKE
 
 ### Purpose
 
-Encryption to a one-time target with ML-KEM-1024 and AES-GCM-256.
+Encryption to a one-time target with ML-KEM-1024+P-384 and AES-GCM-256.
 
 ### Algorithm
 
-[HPKE](https://www.rfc-editor.org/rfc/rfc9180) in base mode:
+[HPKE](https://www.rfc-editor.org/rfc/rfc9180) in base mode only:
 
-- **KEM**: ML-KEM-1024 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)), HPKE KEM id `0x0042`
-- **KDF**: HKDF-SHA256, HPKE KDF id `0x0001`
+- **KEM**: MLKEM1024-P384 ([draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/)), HPKE KEM id `0x0051`: ML-KEM-1024 ([FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)) and P-384 ECDH, combined with SHA3-256
+- **KDF**: HKDF-SHA384, HPKE KDF id `0x0002`
 - **AEAD**: AES-GCM-256, HPKE AEAD id `0x0002`
-- **Encapsulation Size**: 1568 bytes
+- **Private Key**: 32-byte seed
+- **Public Key and Encapsulation Size**: 1665 bytes (1568 bytes of ML-KEM-1024, then a 97-byte uncompressed P-384 point)
 - **Tag Size**: 16 bytes
 
 ### Constants
 
 ```text
-ALG                = -65537     // private use; text name "QOS-HPKE-ML-KEM-1024"
+ALG                = -65538     // private use; text name "QOS-HPKE-MLKEM1024-P384"
 TYPE_ENVELOPE      = 8
 TYPE_ENVELOPE_INFO = 9
 ```
@@ -335,14 +337,14 @@ TYPE_ENVELOPE_INFO = 9
 ```cddl
 Envelope = {
   0 => 8,                   ; type: TYPE_ENVELOPE
-  1 => -65537,              ; alg
+  1 => -65538,              ; alg
   2 => bstr .size 32,       ; kid: digest of the receiver key (section 2)
-  3 => bstr .size 1568,     ; enc: the ML-KEM-1024 ciphertext
+  3 => bstr .size 1665,     ; enc: the encapsulated key
   4 => bstr,                ; ciphertext with 16-byte auth tag
 }
 EnvelopeInfo = {
   0 => 9,                   ; type: TYPE_ENVELOPE_INFO
-  1 => -65537,              ; alg
+  1 => -65538,              ; alg
   2 => bstr .size 32,       ; kid
   3 => Context,             ; section 6
 }
@@ -359,7 +361,7 @@ Input:
   context: context label for encryption
   aad: byte string supplied by the calling protocol
   plaintext: arbitrary-length byte string
-  receiver_public: ML-KEM-1024 public key (1568 bytes)
+  receiver_public: ML-KEM-1024+P-384 public key (1665 bytes)
 
 Output:
   envelope: Envelope
@@ -380,14 +382,14 @@ Input:
   context: context label that the receiver expects
   aad: byte string supplied by the calling protocol
   envelope: CBOR bytes of an Envelope
-  receiver_private: ML-KEM-1024 private key
+  receiver_private: ML-KEM-1024+P-384 private key
 
 Output:
   plaintext: decrypted message
 
 Process:
   1. Decode with the strict decoder. Reject unless type == TYPE_ENVELOPE, the labels are exactly 0 to 4,
-     enc is 1568 bytes and ciphertext is at least 16 bytes
+     enc is 1665 bytes and ciphertext is at least 16 bytes
   2. Reject unless alg == ALG and kid is the digest of the receiver key
   3. info = deterministic CBOR of EnvelopeInfo { ALG, kid, Context { context } }
   4. plaintext = HPKE.OpenBase(enc, receiver_private, info, aad, ciphertext)
@@ -404,7 +406,7 @@ The envelope does not authenticate the sender. A protocol that needs sender auth
 
 ### Purpose
 
-For each message the receiver makes a fresh ML-KEM-1024 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
+For each message the receiver makes a fresh ML-KEM-1024+P-384 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
 
 ### Constants
 
@@ -420,7 +422,7 @@ TYPE_SIGNED_TARGET = 11
 Target = {
   0 => 10,                  ; type: TYPE_TARGET
   1 => Context,             ; the encryption context this target is for (section 6)
-  2 => PublicKey,           ; ML-KEM-1024 public key (section 2)
+  2 => PublicKey,           ; ML-KEM-1024+P-384 public key (section 2)
   3 => bstr .size 32,       ; binding
 }
 SignedTarget = {
@@ -447,11 +449,11 @@ Input:
   auth_private: ML-DSA-87 private key of the ephemeral auth key
 
 Output:
-  one_time_key: ML-KEM-1024 private key, held in memory only
+  one_time_key: ML-KEM-1024+P-384 private key, held in memory only
   signed_target: SignedTarget
 
 Process:
-  1. Generate an ML-KEM-1024 key pair from operating system randomness
+  1. Generate an ML-KEM-1024+P-384 key pair from a 32-byte seed of operating system randomness
   2. target = Target { Context { context }, PublicKey of the public key, binding }
   3. signature = SIGN(TARGET_CONTEXT, deterministic CBOR of target, auth_private)
   4. Return (the private key, SignedTarget { target, signature })
@@ -469,7 +471,7 @@ Input:
   auth_public: ML-DSA-87 ephemeral auth key, already checked against a pinned id
 
 Output:
-  receiver_public: ML-KEM-1024 public key, or error
+  receiver_public: ML-KEM-1024+P-384 public key, or error
 
 Process:
   1. Decode with the strict decoder and check the SignedTarget and Target schemas.
@@ -477,7 +479,7 @@ Process:
   2. VERIFY(TARGET_CONTEXT, those bytes, signature, auth_public)
   3. Reject unless the target's context label == context
   4. Reject unless target.binding == binding
-  5. Parse target.key as an ML-KEM-1024 PublicKey (section 2, steps 2 to 6)
+  5. Parse target.key as an ML-KEM-1024+P-384 PublicKey (section 2, steps 2 to 6)
   6. Return target.key
 ```
 
@@ -574,7 +576,8 @@ A signature carries no context. The signer and the verifier each put the Context
 | Value | Algorithm | Where it appears | Standing |
 |---|---|---|---|
 | `-50` | ML-DSA-87 | `COSE_Key`, `KeyId`, protected header | RFC 9964 |
-| `-65537` | ML-KEM-1024 HPKE (`QOS-HPKE-ML-KEM-1024`) | `COSE_Key`, `KeyId`, Envelope, `EnvelopeInfo` | private use |
+| `-65537` | ML-KEM-1024 HPKE, retired: never valid in this version | none | private use |
+| `-65538` | ML-KEM-1024+P-384 HPKE (`QOS-HPKE-MLKEM1024-P384`) | `COSE_Key`, `KeyId`, Envelope, `EnvelopeInfo` | private use |
 | `-65540` | legacy P-256 | `KeyId` only, never in a COSE structure | private use |
 
 **COSE parameters.** The only COSE labels this specification uses.
@@ -589,7 +592,7 @@ A signature carries no context. The signer and the verifier each put the Context
 | protected header | 16 | `typ` | `application/qos-sig` |
 | CBOR tag | 18 | `COSE_Sign1` | accepted only inside a Signature |
 
-**HPKE suite.** KEM `0x0042` (ML-KEM-1024), KDF `0x0001` (HKDF-SHA256), AEAD `0x0002` (AES-256-GCM).
+**HPKE suite.** KEM `0x0051` (MLKEM1024-P384), KDF `0x0002` (HKDF-SHA384), AEAD `0x0002` (AES-256-GCM).
 
 **Contexts.** The context labels are listed in section 6.
 
@@ -608,7 +611,7 @@ A signature carries no context. The signer and the verifier each put the Context
 
 [`vectors.json`](vectors.json) contains the key scheme vectors and the inputs shared with the [boot protocol](../../docs/post_quantum_boot.md#test-vectors).
 
-Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`), so the bytes repeat. Production signing is hedged. The one-time target key and the ML-KEM-1024 encapsulation also use fixed randomness; a real receiver and sender use fresh randomness.
+Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`), so the bytes repeat. Production signing is hedged. The one-time target key and the ML-KEM-1024+P-384 encapsulation also use fixed randomness; a real receiver and sender use fresh randomness.
 
 `tests/vectors/generate.py` computes every value with OpenSSL 4.1.0 or later, the Python standard library and the Python `cryptography` package, which also verifies each signature. To regenerate the file, run from `tests/vectors`:
 

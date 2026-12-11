@@ -1,5 +1,6 @@
 //! Key scheme vectors from vectors.json.
 
+use super::{hex, vectors};
 use crate::{
 	CoseKey, Envelope, EphemeralKeys, Error, KeyId, QuorumKeyId, QuorumKeys,
 	Signature, SignedTarget, TypedKeyId, base64url,
@@ -11,14 +12,6 @@ use crate::{
 	seed::{EphemeralSeed, QuorumSeed},
 };
 use serde_json::Value;
-
-fn vectors() -> Value {
-	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
-}
-
-fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
-}
 
 fn text(value: &Value) -> &str {
 	value.as_str().unwrap()
@@ -106,9 +99,8 @@ fn signing_keys_from_the_spec_seed_reproduce_their_records_and_ids() {
 #[test]
 fn the_one_time_target_key_reproduces_its_record_and_id() {
 	let v = &vectors()["one_time_target_key"];
-	let key = DecapsulationKey::from_bytes(&hex(&v["fips203_seed"]))
-		.unwrap()
-		.public_key();
+	let key =
+		DecapsulationKey::from_bytes(&hex(&v["seed"])).unwrap().public_key();
 	assert_eq!(key.public_key(), hex(&v["public_key"]));
 	assert_eq!(key.to_cbor(), hex(&v["public_key_record"]));
 	assert_eq!(key.to_cbor()[4..], hex(&v["cose_key"]));
@@ -237,7 +229,7 @@ fn the_spec_signed_target_verifies_only_for_its_context_and_binding() {
 	let v = vectors();
 	let t = &v["signed_target"];
 	let bytes = hex(&t["signed_target"]);
-	assert_eq!(bytes.len(), 6352);
+	assert_eq!(bytes.len(), 6449);
 	let signed = SignedTarget::from_cbor(&bytes).unwrap();
 	assert_eq!(signed.to_cbor(), bytes);
 	assert_eq!(bytes[4..4 + hex(&t["target"]).len()], hex(&t["target"]));
@@ -272,7 +264,7 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 	let info_for = |label: &str| {
 		[
 			&[
-				0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02,
+				0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x01, 0x02,
 				0x58, 0x20,
 			][..],
 			kid,
@@ -294,12 +286,11 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 	let bytes = hex(&e["envelope"]);
 	assert_eq!(Envelope::from_cbor(&bytes).unwrap().to_cbor(), bytes);
 	assert_eq!(bytes[12..44], kid[..]);
-	let enc = &bytes[48..48 + 1568];
-	let ciphertext = &bytes[48 + 1568 + 3..];
-	let key = DecapsulationKey::from_bytes(&hex(
-		&v["one_time_target_key"]["fips203_seed"],
-	))
-	.unwrap();
+	let enc = &bytes[48..48 + 1665];
+	let ciphertext = &bytes[48 + 1665 + 3..];
+	let key =
+		DecapsulationKey::from_bytes(&hex(&v["one_time_target_key"]["seed"]))
+			.unwrap();
 	assert_eq!(
 		key.decapsulate(enc).unwrap().as_slice(),
 		hex(&e["shared_secret"])

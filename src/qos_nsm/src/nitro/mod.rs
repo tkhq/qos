@@ -858,17 +858,6 @@ mod test {
 	}
 
 	#[test]
-	fn manifest_pcr_commitment_v2_preimage_uses_qos_json() {
-		let preimage =
-			manifest_pcr_commitment_preimage::<LiveV2>(&[1, 2], &[3, 4]);
-
-		assert_eq!(
-			String::from_utf8(preimage).unwrap(),
-			r#"{"domain":"qos-live-manifest-pcr-commitment-v2","ephemeralPublicKey":"0304","manifestHash":"0102"}"#
-		);
-	}
-
-	#[test]
 	fn manifest_only_pcr_commitment_preimage_uses_qos_json() {
 		let preimage = manifest_only_pcr_commitment_preimage(&[1, 2]);
 

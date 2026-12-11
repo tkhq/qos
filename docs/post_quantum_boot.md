@@ -1,12 +1,10 @@
 # Boot protocol for post-quantum QOS keys
 
-This document specifies how boot, share posting and key forwarding use the
-[QOS key schemes](../src/qos_key_set/SPEC.md). It describes the protocol for
-the new transports. Existing P-256 boots continue to use the v1 commitments.
+This document specifies how boot, share posting and key forwarding use the [QOS key schemes](../src/qos_key_set/SPEC.md). It describes the protocol for the ML-KEM-1024+P-384 / ML-DSA-87 transports. Existing P-256 boots continue to use the v1 commitments.
 
 ## Manifest keys
 
-A JSON key id uses the typed form `{"type": "mlDsa87KeyId", "id": "<base64url of the digest>"}`. The node type names the suite, one of `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a bare string where a key id node belongs.
+A JSON key id uses the typed form `{"type": "mlDsa87KeyId", "id": "<base64url of the digest>"}`. The node type names the suite, one of `mlDsa87KeyId`, `mlKem1024P384KeyId` or `p256KeyId`. A parser rejects a bare string where a key id node belongs.
 
 ### Key table
 
@@ -76,10 +74,7 @@ The JSON types for entries and key ids form a separate registry from the CBOR ob
 
 The binding is the hash of the manifest that the receiver runs under. For a key forward, that is the new node's manifest hash.
 
-The receiver supplies this hash as the 32-byte binding to `NEW_TARGET`.
-The sender obtains the expected hash from the approved manifest and supplies
-it to `VERIFY_TARGET`. Section 5 of the key specification defines both operations
-and the associated data used by the envelope.
+The receiver supplies this hash as the 32-byte binding to `NEW_TARGET`. The sender obtains the expected hash from the approved manifest and supplies it to `VERIFY_TARGET`. Section 5 of the key specification defines both operations and the associated data used by the envelope.
 
 ## Open targets
 
@@ -97,7 +92,12 @@ TARGET_LIFETIME    = 3 hours  // how long the receiver holds an unused one-time 
 
 ## PCR commitments
 
-An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is an `EphemeralKeyIds` record, a list of typed key ids. The preimage format stays the same. The domain and the `public_key` bytes differ.
+An enclave commits its ephemeral keys and its manifest hash with the manifest PCR commitment of `qos_nsm`:
+
+- PCR16 commits the setup keys and PCR17 the live keys.
+- A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged. Its attestation document's `public_key` is the P-256 ephemeral public key.
+- Every other boot uses the v2 domains below. Its `public_key` is an `EphemeralKeyIds` record, a list of typed key ids.
+- The preimage format is the same in both versions. Only the domain and the `public_key` bytes differ.
 
 ```text
 SETUP_DOMAIN           = "qos-setup-manifest-pcr-commitment-v2"
@@ -133,12 +133,16 @@ The sender performs these checks in order before encrypting to an enclave target
 4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN, manifest_hash, public_key)`. This refuses a live-key attestation document, whose `public_key` holds the live keys.
 5. `VERIFY_TARGET` succeeds with that auth key, the intended context and the approved manifest hash.
 
-For a key forward, the approved manifest is the new node's manifest. The exporter also runs its manifest checks on it (approvals, quorum key id, manifest set, namespace, nonce, PCR3) before it encrypts. A sender refuses a manifest whose transport for the operation is weaker than its own policy. `qos_client` has a minimum share-post transport, and an exporter whose own key-forward transport is ML-KEM-1024 refuses a P-256 one.
+Key-forward and transport policy:
 
-The sender encrypts with the verified target. The envelope uses
-`TARGET_AAD(manifest_hash, auth_key_id)` as defined in the key specification.
+- For a key forward, the approved manifest is the new node's manifest.
+- Before it encrypts, the exporter also runs its manifest checks on that manifest: approvals, quorum key id, manifest set, namespace, nonce and PCR3.
+- A sender refuses a manifest whose transport for the operation is weaker than its own policy.
+- `qos_client` has a minimum share-post transport.
+- An exporter whose own key-forward transport is ML-KEM-1024+P-384 refuses a P-256 one.
+
+The sender encrypts with the verified target. The envelope uses `TARGET_AAD(manifest_hash, auth_key_id)` as defined in the key specification.
 
 ## Test vectors
 
-The [shared vectors](../src/qos_key_set/vectors.json) include `key_table` and
-`pcr_commitment` cases alongside the key records used to construct them.
+The [shared vectors](../src/qos_key_set/vectors.json) include `key_table` and `pcr_commitment` cases alongside the key records used to construct them.

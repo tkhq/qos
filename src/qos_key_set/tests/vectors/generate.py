@@ -14,7 +14,9 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 OPENSSL = sys.argv[1]
 
 ALG_ML_DSA_87 = -50
-ALG_ML_KEM_1024 = -65537
+ALG_ML_KEM_1024_P384 = -65538
+ALG_RETIRED_ML_KEM_1024 = -65537
+P384_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973
 ALG_P256 = -65540
 TYP = "application/qos-sig"
 
@@ -114,8 +116,7 @@ def key_id(alg, pub):
     return {0: 2, 1: alg, 2: sha(cbor(cose_key(alg, pub)))}
 
 
-TEXT_NAME = {ALG_ML_DSA_87: "ml-dsa-87", ALG_ML_KEM_1024: "ml-kem-1024", ALG_P256: "p256"}
-NODE_TYPE = {ALG_ML_DSA_87: "mlDsa87KeyId", ALG_ML_KEM_1024: "mlKem1024KeyId", ALG_P256: "p256KeyId"}
+TEXT_NAME = {ALG_ML_DSA_87: "ml-dsa-87", ALG_ML_KEM_1024_P384: "ml-kem-1024-p384", ALG_P256: "p256"}
 
 
 def text_id(kid):
@@ -153,17 +154,52 @@ def cose_sign(key, pub, ctx, msg):
     return protected, aad, to_sign, sig, record
 
 
+def p384_scalar(seed):
+    """RandomScalar of draft-irtf-cfrg-concrete-hybrid-kems for one 48-byte draw."""
+    scalar = int.from_bytes(seed, "big")
+    assert 0 < scalar < P384_ORDER
+    return ec.derive_private_key(scalar, ec.SECP384R1())
+
+
+def uncompressed_point(key):
+    return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+
+def kem_keygen(seed, name):
+    """MLKEM1024-P384 key pair from its 32-byte seed; returns the 1665-byte public key."""
+    expanded = hashlib.shake_256(seed).digest(64 + 48)
+    pq_pub = keygen("ML-KEM-1024", expanded[:64], name, 1568)
+    return pq_pub + uncompressed_point(p384_scalar(expanded[64:]))
+
+
+def kem_encap(name, pub, randomness):
+    """MLKEM1024-P384 encapsulation with 32 bytes of ML-KEM randomness, then a 48-byte P-384
+    scalar. Returns (enc, shared_secret)."""
+    run("pkey", "-in", path(name), "-pubout", "-out", path(name + ".pub"))
+    run("pkeyutl", "-encap", "-pubin", "-inkey", path(name + ".pub"), "-pkeyopt", "hexikme:" + randomness[:32].hex(),
+        "-out", path("enc"), "-secret", path("ss"))
+    with open(path("enc"), "rb") as f:
+        ct_pq = f.read()
+    with open(path("ss"), "rb") as f:
+        ss_pq = f.read()
+    ek_t = pub[1568:]
+    sk_e = p384_scalar(randomness[32:80])
+    ct_t = uncompressed_point(sk_e)
+    ss_t = sk_e.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ek_t))
+    return ct_pq + ct_t, hashlib.sha3_256(ss_pq + ss_t + ct_t + ek_t + b"MLKEM1024-P384").digest()
+
+
 def labeled_extract(suite, salt, label, ikm):
-    return hmac.new(salt, b"HPKE-v1" + suite + label + ikm, hashlib.sha256).digest()
+    return hmac.new(salt, b"HPKE-v1" + suite + label + ikm, hashlib.sha384).digest()
 
 
 def labeled_expand(suite, prk, label, info, length):
     info = length.to_bytes(2, "big") + b"HPKE-v1" + suite + label + info
-    return hmac.new(prk, info + b"\x01", hashlib.sha256).digest()[:length]
+    return hmac.new(prk, info + b"\x01", hashlib.sha384).digest()[:length]
 
 
 def hpke_seal(shared_secret, info, aad, plaintext):
-    suite = b"HPKE" + (0x0042).to_bytes(2, "big") + (1).to_bytes(2, "big") + (2).to_bytes(2, "big")
+    suite = b"HPKE" + (0x0051).to_bytes(2, "big") + (2).to_bytes(2, "big") + (2).to_bytes(2, "big")
     psk_id_hash = labeled_extract(suite, b"", b"psk_id_hash", b"")
     info_hash = labeled_extract(suite, b"", b"info_hash", info)
     ctx = b"\x00" + psk_id_hash + info_hash
@@ -174,9 +210,7 @@ def hpke_seal(shared_secret, info, aad, plaintext):
 
 
 def p256_point(label):
-    scalar = int.from_bytes(sha(label), "big")
-    key = ec.derive_private_key(scalar, ec.SECP256R1())
-    return key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    return uncompressed_point(ec.derive_private_key(int.from_bytes(sha(label), "big"), ec.SECP256R1()))
 
 
 def pcr_vector(domain, binding, ephemeral_key_ids):
@@ -204,11 +238,12 @@ with tempfile.TemporaryDirectory() as TMP:
     quorum_kid = key_id(ALG_ML_DSA_87, quorum_pub)
     ephemeral_kid = key_id(ALG_ML_DSA_87, ephemeral_pub)
 
-    kem_seed = bytes(range(0x40, 0x80))
-    kem_pub = keygen("ML-KEM-1024", kem_seed, "kem", 1568)
-    kem_kid = key_id(ALG_ML_KEM_1024, kem_pub)
-    target_key = key_vector(ALG_ML_KEM_1024, kem_pub)
-    target_key.update({"fips203_seed": kem_seed.hex()})
+    kem_seed = bytes(range(0x40, 0x60))
+    kem_pub = kem_keygen(kem_seed, "kem")
+    assert len(kem_pub) == 1665
+    kem_kid = key_id(ALG_ML_KEM_1024_P384, kem_pub)
+    target_key = key_vector(ALG_ML_KEM_1024_P384, kem_pub)
+    target_key.update({"seed": kem_seed.hex()})
 
     # Legacy P-256 key: encryption point, then signing point (qos_p256 encoding).
     p256_pub = p256_point(b"qos_key_set test p256 encryption key") + p256_point(b"qos_key_set test p256 signing key")
@@ -250,6 +285,8 @@ with tempfile.TemporaryDirectory() as TMP:
     bad_kem = bytearray(kem_pub)
     bad_kem[0] = 0xFF
     bad_kem[1] |= 0x0F  # first coefficient becomes 4095, which is not below q = 3329
+    off_curve = bytearray(kem_pub)
+    off_curve[-1] ^= 1
     public_key_parse_rejects = [
         {"reason": "extra COSE_Key label 4 (key_ops)", "record": with_cose(a=(4, [2]))},
         {"reason": "kid (label 2)", "record": with_cose(a=(2, quorum_kid[2]))},
@@ -257,38 +294,39 @@ with tempfile.TemporaryDirectory() as TMP:
         {"reason": "kty 2 (EC2)", "record": with_cose(a=(1, 2))},
         {"reason": "unknown alg -49", "record": with_cose(a=(3, -49))},
         {"reason": "alg -65540 (legacy P-256)", "record": with_cose(a=(3, ALG_P256))},
+        {"reason": "retired alg -65537 (ML-KEM-1024 HPKE)", "record": with_cose(a=(3, ALG_RETIRED_ML_KEM_1024))},
         {"reason": "pub of 2591 bytes", "record": with_cose(a=(-1, quorum_pub[:-1]))},
     ]
     for r in public_key_parse_rejects:
         r["pinned_key_id"] = quorum_id_hex
+    public_key_parse_rejects += [{
+        "reason": reason,
+        "record": key_record(cose_key(ALG_ML_KEM_1024_P384, bytes(bad))),
+        "pinned_key_id": cbor(kem_kid).hex(),
+    } for reason, bad in [
+        ("ML-KEM-1024 half fails the FIPS 203 encapsulation key check", bad_kem),
+        ("P-384 half is not on the curve", off_curve),
+    ]]
     public_key_parse_rejects.append({
-        "reason": "ML-KEM-1024 key fails the FIPS 203 encapsulation key check",
-        "record": key_record(cose_key(ALG_ML_KEM_1024, bytes(bad_kem))),
+        "reason": "retired alg -65537 with a 1568-byte ML-KEM-1024 key",
+        "record": key_record(cose_key(ALG_RETIRED_ML_KEM_1024, kem_pub[:1568])),
         "pinned_key_id": cbor(kem_kid).hex(),
     })
 
     binding = sha(b"qos_key_set example manifest")
     share_ctx = "qos/share-post/v1"
-    target = cbor({0: 10, 1: context(share_ctx), 2: public_key_record(ALG_ML_KEM_1024, kem_pub), 3: binding})
+    target = cbor({0: 10, 1: context(share_ctx), 2: public_key_record(ALG_ML_KEM_1024_P384, kem_pub), 3: binding})
     _, _, _, target_sig, target_sig_record = cose_sign("ephemeral", ephemeral_pub, "qos/encryption-target/v1", target)
     signed_target = cbor({0: 11, 1: Raw(target), 2: target_sig_record})
 
-    info = cbor({0: 9, 1: ALG_ML_KEM_1024, 2: kem_kid[2], 3: context(share_ctx)})
+    info = cbor({0: 9, 1: ALG_ML_KEM_1024_P384, 2: kem_kid[2], 3: context(share_ctx)})
     aad = binding + cbor(ephemeral_kid)
-    ikme = bytes(range(0x80, 0xA0))
-    run("pkey", "-in", path("kem"), "-pubout", "-out", path("kem.pub"))
-    run("pkeyutl", "-encap", "-pubin", "-inkey", path("kem.pub"), "-pkeyopt", "hexikme:" + ikme.hex(),
-        "-out", path("enc"), "-secret", path("ss"))
-    with open(path("enc"), "rb") as f:
-        enc = f.read()
-    with open(path("ss"), "rb") as f:
-        shared_secret = f.read()
-    run("pkeyutl", "-decap", "-inkey", path("kem"), "-in", path("enc"), "-out", path("ss2"))
-    with open(path("ss2"), "rb") as f:
-        assert f.read() == shared_secret
+    ikme = bytes(range(0x80, 0xD0))
+    enc, shared_secret = kem_encap("kem", kem_pub, ikme)
+    assert len(enc) == 1665
     plaintext = b"qos_key_set test share 001"
     ciphertext = hpke_seal(shared_secret, info, aad, plaintext)
-    envelope = cbor({0: 8, 1: ALG_ML_KEM_1024, 2: kem_kid[2], 3: enc, 4: ciphertext})
+    envelope = cbor({0: 8, 1: ALG_ML_KEM_1024_P384, 2: kem_kid[2], 3: enc, 4: ciphertext})
 
     ephemeral_key_ids = cbor({0: 15, 1: [p256_kid, ephemeral_kid]})
     assert len(ephemeral_key_ids) == 90
@@ -298,7 +336,7 @@ with tempfile.TemporaryDirectory() as TMP:
     p256_text, quorum_text, ephemeral_text, kem_text = map(text_id, (p256_kid, quorum_kid, ephemeral_kid, kem_kid))
     quorum_record = cbor(public_key_record(ALG_ML_DSA_87, quorum_pub))
     ephemeral_record = cbor(public_key_record(ALG_ML_DSA_87, ephemeral_pub))
-    kem_record = cbor(public_key_record(ALG_ML_KEM_1024, kem_pub))
+    kem_record = cbor(public_key_record(ALG_ML_KEM_1024_P384, kem_pub))
     e_quorum = table_entry("coseKey", "mlDsa87KeyId", quorum_kid, quorum_record)
     e_ephemeral = table_entry("coseKey", "mlDsa87KeyId", ephemeral_kid, ephemeral_record)
     e_p256 = table_entry("p256LegacyKey", "p256KeyId", p256_kid, p256_pub)
@@ -321,7 +359,7 @@ with tempfile.TemporaryDirectory() as TMP:
     assert b64_padded.endswith("=")
     dup_member = table.replace('"type":"coseKey"}', '"type":"coseKey","type":"coseKey"}', 1)
     assert dup_member != table
-    kem_entry = table_entry("coseKey", "mlKem1024KeyId", kem_kid, kem_record)
+    kem_entry = table_entry("coseKey", "mlKem1024P384KeyId", kem_kid, kem_record)
     p256_as_cose = table_entry("coseKey", "p256KeyId", p256_kid, p256_pub)
     key_table_rejects = [
         reject("entry with an unknown member", changed(e_quorum, note="x")),
@@ -333,7 +371,7 @@ with tempfile.TemporaryDirectory() as TMP:
         reject("key with base64url padding", changed(e_p256, key=b64_padded)),
         reject("key is not a strict key record (trailing byte)", changed(e_quorum, key=b64u(quorum_record + b"\x00"))),
         reject("coseKey entry with a p256KeyId", replaced(e_p256, p256_as_cose)),
-        reject("coseKey entry with an mlKem1024KeyId", sorted(entries + [kem_entry], key=lambda e: e["id"]["id"].encode()),
+        reject("coseKey entry with an mlKem1024P384KeyId", sorted(entries + [kem_entry], key=lambda e: e["id"]["id"].encode()),
                ids + [kem_text]),
         reject("p256LegacyKey entry for an id that is not the quorum key id", entries, quorum=quorum_text),
         reject("p256LegacyKey key not 130 bytes", changed(e_p256, key=b64u(p256_pub[:-1]))),
@@ -360,6 +398,7 @@ with tempfile.TemporaryDirectory() as TMP:
         (cbor({0: 2, 1: ALG_ML_DSA_87, 2: digest[:31]}), False, "digest of 31 bytes"),
         (cbor(Tag(24, q_id)), False, "tag 24 around the id"),
         (cbor({0: 3, 1: ALG_ML_DSA_87, 2: digest}), False, "type 3 (P-256 digest) with alg -50"),
+        (cbor({0: 2, 1: ALG_RETIRED_ML_KEM_1024, 2: digest}), False, "retired alg -65537"),
     ]
 
     print(json.dumps({

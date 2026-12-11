@@ -1,7 +1,6 @@
 //! The strict deterministic CBOR profile (RFC 8949 section 4.2.1): an
 //! encoder and a decoder that accepts only the exact types that are
-//! used by QOS, and only input already in deterministic form. The goal is to
-//! strictly support QOS usage and be easy to audit.
+//! used by QOS, and only input already in deterministic form.
 
 use crate::Error;
 
@@ -134,7 +133,7 @@ impl<'a> Value<'a> {
 }
 
 fn len(n: usize) -> u64 {
-	u64::try_from(n).unwrap_or(u64::MAX)
+	n as u64
 }
 
 fn head(out: &mut Vec<u8>, major: u8, arg: u64) {
@@ -175,16 +174,10 @@ impl<'a> Reader<'a> {
 		Ok(taken)
 	}
 
-	fn byte(&mut self) -> Result<u8, Error> {
-		let (&first, rest) = self.rest.split_first().ok_or(Error::Cbor)?;
-		self.rest = rest;
-		Ok(first)
-	}
-
 	fn argument(&mut self, info: u8) -> Result<u64, Error> {
 		let (value, min) = match info {
 			0..=23 => return Ok(u64::from(info)),
-			24 => (u64::from(self.byte()?), 24),
+			24 => (u64::from(u8::from_be_bytes(self.array()?)), 24),
 			25 => (u64::from(u16::from_be_bytes(self.array()?)), 0x100),
 			26 => (u64::from(u32::from_be_bytes(self.array()?)), 0x1_0000),
 			27 => (u64::from_be_bytes(self.array()?), 0x1_0000_0000),
@@ -213,7 +206,7 @@ impl<'a> Reader<'a> {
 	}
 
 	fn item(&mut self, depth: usize) -> Result<Value<'a>, Error> {
-		let initial = self.byte()?;
+		let [initial] = self.array()?;
 		let info = initial & 0x1f;
 		match initial >> 5 {
 			0 => self.argument(info).map(Value::Uint),

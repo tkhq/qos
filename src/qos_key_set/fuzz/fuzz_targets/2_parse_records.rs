@@ -11,8 +11,6 @@ static PINNED: LazyLock<KeyId> = LazyLock::new(|| {
 		.unwrap()
 });
 
-// Every public parser of untrusted CBOR: none may panic, and each record it
-// accepts must encode back to the same bytes.
 fuzz_target!(|data: &[u8]| {
 	if let Ok(id) = KeyId::from_cbor(data) {
 		assert_eq!(id.to_cbor(), data);

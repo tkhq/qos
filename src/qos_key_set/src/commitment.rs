@@ -40,15 +40,11 @@ impl EphemeralKeyIds {
 		})
 	}
 
-	fn value(&self) -> Value<'_> {
-		let ids = vec![self.p256.key_id().value(), self.auth.key_id().value()];
-		Value::record(ObjectType::EphemeralKeyIds, [Value::Array(ids)])
-	}
-
 	/// The record in deterministic CBOR.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
-		self.value().encode()
+		let ids = vec![self.p256.key_id().value(), self.auth.key_id().value()];
+		Value::record(ObjectType::EphemeralKeyIds, [Value::Array(ids)]).encode()
 	}
 
 	/// The P-256 ephemeral key id.

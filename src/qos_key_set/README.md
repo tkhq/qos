@@ -1,7 +1,7 @@
 # `qos_key_set`
 
 Post-quantum keys for QOS. This crate replaces the `qos_p256` keys with
-ML-DSA-87 signing keys and one-time ML-KEM-1024 HPKE encryption targets. It
+ML-DSA-87 signing keys and one-time ML-KEM-1024+P-384 HPKE encryption targets. It
 derives the Quorum Key, the per-boot ephemeral auth key and the Operator auth
 key from 32-byte seeds. Every signature and ciphertext is bound to a context
 label. [SPEC.md](./SPEC.md) has the key schemes and test vectors.
@@ -22,17 +22,28 @@ timing side channel (RUSTSEC-2025-0144, fixed in 0.1.0-rc.3). It would not
 remove the C toolchain while `rustls` uses `aws-lc-rs`. Revisit if `ml-dsa`
 gets an audit and `rustls` moves to a pure-Rust provider.
 
-### ML-KEM-1024 HPKE: `hpke` over `ml-kem`
+### ML-KEM-1024+P-384 HPKE: `hpke` over `ml-kem` and `p384`
 
-HPKE uses the `hpke` crate (rust-hpke) and its `hpke::kem::MlKem1024`,
-which runs on the RustCrypto `ml-kem` crate. Both are pure Rust, so the KEM
-and the HPKE key schedule come from maintained implementations and this crate
-has no KEM code of its own. Decapsulation keys are 64-byte FIPS 203 seeds
-(`d ‖ z`), as draft-ietf-hpke-pq specifies.
+HPKE uses the `hpke` crate (rust-hpke) with one fixed suite: KEM
+`hpke::kem::MlKem1024P384` (`0x0051`), KDF HKDF-SHA384 and AEAD
+AES-256-GCM, in base mode only. The KEM runs on the RustCrypto `ml-kem` and
+`p384` crates. All are pure Rust, so this crate has no KEM code of its own.
+Decapsulation keys are 32-byte seeds, as draft-ietf-hpke-pq specifies. Long-lived
+ciphertext, such as quorum key shares, gets category-5 post-quantum security,
+and a break of either ML-KEM or P-384 alone does not expose it.
 
-The `hpke` features are `aes`, `alloc`, `hkdfsha2` and `mlkem`. The
-`mlkem` feature also builds `x-wing`, which depends on `x25519-dalek` and
-`curve25519-dalek`. This crate does not call them.
+The `hpke` features are `aes`, `alloc`, `hkdfsha2`, `mlkem` and `nistp`.
+`mlkem` also builds `x-wing`, which depends on `x25519-dalek` and
+`curve25519-dalek`, and `nistp` also builds `p256` and `p521`. This crate
+does not call them.
+
+### Known limitation: hybrid KEM
+
+- The hybrid does not protect against a bug in the combiner, the HPKE key
+  schedule or the AEAD.
+- The KEM follows unfinished IETF drafts, so its wire format can change.
+  Every persisted key, key id and envelope carries the `alg` id.
+- We have not confirmed an audit of `hpke`, `ml-kem` or `p384`.
 
 ### Deterministic CBOR: own codec
 

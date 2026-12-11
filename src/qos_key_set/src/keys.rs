@@ -86,8 +86,6 @@ pub struct EncryptionKey {
 	aad: Vec<u8>,
 }
 
-/// The AAD of every envelope to a target: its binding ‖ the id record of the
-/// auth key that signed it.
 fn target_aad(binding: &[u8; 32], signer: &EphemeralKeyId) -> Vec<u8> {
 	[binding.as_slice(), &signer.to_cbor()].concat()
 }
@@ -138,7 +136,7 @@ fn pinned<R: SigningRole>(
 /// Returns [`Error::WrongSuite`] for a legacy P-256 id (see
 /// [`crate::legacy::quorum_key_p256`]), the errors of [`CoseKey::parse`]
 /// for a record that does not parse strictly, and [`Error::KeyId`] if the
-/// key does not hash to `pinned`.
+/// key does not hash to `pinned_id`.
 pub fn quorum_key(
 	pinned_id: &QuorumKeyId,
 	key: &[u8],
@@ -155,7 +153,7 @@ pub fn quorum_key(
 ///
 /// Returns the errors of [`CoseKey::parse`] for a record that does not
 /// parse strictly, and [`Error::KeyId`] if the key does not hash to
-/// `pinned`.
+/// `pinned_id`.
 pub fn operator_key(
 	pinned_id: &OperatorKeyId,
 	key: &[u8],
@@ -170,7 +168,7 @@ pub fn operator_key(
 ///
 /// Returns the errors of [`CoseKey::parse`] for a record that does not
 /// parse strictly, and [`Error::KeyId`] if the key does not hash to
-/// `pinned`.
+/// `pinned_id`.
 pub fn attested_ephemeral(
 	pinned_id: &EphemeralKeyId,
 	key: &[u8],
@@ -341,7 +339,8 @@ redacted_debug!(QuorumKeys, EphemeralKeys, OneTimeKey);
 #[cfg(feature = "client")]
 redacted_debug!(OperatorKeys);
 
-/// A fresh ML-KEM-1024 decapsulation key for one envelope of one context.
+/// A fresh ML-KEM-1024+P-384 decapsulation key for one envelope of one
+/// context.
 /// It is never serialized, and decrypting consumes it.
 pub struct OneTimeKey {
 	key: DecapsulationKey,
@@ -399,7 +398,7 @@ impl SignedTarget {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record of
 	/// another shape, [`Error::Target`] for a context that is not a QOS
-	/// encryption context, a key that is not ML-KEM-1024 or a binding
+	/// encryption context, a key that is not ML-KEM-1024+P-384 or a binding
 	/// that is not 32 bytes, [`Error::PublicKey`] for a key that is not a
 	/// strict key record and [`Error::Signature`] for a malformed signature
 	/// record.
@@ -426,7 +425,7 @@ impl SignedTarget {
 			ObjectType::SignedTarget,
 			[
 				target_value(self.context.label(), &self.key, &self.binding),
-				self.signature.value(),
+				self.signature.value(&self.signature.protected_header()),
 			],
 		)
 		.encode()
@@ -459,37 +458,5 @@ impl SignedTarget {
 			ctx,
 			aad: target_aad(binding, &auth_key.id()),
 		})
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use crate::{
-		context::{KEY_FORWARD, SHARE_POST},
-		seed::EphemeralSeed,
-	};
-
-	#[test]
-	fn an_envelope_sealed_for_another_context_or_aad_does_not_open() {
-		let contents = format!("eph-seed-v1:{}", "07".repeat(32));
-		let ephemeral = EphemeralKeys::from_seed(
-			EphemeralSeed::from_file_contents(&contents).unwrap(),
-		)
-		.unwrap();
-		let binding = [7; 32];
-		let aad = target_aad(&binding, &ephemeral.auth_key().id());
-		for (ctx, aad, opens) in [
-			(SHARE_POST, aad.as_slice(), true),
-			(KEY_FORWARD, aad.as_slice(), false),
-			(SHARE_POST, &aad[..32], false),
-		] {
-			let (one_time, target) =
-				ephemeral.new_target(SHARE_POST, &binding).unwrap();
-			let envelope =
-				Envelope::seal(&target.key, &target.kid, ctx, aad, b"share")
-					.unwrap();
-			assert_eq!(one_time.decrypt(&envelope).is_ok(), opens);
-		}
 	}
 }

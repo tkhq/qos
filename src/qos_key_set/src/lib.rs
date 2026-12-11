@@ -100,7 +100,7 @@ pub enum Error {
 	Target,
 	/// An envelope has another `alg` or a member of the wrong length.
 	#[error(
-		"envelope has another alg, a kid that is not 32 bytes, an enc that is not 1568 bytes or a ciphertext shorter than 16 bytes"
+		"envelope has another alg, a kid that is not 32 bytes, an enc that is not 1665 bytes or a ciphertext shorter than 16 bytes"
 	)]
 	Envelope,
 	/// A key has the wrong suite for the operation.

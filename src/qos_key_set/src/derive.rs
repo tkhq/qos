@@ -12,7 +12,7 @@ const INFO: &[u8] = b"qos_key_set/v1/info";
 
 /// A derivation label. Each kind of seed uses only its own label.
 #[derive(Debug, Clone, Copy)]
-pub enum Label {
+pub(crate) enum Label {
 	/// ML-DSA-87 `ξ` of the quorum key, from the quorum seed.
 	QuorumMlDsa87,
 	/// ML-DSA-87 `ξ` of the ephemeral auth key, from the ephemeral seed.
@@ -23,14 +23,12 @@ pub enum Label {
 }
 
 impl Label {
-	/// Every label.
 	#[cfg(test)]
-	pub const ALL: [Self; 3] =
+	pub(crate) const ALL: [Self; 3] =
 		[Self::QuorumMlDsa87, Self::EphemeralMlDsa87, Self::OperatorMlDsa87];
 
-	/// The label bytes.
 	#[must_use]
-	pub const fn as_bytes(self) -> &'static [u8] {
+	pub(crate) const fn as_bytes(self) -> &'static [u8] {
 		match self {
 			Self::QuorumMlDsa87 => b"qos_key_set/v1/quorum/ml-dsa-87",
 			Self::EphemeralMlDsa87 => b"qos_key_set/v1/ephemeral/ml-dsa-87",
@@ -43,7 +41,7 @@ impl Label {
 /// Derive 32 bytes from a seed:
 /// `HKDF-Expand-SHA512(HKDF-Extract-SHA512(SALT, seed), INFO ‖ u32_be(len(label)) ‖ label, 32)`.
 #[must_use]
-pub fn derive(seed: &[u8; 32], label: Label) -> Zeroizing<[u8; 32]> {
+pub(crate) fn derive(seed: &[u8; 32], label: Label) -> Zeroizing<[u8; 32]> {
 	let label = label.as_bytes();
 	let [.., a, b, c, d] = label.len().to_be_bytes();
 	let prk = hmac(SALT, &[seed]);
