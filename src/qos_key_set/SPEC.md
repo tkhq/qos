@@ -157,7 +157,7 @@ P256KeyId = {
 
 The text form, for logs and the CLI, is `text_name(alg) || ":" || base64url(digest)`. A parser rejects a type and alg pair that is not in this CDDL.
 
-In JSON, a key id is a typed node that holds the text form: `{"type": "mlDsa87KeyId", "id": "ml-dsa-87:…"}`. The node type follows the suite: `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a node whose type and `id` prefix disagree, and a bare string where a key id node belongs.
+In JSON, a key id is a typed node: `{"type": "mlDsa87KeyId", "id": "<base64url of the digest>"}`. The node type names the suite: `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a bare string where a key id node belongs.
 
 ### Operations
 
@@ -226,12 +226,12 @@ The manifest envelope carries the keys that the manifest names by id. The key ta
 [
   {
     "type": "coseKey",
-    "id": { "type": "mlDsa87KeyId", "id": "ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8" },
+    "id": { "type": "mlDsa87KeyId", "id": "ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8" },
     "key": "<base64url of the PublicKey CBOR bytes>"
   },
   {
     "type": "p256LegacyKey",
-    "id": { "type": "p256KeyId", "id": "p256:<base64url of the digest>" },
+    "id": { "type": "p256KeyId", "id": "<base64url of the digest>" },
     "key": "<base64url of the 130-byte P-256 public key>"
   }
 ]
@@ -255,8 +255,9 @@ Process:
   2. Reject an entry with a member other than type, id and key, or a type other than "coseKey" and "p256LegacyKey"
   3. Reject unless the entries are sorted by the id text, bytewise, with no id twice
   4. For each entry:
-     a. id = KeyId parsed from the id text of the entry's key id node; reject on error,
-        on a node with a member other than type and id, and on a node type that does not match the id prefix
+     a. Reject a key id node with a member other than type and id, or an unknown node type.
+        id = KeyId { suite of the node type, digest = base64url decode of the node's id (section 7) };
+        reject unless the digest is 32 bytes
      b. bytes = base64url decode of key (section 7); reject on error
      c. If type is "coseKey":
           reject unless the node type is "mlDsa87KeyId"
@@ -355,7 +356,8 @@ Output:
 
 Process:
   1. Decode with the strict decoder. Reject unless type == TYPE_SIGNATURE, tag 18, four items,
-     an empty unprotected map, payload nil and a 4627-byte signature
+     a protected header that decodes with the strict decoder to exactly the Header labels
+     (alg ALG, a 32-byte kid, typ TYP), an empty unprotected map, payload nil and a 4627-byte signature
   2. expected = deterministic CBOR of Header { kid = digest of public_key }
   3. Reject unless the protected bytes equal expected
   4. aad = deterministic CBOR of Context { 0: TYPE_CONTEXT, 1: context }
@@ -577,10 +579,9 @@ TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id 
 
 ### PCR Commitments
 
-An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys). A boot whose manifest sets both transports to P-256 uses the v1 commitment of `qos_nsm`, unchanged. Every other boot uses v2, defined here, which commits to a list of typed key ids.
+An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is an `EphemeralKeyIds` record, a list of typed key ids. Both use the same preimage; only the domain and the `public_key` bytes differ.
 
 ```text
-TYPE_PCR_COMMITMENT    = 14
 TYPE_EPHEMERAL_KEY_IDS = 15
 SETUP_DOMAIN           = "qos-setup-manifest-pcr-commitment-v2"
 LIVE_DOMAIN            = "qos-live-manifest-pcr-commitment-v2"
@@ -590,12 +591,6 @@ LIVE_DOMAIN            = "qos-live-manifest-pcr-commitment-v2"
 EphemeralKeyIds = {
   0 => 15,                  ; type: TYPE_EPHEMERAL_KEY_IDS
   1 => [+ KeyId],           ; the P-256 ephemeral key id (P256KeyId), then the ML-DSA-87 auth key id
-}
-PcrCommitment = {
-  0 => 14,                  ; type: TYPE_PCR_COMMITMENT
-  1 => tstr,                ; SETUP_DOMAIN or LIVE_DOMAIN
-  2 => bstr .size 32,       ; manifest hash
-  3 => EphemeralKeyIds,
 }
 ```
 
@@ -611,7 +606,9 @@ Input:
 
 Process:
   1. Decode key_ids with the strict decoder and check the EphemeralKeyIds schema
-  2. input = deterministic CBOR of PcrCommitment { 14, domain, manifest_hash, key_ids }
+  2. input = QOS canonical JSON of
+       { "domain": domain, "ephemeralPublicKey": hex(key_ids), "manifestHash": hex(manifest_hash) }
+       // the qos_nsm manifest commitment preimage, with lowercase hex
   3. commitment = SHA-384(input)
   4. Return SHA-384(48 zero bytes || commitment)      // one extension of the zero-initialized PCR
 ```
@@ -682,16 +679,15 @@ A signature carries no context. The signer and the verifier each put the Context
 | 2 | `TYPE_KEY_ID` | `KeyId`, COSE key thumbprint | 1: alg, 2: digest | active | 2 |
 | 3 | `TYPE_P256_KEY_ID` | `KeyId`, SHA-256 of a legacy 130-byte P-256 public key | 1: alg (`-65540`), 2: digest | active, legacy | 2 |
 | 4 | | `KeyId`, digest derived from a seed | | reserved | |
-| 5 | `TYPE_SIGNATURE` | Signature | 1: `COSE_Sign1` (tag 18) | active | 3 |
+| 5 | `TYPE_SIGNATURE` | Signature; `alg` in the protected header names the scheme | 1: `COSE_Sign1` (tag 18) | active | 3 |
 | 6 | `TYPE_CONTEXT` | Context | 1: label | active | 6 |
 | 7 | | Context with a binding | | reserved | |
-| 8 | `TYPE_ENVELOPE` | Envelope | 1: alg, 2: kid, 3: enc, 4: ciphertext | active | 4 |
+| 8 | `TYPE_ENVELOPE` | Envelope; `alg` names the HPKE suite | 1: alg, 2: kid, 3: enc, 4: ciphertext | active | 4 |
 | 9 | `TYPE_ENVELOPE_INFO` | `EnvelopeInfo` (HPKE `info`, never sent) | 1: alg, 2: kid, 3: Context | active | 4 |
 | 10 | `TYPE_TARGET` | Target | 1: Context, 2: `PublicKey`, 3: `manifest_hash` | active | 5 |
 | 11 | `TYPE_SIGNED_TARGET` | `SignedTarget` | 1: Target, 2: Signature | active | 5 |
 | 12 | | `KeyTable` (unused: the key table is JSON, section 2) | | reserved | |
 | 13 | | Wrapped seed | | reserved | |
-| 14 | `TYPE_PCR_COMMITMENT` | `PcrCommitment` (hashed into PCR16 or PCR17, never sent) | 1: domain, 2: manifest hash, 3: `EphemeralKeyIds` | active | 5 |
 | 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
 
 **Algorithms.** COSE `alg` values.
@@ -831,6 +827,8 @@ Each record is the Signature record above with one change. VERIFY with the Quoru
 | Attached payload (the message bytes in place of `nil`) | 4,729 bytes, SHA-256 `c394e2b20eac31472b780961ca0d0c57d9049c1904b98f3b7339ea8662b6df64` |
 | Non-empty unprotected map (`{ 4: kid }`) | 4,735 bytes, SHA-256 `038f7bd861d09ae0deeb98e3ff618bf02ea74384fb240950f36c97db3002e961` |
 | Extra protected parameter (label 3, `"application/cbor"`) | 4,718 bytes, SHA-256 `4563c25c93029fe408091baf5edf4a56bcb8b3d694815cc753667a2afac743ee` |
+| Empty protected header (`h''`) | 4,639 bytes, SHA-256 `78ef0f35075e4fbee8e98ba2a1781ab300ac72548cd72a3b9038884a2d6e1d63` |
+| Protected header that is not CBOR (`h'ffffff'`) | 4,642 bytes, SHA-256 `9eae1f1519a5738bd1262e58d22ada7210d92527ad58d30a049cf0dfe268fbfb` |
 | Tag 17 in place of tag 18 | 4,700 bytes, SHA-256 `4caa20d4c7a14c8c01853a9522bc92b82cab7b2a556702f5658332fac9e4434f` |
 | Signature of 4626 bytes (last byte removed) | 4,699 bytes, SHA-256 `4f7d4b6f36f0003c174b0b4dcf1cef95e8f90088ecd62a2de18fb8ca2f1a1fb2` |
 
@@ -889,12 +887,12 @@ The manifest hash is the binding above. The `EphemeralKeyIds` record lists the P
 | | Value |
 |---|---|
 | `EphemeralKeyIds` (90 bytes) | `a2000f0182a30003013a000100030258206536e932ce61207f8c37f83c4a4bc61e708dd66f1ec943b6fceb3220aa6c1ca4a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4` |
-| Setup `PcrCommitment` input (168 bytes) | SHA-256 `86ec7096683b55ee01f5432ccfbb9ba3d3ebbf9602644982fc5cb68b6cbfc8e6` |
-| Setup commitment (SHA-384 of the input) | `5dc3e776d4bee2f473b300c677b41ec5d0ec1e2eff4e08cce185859dd82bde466daa6daf39a842f390b7e4953668e71f` |
-| PCR16 | `785b2c543f7f68925b8cb4946b50a6ae16843102eced60991c5277c9680371309d179a0408c44b346cfe8c04f6bf77ce` |
-| Live `PcrCommitment` input (167 bytes) | SHA-256 `5241ae384abdca1c0c352397e6681e89439359b72d41cc731a7d7907feeb21da` |
-| Live commitment (SHA-384 of the input) | `9a4073c55adb0f83606d3c3de90e08d4857e4cb52230fe5e5b87448e62bb0cc1f15c2d3e66db870565864d42959e1c12` |
-| PCR17 | `9001b9803da45723fd5d152b305c9765428d1b907f5d7b5bd6bb8cce42b81f642636c7904184de63d9e5479af5e91b2b` |
+| Setup commitment input (335 bytes of QOS canonical JSON) | SHA-256 `62673d51ff5e3c32b1420c97a1561a6d3df03dd577156c04f66cc148d5308e9c` |
+| Setup commitment (SHA-384 of the input) | `2f8cc3e0fcd3bc009450812e98114c63e0c52d23a35672dd89d4444afed821757c4a5ef3a09c4ea7d63dfd93e52aaa09` |
+| PCR16 | `de756bcf5ef1ec234f53b067cb7338f5b060bc76b7754682f2d69121425df164a9d6dc380b560e5e7bf5e5b13a217ce4` |
+| Live commitment input (334 bytes of QOS canonical JSON) | SHA-256 `98d46c47813a3d0b590b5a565e15c7173bcdbbd7cb91f16c6dc2c6e27f668d5c` |
+| Live commitment (SHA-384 of the input) | `adfecc62a1fccaed614314bca59e2fe02a0ef471748ec1433e7cd75d7966ece9fb69069a5058ff3a54fc051a8601c399` |
+| PCR17 | `e06cd76e16b59b92b8529e777224c8b195c02b214e70db474aa3743baa0e023a59d5ae461e85adf2fbb816bc2bbe5ec6` |
 
 ### Key Table
 
@@ -904,7 +902,7 @@ The manifest's quorum key id is the P-256 key id above. The manifest holds three
 |---|---|
 | `quorum_key_id` | `p256:ZTbpMs5hIH-MN_g8SkvGHnCN1m8eyUO2_OsyIKpsHKQ` |
 | `ids` | `p256:ZTbpMs5hIH-MN_g8SkvGHnCN1m8eyUO2_OsyIKpsHKQ`, `ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8`, `ml-dsa-87:oa2T9gRryo_j0JkjgkVxE3xKt5aWsjS6bQc_sq2_ZsQ` |
-| Table | 7,477 characters, SHA-256 `c6ae85bf3690ca376158e836fb92201feecbadbe40e15b4a628e9e3af9f65a21` |
+| Table | 7,452 characters, SHA-256 `5ebe0dca07f3004bb504189145f84e166d5288d92e9ad4bdfe2fcd4bde583627` |
 
 `LOAD_KEY_TABLE` accepts the table above. It rejects each table below. Unless the row says otherwise, the ids and the quorum key id are the ones above.
 
@@ -915,7 +913,6 @@ The manifest's quorum key id is the P-256 key id above. The manifest holds three
 | Entries in reverse order | 3 |
 | The Quorum Key entry twice | 3 |
 | A key id node with an extra member | 4a |
-| A key id node of type `mlKem1024KeyId` for an `ml-dsa-87:` id | 4a |
 | A bare string in place of a key id node | 4a |
 | A `key` with base64url padding | 4b |
 | A `key` that is the `PublicKey` record with a trailing byte | 4c |

@@ -11,8 +11,9 @@ use zeroize::Zeroizing;
 
 const TAG_LEN: usize = 16;
 
-/// An ML-KEM-1024 HPKE envelope (type 8): `alg`, the recipient `kid`, the
-/// encapsulated key `enc` and the AES-256-GCM `ciphertext`.
+/// An HPKE base mode envelope (type 8): `alg`, the recipient `kid`, the
+/// encapsulated key `enc` and the AEAD `ciphertext`. `alg` names the suite;
+/// ML-KEM-1024 HPKE is the only one today.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
 	kid: [u8; 32],

@@ -51,7 +51,16 @@ pub mod role;
 pub mod seed;
 mod signature;
 
-pub use commitment::{CommitmentDomain, EphemeralKeyIds, pcr_commitment_v2};
+/// Decode `bytes` with the strict CBOR decoder and encode the result again.
+/// For the fuzz targets only.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+#[must_use]
+pub fn cbor_reencode(bytes: &[u8]) -> Option<Vec<u8>> {
+	cbor::decode(bytes).ok().map(|value| value.encode())
+}
+
+pub use commitment::EphemeralKeyIds;
 pub use cose_key::{CoseKey, KeyId};
 pub use envelope::Envelope;
 pub use key_id::{

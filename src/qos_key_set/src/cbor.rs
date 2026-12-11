@@ -1,5 +1,7 @@
 //! The strict deterministic CBOR profile (RFC 8949 section 4.2.1): an
-//! encoder and a decoder that accepts only input already in that form.
+//! encoder and a decoder that accepts only the exact types that are
+//! used by QOS, and only input already in deterministic form. The goal is to
+//! strictly support QOS usage and be easy to audit.
 
 use crate::Error;
 

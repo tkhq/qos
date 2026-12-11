@@ -14,11 +14,11 @@ pub enum ObjectType {
 	ThumbprintKeyId = 2,
 	/// Key id: SHA-256 of a legacy 130-byte P-256 public key.
 	P256LegacyKeyId = 3,
-	/// Detached ML-DSA-87 `COSE_Sign1`.
+	/// Detached `COSE_Sign1`; `alg` in the protected header names the scheme.
 	Signature = 5,
 	/// Context label.
 	Context = 6,
-	/// ML-KEM-1024 HPKE base mode envelope.
+	/// HPKE base mode envelope; `alg` names the suite.
 	Envelope = 8,
 	/// HPKE `info` input of an envelope.
 	EnvelopeInfo = 9,
@@ -26,8 +26,6 @@ pub enum ObjectType {
 	Target = 10,
 	/// A target and its signature.
 	SignedTarget = 11,
-	/// PCR commitment input.
-	PcrCommitment = 14,
 	/// Committed ephemeral key ids.
 	EphemeralKeyIds = 15,
 }
@@ -46,7 +44,6 @@ impl TryFrom<u64> for ObjectType {
 			9 => Self::EnvelopeInfo,
 			10 => Self::Target,
 			11 => Self::SignedTarget,
-			14 => Self::PcrCommitment,
 			15 => Self::EphemeralKeyIds,
 			_ => return Err(Error::UnknownType(value)),
 		})

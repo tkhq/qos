@@ -195,6 +195,14 @@ impl KeyId {
 	pub fn from_text(text: &str) -> Result<Self, Error> {
 		let (name, digest) = text.split_once(':').ok_or(Error::KeyId)?;
 		let suite = Suite::from_text_name(name).ok_or(Error::KeyId)?;
+		Self::from_digest_text(suite, digest)
+	}
+
+	/// The key id of `suite` whose digest is the base64url `digest`.
+	pub(crate) fn from_digest_text(
+		suite: Suite,
+		digest: &str,
+	) -> Result<Self, Error> {
 		let digest = base64url::decode(digest)
 			.map_err(|_| Error::KeyId)?
 			.try_into()

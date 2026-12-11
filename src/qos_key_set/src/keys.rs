@@ -487,8 +487,8 @@ impl SignedTarget {
 /// `attested_public_key` and `attested_user_data` are the `public_key` and
 /// `user_data` of an attestation document the caller has already verified;
 /// `auth_key` is the ephemeral auth key record received beside it. The
-/// caller checks PCR16 against [`crate::pcr_commitment_v2`] of the same
-/// `public_key`.
+/// caller checks PCR16 against `qos_nsm`'s `SetupV2` manifest commitment of
+/// the same `public_key`.
 ///
 /// # Errors
 ///

@@ -2,16 +2,15 @@
 //! key tables and seed files.
 
 use qos_key_set::{
-	CommitmentDomain, EncryptionKey, Envelope, EphemeralKeyId, EphemeralKeyIds,
-	EphemeralKeys, Error, KeyId, KeyTable, OneTimeKey, OperatorKeyId,
-	OperatorKeys, QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId,
-	app_context, attested_ephemeral, base64url,
+	EncryptionKey, Envelope, EphemeralKeyId, EphemeralKeyIds, EphemeralKeys,
+	Error, KeyId, KeyTable, OneTimeKey, OperatorKeyId, OperatorKeys,
+	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, app_context,
+	attested_ephemeral, base64url,
 	context::{
 		ContextError, EncryptContext, KEY_FORWARD, KEY_FORWARD_AUTH,
 		MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST, SignContext,
 	},
-	encrypt_to_attested_target, hpke, legacy, operator_key, pcr_commitment_v2,
-	quorum_key,
+	encrypt_to_attested_target, hpke, legacy, operator_key, quorum_key,
 	role::{Quorum, Target},
 	seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 };
@@ -414,9 +413,6 @@ fn ephemeral_key_ids_hold_a_p256_id_then_an_optional_ml_dsa_87_id() {
 	] {
 		assert_eq!(EphemeralKeyIds::from_cbor(&bad), Err(Error::KeyId));
 	}
-	let setup = pcr_commitment_v2(CommitmentDomain::Setup, &[0; 32], &ids);
-	let live = pcr_commitment_v2(CommitmentDomain::Live, &[0; 32], &ids);
-	assert_ne!(setup, live);
 }
 
 #[test]
@@ -463,8 +459,14 @@ fn the_key_table_gives_keys_only_through_their_pinned_loaders() {
 	let quorum = quorum();
 	let auth = ephemeral();
 	let mut entries = [
-		(quorum.quorum_key().id().to_string(), quorum.quorum_key().to_cbor()),
-		(auth.auth_key().id().to_string(), auth.auth_key().to_cbor()),
+		(
+			base64url::encode(quorum.quorum_key().id().key_id().digest()),
+			quorum.quorum_key().to_cbor(),
+		),
+		(
+			base64url::encode(auth.auth_key().id().key_id().digest()),
+			auth.auth_key().to_cbor(),
+		),
 	];
 	entries.sort();
 	let table = format!(

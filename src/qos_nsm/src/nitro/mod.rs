@@ -67,6 +67,10 @@ const SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-setup-manifest-pcr-commitment-v1";
 const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-live-manifest-pcr-commitment-v1";
+const SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
+	"qos-setup-manifest-pcr-commitment-v2";
+const LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
+	"qos-live-manifest-pcr-commitment-v2";
 const MANIFEST_ONLY_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-manifest-pcr-commitment-v1";
 
@@ -103,6 +107,31 @@ impl private::Sealed for Live {}
 impl ManifestCommitmentKind for Live {
 	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
+}
+
+/// Setup key commitment for a boot with a post-quantum transport. The
+/// attestation document's `public_key` is a `qos_key_set` `EphemeralKeyIds`
+/// record rather than the P-256 ephemeral public key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetupV2;
+
+impl private::Sealed for SetupV2 {}
+
+impl ManifestCommitmentKind for SetupV2 {
+	const PCR_INDEX: u16 = SETUP_MANIFEST_COMMITMENT_PCR_INDEX;
+	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
+}
+
+/// Live key commitment for a boot with a post-quantum transport; see
+/// [`SetupV2`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveV2;
+
+impl private::Sealed for LiveV2 {}
+
+impl ManifestCommitmentKind for LiveV2 {
+	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
+	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
 }
 
 /// Commitment to only the manifest.
@@ -825,6 +854,17 @@ mod test {
 		assert_eq!(
 			String::from_utf8(preimage).unwrap(),
 			r#"{"domain":"qos-setup-manifest-pcr-commitment-v1","ephemeralPublicKey":"0304","manifestHash":"0102"}"#
+		);
+	}
+
+	#[test]
+	fn manifest_pcr_commitment_v2_preimage_uses_qos_json() {
+		let preimage =
+			manifest_pcr_commitment_preimage::<LiveV2>(&[1, 2], &[3, 4]);
+
+		assert_eq!(
+			String::from_utf8(preimage).unwrap(),
+			r#"{"domain":"qos-live-manifest-pcr-commitment-v2","ephemeralPublicKey":"0304","manifestHash":"0102"}"#
 		);
 	}
 

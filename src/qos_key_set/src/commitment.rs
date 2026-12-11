@@ -1,12 +1,12 @@
-//! The v2 PCR commitment: the manifest hash and the committed ephemeral key
-//! ids, for boots where a transport uses ML-KEM-1024.
+//! The committed ephemeral key ids: the attestation document's `public_key`
+//! on a boot where a transport uses ML-KEM-1024. `qos_nsm`'s `SetupV2` and
+//! `LiveV2` manifest commitments hash these bytes into PCR16 and PCR17.
 
 use crate::{
 	EphemeralKeyId, Error, KeyId, ObjectType, TypedKeyId,
 	cbor::{self, Value},
 	legacy::P256KeyId,
 };
-use sha2::{Digest, Sha384};
 
 /// The committed ephemeral key ids (type 15): the P-256 ephemeral key id,
 /// then the ML-DSA-87 auth key id when a transport needs it. It is the
@@ -72,37 +72,4 @@ impl EphemeralKeyIds {
 	pub fn auth(&self) -> Option<&EphemeralKeyId> {
 		self.auth.as_ref()
 	}
-}
-
-/// Which PCR a commitment is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitmentDomain {
-	/// The setup keys, in PCR16.
-	Setup,
-	/// The live keys, in PCR17.
-	Live,
-}
-
-impl CommitmentDomain {
-	const fn label(self) -> &'static str {
-		match self {
-			Self::Setup => "qos-setup-manifest-pcr-commitment-v2",
-			Self::Live => "qos-live-manifest-pcr-commitment-v2",
-		}
-	}
-}
-
-/// The v2 commitment: SHA-384 of the deterministic CBOR of the PCR commitment
-/// record (type 14). The PCR holds `SHA-384(48 zero bytes ‖ commitment)`.
-#[must_use]
-pub fn pcr_commitment_v2(
-	domain: CommitmentDomain,
-	manifest_hash: &[u8; 32],
-	ids: &EphemeralKeyIds,
-) -> [u8; 48] {
-	let input = Value::record(
-		ObjectType::PcrCommitment,
-		[Value::Text(domain.label()), Value::Bytes(manifest_hash), ids.value()],
-	);
-	Sha384::digest(input.encode()).into()
 }
