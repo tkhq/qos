@@ -62,6 +62,9 @@ fn flip(bytes: &[u8], i: usize) -> Vec<u8> {
 fn signatures_verify_only_for_their_key_context_and_message() {
 	let quorum = quorum();
 	let sig = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap();
+	let hedged = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap();
+	assert_ne!(hedged, sig);
+	quorum.quorum_key().verify(KEY_FORWARD_AUTH, b"message", &hedged).unwrap();
 	let parsed = Signature::from_cbor(&sig.to_cbor()).unwrap();
 	assert_eq!(parsed, sig);
 	quorum.quorum_key().verify(KEY_FORWARD_AUTH, b"message", &parsed).unwrap();

@@ -7,25 +7,6 @@ use qos_key_set::{
 };
 
 #[test]
-fn hedged_signatures_differ_and_each_verifies_only_its_message() {
-	let key = SigningKey::from_xi(&[7; 32]).unwrap();
-	let (a, b) = (key.sign(b"message").unwrap(), key.sign(b"message").unwrap());
-	assert_ne!(a, b);
-	for sig in [&a[..], &b[..]] {
-		ml_dsa::verify(&key.public_key(), b"message", sig).unwrap();
-		assert_eq!(
-			ml_dsa::verify(&key.public_key(), b"messagf", sig),
-			Err(Error::Signature)
-		);
-	}
-	let other = SigningKey::from_xi(&[8; 32]).unwrap().public_key();
-	assert_eq!(
-		ml_dsa::verify(&other, b"message", &a[..]),
-		Err(Error::Signature)
-	);
-}
-
-#[test]
 fn hpke_opens_only_with_the_same_info_and_aad() {
 	let key = DecapsulationKey::generate().unwrap();
 	let (enc, ciphertext) =

@@ -42,8 +42,9 @@ impl KeyTable {
 	///
 	/// Returns the errors of [`CoseKey::parse`] for a `coseKey` key that is
 	/// not a strict key record or does not hash to its id, and
-	/// [`Error::KeyTable`] for any other malformed, unsorted, duplicate,
-	/// missing or unexpected entry.
+	/// [`Error::KeyTable`] for input that is not a JSON array of entry
+	/// objects and for any other malformed, unsorted, duplicate, missing or
+	/// unexpected entry.
 	pub fn from_json(
 		json: &[u8],
 		ids: &[KeyId],

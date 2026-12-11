@@ -456,7 +456,7 @@ Process:
 
 `info` holds what this crate sets for every envelope. `aad` holds what the calling protocol adds. A mismatch in either makes decryption fail.
 
-`info` is 50 bytes plus the context label (51 plus the label from 24 characters), so at most 115 bytes. RFC 9180 section 7.2.1 requires only 64, so an implementation of this specification must accept an `info` of at least 115 bytes.
+`info` is 50 bytes plus the context label (51 plus the label from 24 characters), so at most 115 bytes. RFC 9180 section 7.2.1 recommends a limit of 64 bytes, so an implementation of this specification must accept an `info` of at least 115 bytes.
 
 The envelope does not authenticate the sender. A protocol that needs sender authentication signs the envelope.
 

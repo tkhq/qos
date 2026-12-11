@@ -7,14 +7,9 @@ Run from this directory: python3 -I generate.py <openssl binary> > ../../vectors
 import base64, hashlib, hmac, json, subprocess, sys, tempfile, os
 
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-try:
-    from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PublicKey
-except ImportError:
-    MLDSA87PublicKey = None
-    print("cryptography has no ML-DSA: signatures are not cross-checked", file=sys.stderr)
 
 OPENSSL = sys.argv[1]
 
@@ -153,8 +148,7 @@ def cose_sign(key, pub, ctx, msg):
     to_sign = cbor(["Signature1", protected, aad, msg])
     sig = sign(key, to_sign)
     assert len(sig) == 4627
-    if MLDSA87PublicKey is not None:
-        MLDSA87PublicKey.from_public_bytes(pub).verify(sig, to_sign)
+    MLDSA87PublicKey.from_public_bytes(pub).verify(sig, to_sign)
     record = {0: 5, 1: Tag(18, [protected, {}, None, sig])}
     return protected, aad, to_sign, sig, record
 
@@ -222,7 +216,6 @@ with tempfile.TemporaryDirectory() as TMP:
     assert len(p256_pub) == 130
     p256_kid = {0: 3, 1: ALG_P256, 2: sha(p256_pub)}
 
-    # Signature.
     message = b"qos_key_set test message 001"
     sig_ctx = "qos/key-forward-auth/v1"
     protected, external_aad, sig_structure, sig_bytes, sig_record = cose_sign("quorum", quorum_pub, sig_ctx, message)
@@ -240,7 +233,6 @@ with tempfile.TemporaryDirectory() as TMP:
         {"reason": "signature of 4626 bytes", "signature_record": sign1(protected, {}, None, sig_bytes[:-1])},
     ]
 
-    # Public key parse rejections.
     def key_record(cose):
         return cbor({0: 1, 1: cose}).hex()
 
@@ -274,14 +266,12 @@ with tempfile.TemporaryDirectory() as TMP:
         "pinned_key_id": cbor(kem_kid).hex(),
     })
 
-    # Signed target.
     binding = sha(b"qos_key_set example manifest")
     share_ctx = "qos/share-post/v1"
     target = cbor({0: 10, 1: context(share_ctx), 2: public_key_record(ALG_ML_KEM_1024, kem_pub), 3: binding})
     _, _, _, target_sig, target_sig_record = cose_sign("ephemeral", ephemeral_pub, "qos/encryption-target/v1", target)
     signed_target = cbor({0: 11, 1: Raw(target), 2: target_sig_record})
 
-    # Envelope.
     info = cbor({0: 9, 1: ALG_ML_KEM_1024, 2: kem_kid[2], 3: context(share_ctx)})
     aad = binding + cbor(ephemeral_kid)
     ikme = bytes(range(0x80, 0xA0))
@@ -299,7 +289,6 @@ with tempfile.TemporaryDirectory() as TMP:
     ciphertext = hpke_seal(shared_secret, info, aad, plaintext)
     envelope = cbor({0: 8, 1: ALG_ML_KEM_1024, 2: kem_kid[2], 3: enc, 4: ciphertext})
 
-    # PCR commitments.
     ephemeral_key_ids = cbor({0: 15, 1: [p256_kid, ephemeral_kid]})
     assert len(ephemeral_key_ids) == 90
 

@@ -96,7 +96,7 @@ pub enum Error {
 	SeedFileRead(std::io::ErrorKind),
 	/// A key table is malformed, or does not hold exactly the manifest's keys.
 	#[error(
-		"key table is not a sorted canonical array of typed entries for exactly the manifest's key ids"
+		"key table is not a sorted array of typed entries for exactly the manifest's key ids"
 	)]
 	KeyTable,
 	/// A one-time target names another context or binding.

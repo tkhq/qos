@@ -12,7 +12,7 @@ use qos_key_set::{
 	pcr_commitment_v2,
 	seed::{EphemeralSeed, QuorumSeed},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha384};
 
 fn vectors() -> Value {
@@ -273,17 +273,20 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 	let aad = hex(&v["envelope_inputs"]["aad"]);
 	assert_eq!(info.len(), 67);
 	let kid = &hex(&v["one_time_target_key"]["digest"]);
-	let expected_info = [
-		&[
-			0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02, 0x58,
-			0x20,
-		][..],
-		kid,
-		&[0x03],
-		&context_record(text(&e["context"])),
-	]
-	.concat();
-	assert_eq!(info, expected_info);
+	let info_for = |label: &str| {
+		[
+			&[
+				0xa4, 0x00, 0x09, 0x01, 0x3a, 0x00, 0x01, 0x00, 0x00, 0x02,
+				0x58, 0x20,
+			][..],
+			kid,
+			&[0x03],
+			&context_record(label),
+		]
+		.concat()
+	};
+	assert_eq!(info, info_for(text(&e["context"])));
+	let key_forward_info = info_for(KEY_FORWARD.label());
 	let expected_aad = [
 		hex(&v["signed_target"]["binding"]),
 		hex(&v["signing_keys"]["ephemeral"]["key_id"]),
@@ -309,10 +312,18 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 		key.open(enc, &info, &aad, ciphertext).unwrap().as_slice(),
 		text(&e["plaintext"]).as_bytes()
 	);
-	assert_eq!(
-		key.open(enc, &info[..info.len() - 1], &aad, ciphertext),
-		Err(Error::Decryption)
-	);
+	let mut changed_enc = enc.to_vec();
+	changed_enc[0] ^= 1;
+	for (enc, info) in [
+		(enc, &info[..info.len() - 1]),
+		(&changed_enc[..], &info[..]),
+		(enc, &key_forward_info[..]),
+	] {
+		assert_eq!(
+			key.open(enc, info, &aad, ciphertext),
+			Err(Error::Decryption)
+		);
+	}
 }
 
 #[test]
@@ -385,6 +396,15 @@ fn the_spec_key_table_loads_in_any_json_layout_and_each_malformed_table_is_refus
 			.unwrap(),
 		quorum.quorum_key()
 	);
+	let e = &entries[0];
+	for entry in [
+		json!([e["id"], e["key"], e["type"]]),
+		json!({"id": [e["id"]["id"], e["id"]["type"]], "key": e["key"], "type": e["type"]}),
+	] {
+		let mut table = entries.clone();
+		table[0] = entry;
+		assert_eq!(load(v, &table.to_string()).unwrap_err(), Error::KeyTable);
+	}
 	for reject in v["rejects"].as_array().unwrap() {
 		assert!(
 			load(reject, text(&reject["table"])).is_err(),
