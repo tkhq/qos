@@ -320,7 +320,7 @@ pub(crate) fn check_binding(
 #[cfg(test)]
 mod tests {
 	use qos_key_set::{
-		EphemeralKeyIds, EphemeralKeys, legacy::P256Public, seed::EphemeralSeed,
+		EphemeralKeyIds, EphemeralKeys, legacy::P256KeyId, seed::EphemeralSeed,
 	};
 	use qos_nsm::{
 		mock::{
@@ -666,8 +666,8 @@ mod tests {
 		.auth_key()
 		.id();
 		let ids = EphemeralKeyIds::new(
-			P256Public::from(inputs.ephemeral_public_key.clone()).id(),
-			Some(auth_key_id),
+			P256KeyId::from_public_key(&inputs.ephemeral_public_key),
+			auth_key_id,
 		);
 		let commitment = |public_key: &[u8]| {
 			let pcr = nitro::expected_manifest_commitment_pcr::<nitro::LiveV2>(

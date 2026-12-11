@@ -13,10 +13,10 @@ use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::ProtocolMsg,
 	services::boot::{
-		ManifestEnvelopeV3, Transport, VersionedManifestEnvelope,
+		AnyKeyId, ManifestEnvelopeV3, Transport, VersionedManifestEnvelope,
 	},
 };
-use qos_key_set::{base64url, legacy::AnyKeyId, role::Quorum};
+use qos_key_set::{base64url, role::Quorum};
 use qos_nsm::{
 	mock::{MockClock, MockNsm},
 	types::NsmResponse,

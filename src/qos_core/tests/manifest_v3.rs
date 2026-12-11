@@ -4,16 +4,16 @@
 use qos_core::protocol::{
 	ProtocolError,
 	services::boot::{
-		ApprovalV3, KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3,
-		ManifestSetV3, ManifestV3, ManifestVersionV3, NamespaceV3, NitroConfig,
-		PivotConfigV3, RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
-		VersionedManifestEnvelope,
+		AnyKeyId, ApprovalV3, KeyTableEntry, ManifestEnvelopeV3,
+		ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
+		NamespaceV3, NitroConfig, PivotConfigV3, RestartPolicy,
+		ShareSetMemberV3, ShareSetV3, Transport, VersionedManifestEnvelope,
 	},
 };
 use qos_key_set::{
-	OperatorKeys, QuorumKeys, base64url,
+	OperatorKeys, QuorumKeys, TypedKeyId, base64url,
 	context::MANIFEST_APPROVAL,
-	legacy,
+	legacy::P256KeyId,
 	seed::{OperatorSeed, QuorumSeed},
 };
 use serde_json::{Value, json};
@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 struct Fixture {
 	operators: Vec<OperatorKeys>,
 	quorum: QuorumKeys,
-	p256_member: legacy::P256Public,
+	p256_member: qos_p256::P256Public,
+	p256_id: P256KeyId,
 }
 
 fn fixture() -> Fixture {
@@ -38,11 +39,9 @@ fn fixture() -> Fixture {
 		QuorumSeed::from_file_contents(&qos_hex::encode(&[9; 32])).unwrap(),
 	)
 	.unwrap();
-	let p256_member = legacy::P256Public::from_bytes(
-		&qos_p256::P256Pair::generate().unwrap().public_key().to_bytes(),
-	)
-	.unwrap();
-	Fixture { operators, quorum, p256_member }
+	let p256_member = qos_p256::P256Pair::generate().unwrap().public_key();
+	let p256_id = P256KeyId::from_public_key(&p256_member);
+	Fixture { operators, quorum, p256_member, p256_id }
 }
 
 impl Fixture {
@@ -95,7 +94,7 @@ impl Fixture {
 					},
 					ShareSetMemberV3 {
 						alias: "yubikey".into(),
-						key_id: legacy::AnyKeyId::P256(self.p256_member.id()),
+						key_id: AnyKeyId::P256(self.p256_id),
 					},
 				],
 			},
@@ -119,11 +118,14 @@ impl Fixture {
 			.iter()
 			.map(|&i| {
 				let key = self.operators[i].auth_key();
-				(key.id().to_string(), key.key_table_entry())
+				(key.id().key_id().digest_text(), key.key_table_entry())
 			})
 			.collect();
 		let quorum = self.quorum.quorum_key();
-		keys.push((quorum.id().to_string(), quorum.key_table_entry()));
+		keys.push((
+			quorum.id().key_id().digest_text(),
+			quorum.key_table_entry(),
+		));
 		table(keys)
 	}
 
@@ -210,10 +212,10 @@ fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 	assert_eq!(manifest["pivot"]["hash"], qos_hex::encode(&[7; 32]));
 	let quorum_key_id = &manifest["namespace"]["quorumKeyId"];
 	assert_eq!(quorum_key_id["type"], "mlDsa87KeyId");
-	assert!(quorum_key_id["id"].as_str().unwrap().starts_with("ml-dsa-87:"));
+	assert!(!quorum_key_id["id"].as_str().unwrap().contains(':'));
 	let p256_member = &manifest["shareSet"]["members"][1]["keyId"];
 	assert_eq!(p256_member["type"], "p256KeyId");
-	assert!(p256_member["id"].as_str().unwrap().starts_with("p256:"));
+	assert!(!p256_member["id"].as_str().unwrap().contains(':'));
 	let approval = &json["manifestSetApprovals"][0];
 	assert_eq!(approval["type"], "approval");
 	assert_eq!(approval["member"]["type"], "operator");
@@ -231,7 +233,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 			"alias": alias,
 			"keyId": {
 				"type": "mlDsa87KeyId",
-				"id": f.operators[i].auth_key().id().to_string(),
+				"id": f.operators[i].auth_key().id().key_id().digest_text(),
 			},
 		})
 	};
@@ -251,7 +253,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 		"alias": "yubikey",
 		"keyId": {
 			"type": "p256KeyId",
-			"id": f.p256_member.id().to_string(),
+			"id": f.p256_id.key_id().digest_text(),
 		},
 	});
 	let documented = json!({
@@ -265,7 +267,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 				"nonce": 1,
 				"quorumKeyId": {
 					"type": "mlDsa87KeyId",
-					"id": f.quorum.quorum_key().id().to_string(),
+					"id": f.quorum.quorum_key().id().key_id().digest_text(),
 				},
 			},
 			"manifestSet": {
@@ -330,7 +332,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
  {
 	let f = fixture();
 	let valid = serde_json::to_value(f.envelope(&[0, 1])).unwrap();
-	let p256_id = f.p256_member.id().to_string();
+	let p256_id = f.p256_id.to_string();
 	let edit = |change: &dyn Fn(&mut Value)| {
 		let mut json = valid.clone();
 		change(&mut json);
@@ -373,7 +375,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 		}),
 		edit(&|json| {
 			json["manifest"]["shareSet"]["members"][1]["keyId"]["type"] =
-				json!("mlDsa87KeyId");
+				json!("mlKem1024KeyId");
 		}),
 		edit(&|json| {
 			json["manifest"]["manifestSet"]["members"][0]["keyId"]["type"] =
@@ -413,7 +415,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 #[test]
 fn p256_manifest_approvals_and_manifest_set_members_do_not_decode() {
 	let f = fixture();
-	let p256_id = f.p256_member.id().to_string();
+	let p256_id = f.p256_id.to_string();
 	let valid = serde_json::to_value(f.envelope(&[0, 1])).unwrap();
 
 	let mut p256_approval = valid.clone();
@@ -513,14 +515,14 @@ fn p256_quorum_key_needs_a_p256_legacy_key_entry_and_p256_share_set_members_none
  {
 	let f = fixture();
 	let mut manifest = f.manifest();
-	manifest.namespace.quorum_key = legacy::AnyKeyId::P256(f.p256_member.id());
+	manifest.namespace.quorum_key = AnyKeyId::P256(f.p256_id);
 	let approvals = vec![f.approval(&manifest, 0), f.approval(&manifest, 1)];
 	let mut entries: Vec<(String, String)> = f
 		.operators
 		.iter()
 		.map(|keys| {
 			(
-				keys.auth_key().id().to_string(),
+				keys.auth_key().id().key_id().digest_text(),
 				keys.auth_key().key_table_entry(),
 			)
 		})
@@ -529,10 +531,10 @@ fn p256_quorum_key_needs_a_p256_legacy_key_entry_and_p256_share_set_members_none
 		envelope(manifest.clone(), table(entries.clone()), approvals.clone());
 	let legacy_entry = json!({
 		"type": "p256LegacyKey",
-		"id": { "type": "p256KeyId", "id": f.p256_member.id().to_string() },
+		"id": { "type": "p256KeyId", "id": f.p256_id.key_id().digest_text() },
 		"key": qos_key_set::base64url::encode(&f.p256_member.to_bytes()),
 	});
-	entries.push((f.p256_member.id().to_string(), legacy_entry.to_string()));
+	entries.push((f.p256_id.key_id().digest_text(), legacy_entry.to_string()));
 
 	let envelope = envelope(manifest, table(entries), approvals);
 	assert_eq!(through_json(&envelope).check_approvals(), Ok(()));

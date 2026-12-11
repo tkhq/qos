@@ -1,6 +1,6 @@
 //! Known-answer vectors from NIST ACVP and Wycheproof.
 
-use qos_key_set::{
+use crate::{
 	CoseKey, Error, KeyId,
 	hpke::DecapsulationKey,
 	ml_dsa::{self, SigningKey},
@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 
 fn kat(name: &str) -> Vec<Value> {
 	let all: Value =
-		serde_json::from_str(include_str!("vectors/kat.json")).unwrap();
+		serde_json::from_str(include_str!("../../tests/vectors/kat.json"))
+			.unwrap();
 	all[name]["tests"].as_array().unwrap().clone()
 }
 
@@ -69,9 +70,10 @@ fn ml_dsa_87_verify_accepts_exactly_the_valid_wycheproof_signatures() {
 }
 
 #[test]
-fn acvp_ml_kem_1024_decapsulation_key_holds_its_encapsulation_key() {
+fn acvp_ml_kem_1024_seeds_give_their_encapsulation_keys() {
 	for test in kat("ml_kem_1024_keygen") {
-		let key = DecapsulationKey::from_bytes(&hex(&test["dk"])).unwrap();
+		let seed = [hex(&test["d"]), hex(&test["z"])].concat();
+		let key = DecapsulationKey::from_bytes(&seed).unwrap();
 		assert_eq!(
 			key.public_key().public_key(),
 			hex(&test["ek"]),
@@ -82,14 +84,35 @@ fn acvp_ml_kem_1024_decapsulation_key_holds_its_encapsulation_key() {
 }
 
 #[test]
-fn ml_kem_1024_decapsulation_yields_the_acvp_shared_secrets() {
-	for test in kat("ml_kem_1024_decap") {
-		let key = DecapsulationKey::from_bytes(&hex(&test["dk"])).unwrap();
-		assert_eq!(
-			key.decapsulate(&hex(&test["c"])).unwrap().as_slice(),
-			hex(&test["k"]),
-			"tcId {}",
-			test["tcId"]
-		);
+fn ml_kem_1024_decapsulation_matches_wycheproof() {
+	for test in kat("ml_kem_1024") {
+		let shared_secret = DecapsulationKey::from_bytes(&hex(&test["seed"]))
+			.and_then(|key| {
+				if test["valid"].as_bool().unwrap() {
+					assert_eq!(
+						key.public_key().public_key(),
+						hex(&test["ek"]),
+						"tcId {}",
+						test["tcId"]
+					);
+				}
+				key.decapsulate(&hex(&test["c"]))
+			});
+		if test["valid"].as_bool().unwrap() {
+			assert_eq!(
+				shared_secret.unwrap().as_slice(),
+				hex(&test["K"]),
+				"tcId {} {}",
+				test["tcId"],
+				test["comment"]
+			);
+		} else {
+			assert!(
+				shared_secret.is_err(),
+				"tcId {} {}",
+				test["tcId"],
+				test["comment"]
+			);
+		}
 	}
 }

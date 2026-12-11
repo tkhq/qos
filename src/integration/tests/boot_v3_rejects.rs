@@ -8,11 +8,10 @@ use qos_core::protocol::{
 	ProtocolError,
 	msg::ProtocolMsg,
 	services::boot::{
-		BridgeConfig, EnvValue, EnvVar, EnvVars, ManifestV3, ShareApprovalV3,
-		Transport,
+		AnyKeyId, BridgeConfig, EnvValue, EnvVar, EnvVars, ManifestV3,
+		ShareApprovalV3, Transport,
 	},
 };
-use qos_key_set::legacy::AnyKeyId;
 use qos_nsm::mock::MockNsm;
 
 const QUORUM_SEED: [u8; 32] = [5; 32];

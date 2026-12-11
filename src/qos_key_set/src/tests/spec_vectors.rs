@@ -1,22 +1,24 @@
 //! Every vector in vectors.json.
 
-use qos_key_set::{
-	CommitmentDomain, CoseKey, Envelope, EphemeralKeyIds, EphemeralKeys, Error,
-	KeyId, KeyTable, QuorumKeyId, QuorumKeys, Signature, SignedTarget,
-	TypedKeyId, base64url,
+use crate::{
+	CoseKey, Envelope, EphemeralKeyIds, EphemeralKeys, Error, KeyId, KeyTable,
+	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, base64url,
 	context::{KEY_FORWARD, KEY_FORWARD_AUTH, SHARE_POST},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
-	legacy::{self, P256Public},
+	legacy::{self, P256KeyId},
 	ml_dsa::{self, SigningKey},
-	pcr_commitment_v2,
 	seed::{EphemeralSeed, QuorumSeed},
+};
+use qos_nsm::nitro::{
+	LiveV2, ManifestCommitmentKind, SetupV2, expected_manifest_commitment_pcr,
+	manifest_pcr_commitment,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha384};
 
 fn vectors() -> Value {
-	serde_json::from_str(include_str!("../vectors.json")).unwrap()
+	serde_json::from_str(include_str!("../../vectors.json")).unwrap()
 }
 
 fn hex(value: &Value) -> Vec<u8> {
@@ -109,7 +111,7 @@ fn signing_keys_from_the_spec_seed_reproduce_their_records_and_ids() {
 #[test]
 fn the_one_time_target_key_reproduces_its_record_and_id() {
 	let v = &vectors()["one_time_target_key"];
-	let key = DecapsulationKey::from_bytes(&hex(&v["decapsulation_key"]))
+	let key = DecapsulationKey::from_bytes(&hex(&v["fips203_seed"]))
 		.unwrap()
 		.public_key();
 	assert_eq!(key.public_key(), hex(&v["public_key"]));
@@ -124,7 +126,9 @@ fn the_one_time_target_key_reproduces_its_record_and_id() {
 #[test]
 fn a_p256_key_id_is_the_sha256_of_the_130_byte_key() {
 	let v = &vectors()["p256_key_id"];
-	let id = P256Public::from_bytes(&hex(&v["public_key"])).unwrap().id();
+	let id = P256KeyId::from_public_key(
+		&qos_p256::P256Public::from_bytes(&hex(&v["public_key"])).unwrap(),
+	);
 	assert_eq!(id.to_cbor(), hex(&v["key_id"]));
 	assert_eq!(id.to_cbor().len(), 44);
 	assert_eq!(id.to_string(), text(&v["key_id_text"]));
@@ -176,8 +180,7 @@ fn the_spec_signature_verifies_only_for_its_key_context_and_message() {
 	let other: QuorumKeyId =
 		QuorumKeyId::from_cbor(&ephemeral.auth_key().id().to_cbor()).unwrap();
 	let as_quorum =
-		qos_key_set::quorum_key(&other, &ephemeral.auth_key().to_cbor())
-			.unwrap();
+		crate::quorum_key(&other, &ephemeral.auth_key().to_cbor()).unwrap();
 	assert_eq!(
 		as_quorum.verify(KEY_FORWARD_AUTH, msg, &sig),
 		Err(Error::Signature)
@@ -187,14 +190,12 @@ fn the_spec_signature_verifies_only_for_its_key_context_and_message() {
 #[test]
 fn malformed_signature_records_are_refused() {
 	let v = vectors();
-	let quorum = quorum();
-	let msg = text(&v["signature"]["message"]).as_bytes();
 	for reject in v["signature_parse_rejects"].as_array().unwrap() {
-		let verifies = Signature::from_cbor(&hex(&reject["signature_record"]))
-			.is_ok_and(|sig| {
-				quorum.quorum_key().verify(KEY_FORWARD_AUTH, msg, &sig).is_ok()
-			});
-		assert!(!verifies, "{}", reject["reason"]);
+		assert!(
+			Signature::from_cbor(&hex(&reject["signature_record"])).is_err(),
+			"{}",
+			reject["reason"]
+		);
 	}
 }
 
@@ -301,7 +302,7 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 	let enc = &bytes[48..48 + 1568];
 	let ciphertext = &bytes[48 + 1568 + 3..];
 	let key = DecapsulationKey::from_bytes(&hex(
-		&v["one_time_target_key"]["decapsulation_key"],
+		&v["one_time_target_key"]["fips203_seed"],
 	))
 	.unwrap();
 	assert_eq!(
@@ -326,24 +327,38 @@ fn the_spec_envelope_opens_with_its_info_and_aad() {
 	}
 }
 
+fn check_pcr_commitment<K: ManifestCommitmentKind>(
+	d: &Value,
+	manifest_hash: &[u8],
+	public_key: &[u8],
+) {
+	assert_eq!(text(&d["domain"]), K::DOMAIN);
+	let commitment =
+		manifest_pcr_commitment::<K>(manifest_hash, public_key).unwrap();
+	assert_eq!(
+		Sha384::digest(text(&d["input"]).as_bytes())[..],
+		commitment[..]
+	);
+	assert_eq!(commitment[..], hex(&d["commitment"]));
+	let pcr = expected_manifest_commitment_pcr::<K>(manifest_hash, public_key)
+		.unwrap();
+	assert_eq!(pcr[..], hex(&d["pcr"]));
+}
+
 #[test]
 fn the_spec_pcr_commitments_reproduce_for_both_domains() {
 	let v = &vectors()["pcr_commitment"];
-	let bytes = hex(&v["ephemeral_key_ids"]);
-	assert_eq!(bytes.len(), 90);
-	let ids = EphemeralKeyIds::from_cbor(&bytes).unwrap();
-	assert_eq!(ids.to_cbor(), bytes);
-	let hash: [u8; 32] = hex(&v["manifest_hash"]).try_into().unwrap();
-	for (name, domain) in
-		[("setup", CommitmentDomain::Setup), ("live", CommitmentDomain::Live)]
-	{
-		let d = &v[name];
-		let commitment = pcr_commitment_v2(domain, &hash, &ids);
-		assert_eq!(Sha384::digest(hex(&d["input"]))[..], commitment[..]);
-		assert_eq!(commitment[..], hex(&d["commitment"]));
-		let pcr = Sha384::digest([[0u8; 48], commitment].concat());
-		assert_eq!(pcr[..], hex(&d["pcr"]));
-	}
+	let key_ids = hex(&v["ephemeral_key_ids"]);
+	assert_eq!(key_ids.len(), 90);
+	assert_eq!(
+		EphemeralKeyIds::from_cbor(&key_ids).unwrap().to_cbor(),
+		key_ids
+	);
+	let manifest_hash = hex(&v["manifest_hash"]);
+	let public_key =
+		[hex(&vectors()["p256_key_id"]["public_key"]), key_ids].concat();
+	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &public_key);
+	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &public_key);
 }
 
 #[test]
@@ -392,7 +407,7 @@ fn the_spec_key_table_loads_in_any_json_layout_and_each_malformed_table_is_refus
 	let quorum = quorum();
 	let ml_dsa = quorum.quorum_key().id();
 	assert_eq!(
-		&qos_key_set::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
+		&crate::quorum_key(&ml_dsa, table.key(ml_dsa.key_id()).unwrap())
 			.unwrap(),
 		quorum.quorum_key()
 	);

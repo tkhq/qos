@@ -137,7 +137,10 @@ impl KemKeyId {
 }
 
 impl P256KeyId {
-	pub(crate) fn from_encoding(encoding: &[u8]) -> Self {
-		Self(KeyId::p256(encoding))
+	/// The id of a legacy `qos_p256` public key: SHA-256 of its 130-byte
+	/// encoding.
+	#[must_use]
+	pub fn from_public_key(key: &qos_p256::P256Public) -> Self {
+		Self(KeyId::p256(&key.to_bytes()))
 	}
 }

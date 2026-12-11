@@ -6,8 +6,6 @@ use qos_key_set::{
 	Envelope, OneTimeKey, Signature, SignedTarget, TypedKeyId as _, base64url,
 	context::{KEY_FORWARD, KEY_FORWARD_AUTH},
 	encrypt_to_attested_target,
-	legacy::AnyKeyId,
-	target_aad,
 };
 use qos_nsm::{
 	nitro::{ManifestAttestationInput, attestation_doc_from_der},
@@ -21,9 +19,10 @@ use crate::protocol::{
 	services::{
 		attestation,
 		boot::{
-			EphemeralKinds, ManifestEnvelopeV3, ManifestV3, Transport,
-			VersionedManifest, VersionedManifestEnvelope, encode_auth_key,
-			manifest::canonical_json_hash, put_manifest_and_pivot,
+			AnyKeyId, EphemeralKinds, ManifestEnvelopeV3, ManifestV3,
+			Transport, VersionedManifest, VersionedManifestEnvelope,
+			encode_auth_key, manifest::canonical_json_hash,
+			put_manifest_and_pivot,
 		},
 		provision::{
 			TARGET_LIFETIME_MS, derives_quorum_key, put_quorum_key, quorum_keys,
@@ -154,7 +153,7 @@ fn open_key_forward(
 				.ok_or(ProtocolError::NoKeyForwardTarget)?;
 			let bytes = target
 				.key
-				.decrypt(&target.aad, &envelope)
+				.decrypt(&envelope)
 				.map_err(|_| ProtocolError::DecryptionFailed)?;
 			master_seed(&bytes)?
 		}
@@ -168,11 +167,16 @@ fn open_key_forward(
 	Ok(pair)
 }
 
+/// A boot key forward's attestation and, when the boot makes an auth key,
+/// that key with the key-forward target issued, if any.
+pub(in crate::protocol) type BootKeyForward =
+	(NsmResponse, Option<(String, Option<String>)>);
+
 pub(in crate::protocol) fn boot_key_forward(
 	state: &mut ProtocolState,
 	manifest_envelope: impl Into<VersionedManifestEnvelope>,
 	pivot: &[u8],
-) -> Result<(NsmResponse, Option<String>, Option<String>), ProtocolError> {
+) -> Result<BootKeyForward, ProtocolError> {
 	let manifest_envelope = manifest_envelope.into();
 	let (nsm_response, auth, manifest_hash) =
 		put_manifest_and_pivot(state, &manifest_envelope, pivot)?;
@@ -188,7 +192,6 @@ pub(in crate::protocol) fn boot_key_forward(
 		let target = base64url::encode(&target.to_cbor());
 		state.key_forward_target = Some(KeyForwardTarget {
 			key,
-			aad: target_aad(&manifest_hash, &auth.auth_key().id()),
 			target: target.clone(),
 			expires_at_ms: state
 				.attestor
@@ -199,14 +202,13 @@ pub(in crate::protocol) fn boot_key_forward(
 	} else {
 		None
 	};
-	Ok((nsm_response, ephemeral_auth_key, target))
+	Ok((nsm_response, ephemeral_auth_key.map(|auth_key| (auth_key, target))))
 }
 
-/// The one-time key-forward target a boot issued: its key, the AAD its
-/// envelope binds and the signed target as sent.
+/// The one-time key-forward target a boot issued: its key and the signed
+/// target as sent.
 pub(crate) struct KeyForwardTarget {
 	key: OneTimeKey,
-	aad: Vec<u8>,
 	target: String,
 	expires_at_ms: u64,
 }
@@ -224,15 +226,20 @@ impl KeyForwardTarget {
 pub(in crate::protocol) fn retry_boot_key_forward(
 	state: &mut ProtocolState,
 	manifest_envelope: &VersionedManifestEnvelope,
-) -> Result<(NsmResponse, Option<String>, Option<String>), ProtocolError> {
+) -> Result<BootKeyForward, ProtocolError> {
 	if state.handles.get_manifest_envelope()? != *manifest_envelope {
 		return Err(ProtocolError::KeyForwardBootMismatch);
 	}
 	let (nsm_response, ephemeral_auth_key, _) =
 		attestation::live_attestation_doc(state)?;
-	let target =
-		state.key_forward_target.as_ref().map(|target| target.target.clone());
-	Ok((nsm_response, ephemeral_auth_key, target))
+	let auth_key_and_target = ephemeral_auth_key.map(|auth_key| {
+		let target = state
+			.key_forward_target
+			.as_ref()
+			.map(|target| target.target.clone());
+		(auth_key, target)
+	});
+	Ok((nsm_response, auth_key_and_target))
 }
 
 pub(in crate::protocol) fn export_key(
@@ -267,15 +274,13 @@ fn export_key_internal(
 ) -> Result<EncryptedQuorumKey, ProtocolError> {
 	let new_manifest_envelope = new_manifest_envelope.into();
 	let old_manifest_envelope = state.handles.get_manifest_envelope()?;
-	let kinds = EphemeralKinds::of(&new_manifest_envelope);
-	let key_forward = new_manifest_envelope.transports().1;
 	let v3_quorum_key = match &new_manifest_envelope {
 		VersionedManifestEnvelope::V3(envelope) => {
 			Some(envelope.manifest.namespace.quorum_key)
 		}
 		_ => None,
 	};
-	let new_manifest_hash = validate_manifest(
+	let (new_manifest_hash, kinds, key_forward) = validate_manifest(
 		new_manifest_envelope,
 		old_manifest_envelope,
 		attestation_doc,
@@ -343,7 +348,7 @@ fn validate_manifest(
 	new_manifest_envelope: impl Into<VersionedManifestEnvelope>,
 	old_manifest_envelope: impl Into<VersionedManifestEnvelope>,
 	attestation_doc: &AttestationDoc,
-) -> Result<Hash256, ProtocolError> {
+) -> Result<(Hash256, EphemeralKinds, Transport), ProtocolError> {
 	let new_manifest_envelope = new_manifest_envelope.into();
 	let old_manifest_envelope = old_manifest_envelope.into();
 	// 2. Check the signatures over the New Manifest. Ensures that K Manifest
@@ -354,9 +359,8 @@ fn validate_manifest(
 		return Err(ProtocolError::BadShareSetApprovals);
 	}
 
-	if new_manifest_envelope.transports().1
-		!= old_manifest_envelope.transports().1
-	{
+	let key_forward = new_manifest_envelope.transports().1;
+	if key_forward != old_manifest_envelope.transports().1 {
 		return Err(ProtocolError::KeyForwardTransportMismatch);
 	}
 	let kinds = EphemeralKinds::of(&new_manifest_envelope);
@@ -417,7 +421,7 @@ fn validate_manifest(
 		});
 	}
 
-	Ok(new_manifest_hash)
+	Ok((new_manifest_hash, kinds, key_forward))
 }
 
 /// Steps 3 through 5 of [`validate_manifest`] for manifests before v3.
@@ -1126,8 +1130,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::NotEnoughApprovals)
+				)
+				.err(),
+				Some(ProtocolError::NotEnoughApprovals)
 			);
 		}
 
@@ -1146,8 +1151,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::InvalidManifestApproval(bad_approval))
+				)
+				.err(),
+				Some(ProtocolError::InvalidManifestApproval(bad_approval))
 			);
 		}
 
@@ -1177,8 +1183,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::NotManifestSetMember)
+				)
+				.err(),
+				Some(ProtocolError::NotManifestSetMember)
 			);
 		}
 	}
@@ -1217,8 +1224,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::QosAttestError(
+				)
+				.err(),
+				Some(ProtocolError::QosAttestError(
 					"DifferentPcr0 { expected: \"8080808080808080808080808080808080808080808080808080808080808080\", actual: \"0404040404040404040404040404040404040404040404040404040404040404\" }".to_string()
 				))
 			);
@@ -1256,8 +1264,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::QosAttestError(
+				)
+				.err(),
+				Some(ProtocolError::QosAttestError(
 					"DifferentPcr1 { expected: \"8080808080808080808080808080808080808080808080808080808080808080\", actual: \"0303030303030303030303030303030303030303030303030303030303030303\" }".to_string()
 				))
 			);
@@ -1295,8 +1304,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::QosAttestError(
+				)
+				.err(),
+				Some(ProtocolError::QosAttestError(
 					"DifferentPcr2 { expected: \"8080808080808080808080808080808080808080808080808080808080808080\", actual: \"0202020202020202020202020202020202020202020202020202020202020202\" }".to_string()
 				))
 			);
@@ -1334,8 +1344,9 @@ mod test {
 					&new_manifest_envelope,
 					&manifest_envelope,
 					&att_doc
-				),
-				Err(ProtocolError::QosAttestError(
+				)
+				.err(),
+				Some(ProtocolError::QosAttestError(
 					"DifferentPcr3 { expected: \"8080808080808080808080808080808080808080808080808080808080808080\", actual: \"0101010101010101010101010101010101010101010101010101010101010101\" }".to_string()
 				))
 			);

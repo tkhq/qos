@@ -5,7 +5,9 @@
 //! where `proxy-re-encrypt-share` reads one, which only skips the check.
 
 use std::{
+	fs::Permissions,
 	io::Write as _,
+	os::unix::fs::PermissionsExt as _,
 	path::Path,
 	process::{Command, Output, Stdio},
 };
@@ -218,13 +220,21 @@ async fn operators_boot_and_post_shares(
 		let encrypted =
 			P256Public::from_hex_file(&public).unwrap().encrypt(share).unwrap();
 		std::fs::write(tmp.join(format!("{holder}.share")), encrypted).unwrap();
+		let hex = std::fs::read_to_string(&public).unwrap();
+		std::fs::write(&public, format!(" \n{hex}\n")).unwrap();
 	}
 
 	let quorum_key = tmp.join("quorum_key.pub");
 	let quorum_pair =
 		P256Pair::from_master_seed(&Zeroizing::new(QUORUM_SEED)).unwrap();
-	std::fs::write(&quorum_key, quorum_pair.public_key().to_hex_bytes())
-		.unwrap();
+	std::fs::write(
+		&quorum_key,
+		format!(
+			" \n{}\n",
+			qos_hex::encode(&quorum_pair.public_key().to_bytes())
+		),
+	)
+	.unwrap();
 	let pivot = tmp.join("pivot");
 	std::fs::write(&pivot, PIVOT).unwrap();
 	let pivot_hash = tmp.join("pivot-hash.txt");
@@ -289,6 +299,7 @@ async fn operators_boot_and_post_shares(
 		}
 	}
 	operator_reviews_the_manifest(tmp, &local_inputs);
+	v2_envelope_skips_v3_approvals(tmp, &share_set, &approvals);
 	let legacy = P256Pair::generate().unwrap();
 	let legacy_approval = Approval {
 		member: QuorumMember {
@@ -592,6 +603,104 @@ fn post_shares_to_the_p256_ephemeral_key(
 	}
 }
 
+/// A v2 manifest of the same namespace and nonce, approved by the share
+/// holders into the approvals directory that holds the v3 approvals, still
+/// gets its envelope, and a v2 approval never replaces a v3 one, even one
+/// it cannot read. The directory also holds a v3 approval from a client
+/// that wrote key id nodes with the key id text.
+fn v2_envelope_skips_v3_approvals(
+	tmp: &Path,
+	share_set: &Path,
+	approvals: &Path,
+) {
+	let manifest = tmp.join("manifest_v2");
+	let pivot_hash = tmp.join("pivot-hash.txt");
+	let quorum_key = tmp.join("quorum_key.pub");
+	let inputs = [
+		"--qos-release-dir",
+		QOS_DIST_DIR,
+		"--pcr3-preimage-path",
+		PCR3_PRE_IMAGE_PATH,
+		"--pivot-hash-path",
+		path(&pivot_hash),
+		"--quorum-key-path",
+		path(&quorum_key),
+		"--manifest-set-dir",
+		path(share_set),
+		"--share-set-dir",
+		path(share_set),
+		"--manifest-path",
+		path(&manifest),
+	];
+	let mut generate = vec![
+		"generate-manifest",
+		"--use-manifest-version",
+		"2",
+		"--nonce",
+		"1",
+		"--namespace",
+		"pq",
+		"--restart-policy",
+		"never",
+	];
+	generate.extend(&inputs);
+	client_ok(&generate);
+
+	let v3_approval = approvals.join("op1-pq-1.v3.approval");
+	let v3_bytes = std::fs::read(&v3_approval).unwrap();
+	let v3_at_v2_path = approvals.join("holder1-pq-1.approval");
+	let holders = ["holder1", "holder2"];
+	let secrets = holders.map(|holder| tmp.join(format!("{holder}.secret")));
+	let approve = |i: usize| {
+		let mut approve = vec![
+			"approve-manifest",
+			"--secret-path",
+			path(&secrets[i]),
+			"--alias",
+			holders[i],
+			"--manifest-approvals-dir",
+			path(approvals),
+			"--unsafe-auto-confirm",
+		];
+		approve.extend(&inputs);
+		approve
+	};
+	for mode in [0o644, 0o200] {
+		std::fs::write(&v3_at_v2_path, &v3_bytes).unwrap();
+		std::fs::set_permissions(&v3_at_v2_path, Permissions::from_mode(mode))
+			.unwrap();
+		let output = client(&approve(0));
+		assert!(!output.status.success(), "{output:?}");
+		assert!(
+			String::from_utf8_lossy(&output.stdout).contains("v3 approval"),
+			"{output:?}"
+		);
+		std::fs::set_permissions(&v3_at_v2_path, Permissions::from_mode(0o644))
+			.unwrap();
+		assert_eq!(std::fs::read(&v3_at_v2_path).unwrap(), v3_bytes);
+	}
+	std::fs::remove_file(&v3_at_v2_path).unwrap();
+	std::fs::copy(
+		"./mock/v3_approval_key_id_text.approval",
+		approvals.join("op1-pq-0.approval"),
+	)
+	.unwrap();
+
+	for i in 0..holders.len() {
+		client_ok(&approve(i));
+	}
+	client_ok(&[
+		"generate-manifest-envelope",
+		"--manifest-approvals-dir",
+		path(approvals),
+		"--manifest-path",
+		path(&manifest),
+		"--manifest-envelope-path",
+		path(&tmp.join("manifest_envelope_v2")),
+	]);
+	std::fs::remove_file(approvals.join("op1-pq-0.approval")).unwrap();
+}
+
 /// `approve-manifest` shows the operator every pivot setting and both
 /// transports, and approves nothing once one of them is refused.
 fn operator_reviews_the_manifest(tmp: &Path, local_inputs: &[&str]) {
@@ -685,7 +794,7 @@ fn get_ephemeral_key_hex_takes_the_p256_key(
 		)
 		.unwrap();
 		let ids = EphemeralKeyIds::from_cbor(auth_key_id).unwrap();
-		assert_eq!(ids.auth(), Some(&keys.auth_key().id()));
+		assert_eq!(ids.auth(), &keys.auth_key().id());
 	} else {
 		assert!(auth_key_id.is_empty());
 		assert!(!auth_seed.exists());

@@ -18,6 +18,7 @@ members = [
   "src/signed_echo",
   # special members that are not default-members
   "src/qos_crypto/fuzz",
+  "src/qos_key_set/fuzz",
   "src/qos_net/fuzz",
   "src/qos_nsm/fuzz",
   "src/qos_p256/fuzz",
@@ -84,11 +85,10 @@ hex-literal = "0.4.0"
 hickory-resolver = { version = "0.26.2", features = ["tokio", "dnssec-ring"], default-features = false }
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", features = ["zeroize"], default-features = false }
-hpke = { version = "0.15.2", features = ["aes", "alloc", "hkdfsha2", "nistp"], default-features = false }
+hpke = { version = "0.15.2", features = ["aes", "alloc", "hkdfsha2", "mlkem"], default-features = false }
 httparse = { version = "1.9.4", default-features = false }
 lazy_static = "1.4"
 libc = "=0.2.174"
-ml-kem = { version = "0.3.7", features = ["zeroize"], default-features = false }
 nix = { version = "0.30.1", features = ["socket"], default-features = false }
 p256 = { version = "0.14.0", default-features = false }
 # yubikey 0.8 takes p256 0.13 types in its API; only qos_client's smartcard
@@ -104,8 +104,6 @@ serde_bytes = { version = "0.11.10", default-features = false }
 serde_json = { version = "1" }
 sha2 = { version = "0.11.0", features = ["zeroize"], default-features = false }
 sha3 = { version = "0.12.0", features = ["zeroize"], default-features = false }
-shake = { version = "0.1.0", features = ["zeroize"], default-features = false }
-subtle = { version = "2.6", default-features = false }
 thiserror = { version = "2.0.12", features = ["std"], default-features = false }
 tokio = { version = "1.47.1", features = ["macros", "rt-multi-thread"], default-features = false }
 tokio-rustls = { version = "0.26.2" }

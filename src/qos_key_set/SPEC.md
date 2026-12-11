@@ -12,7 +12,7 @@ A QOS Key Set has two algorithms and four kinds of key:
 4. **One-Time Encryption Target** - ML-KEM-1024 key from fresh randomness, used for one message
 
 - A key either signs or receives encrypted data, never both.
-- There is no long-lived encryption key. A sender encrypts only to a one-time target that an auth key signed (section 5).
+- There is no long-lived encryption key. A sender encrypts only to a one-time target that an ephemeral auth key signed (section 5).
 - Every signature and ciphertext is bound to a context label (section 6).
 - Keys and signatures are COSE structures (`COSE_Key`, `COSE_Sign1`) in deterministic CBOR, and every object is a typed map (section 7).
 - A boot also keeps a legacy P-256 ephemeral key for pivot apps, and a manifest may keep a legacy P-256 quorum key. This specification covers only their key ids, the legacy key table entry and the PCR commitments that name them.
@@ -157,7 +157,7 @@ P256KeyId = {
 
 The text form, for logs and the CLI, is `text_name(alg) || ":" || base64url(digest)`. A parser rejects a type and alg pair that is not in this CDDL.
 
-In JSON, a key id is a typed node that holds the text form: `{"type": "mlDsa87KeyId", "id": "ml-dsa-87:…"}`. The node type follows the suite: `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a node whose type and `id` prefix disagree, and a bare string where a key id node belongs.
+In JSON, a key id is a typed node: `{"type": "mlDsa87KeyId", "id": "<base64url of the digest>"}`. The node type names the suite: `mlDsa87KeyId`, `mlKem1024KeyId` or `p256KeyId`. A parser rejects a bare string where a key id node belongs.
 
 ### Operations
 
@@ -226,12 +226,12 @@ The manifest envelope carries the keys that the manifest names by id. The key ta
 [
   {
     "type": "coseKey",
-    "id": { "type": "mlDsa87KeyId", "id": "ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8" },
+    "id": { "type": "mlDsa87KeyId", "id": "ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8" },
     "key": "<base64url of the PublicKey CBOR bytes>"
   },
   {
     "type": "p256LegacyKey",
-    "id": { "type": "p256KeyId", "id": "p256:<base64url of the digest>" },
+    "id": { "type": "p256KeyId", "id": "<base64url of the digest>" },
     "key": "<base64url of the 130-byte P-256 public key>"
   }
 ]
@@ -255,8 +255,9 @@ Process:
   2. Reject an entry with a member other than type, id and key, or a type other than "coseKey" and "p256LegacyKey"
   3. Reject unless the entries are sorted by the id text, bytewise, with no id twice
   4. For each entry:
-     a. id = KeyId parsed from the id text of the entry's key id node; reject on error,
-        on a node with a member other than type and id, and on a node type that does not match the id prefix
+     a. Reject a key id node with a member other than type and id, or an unknown node type.
+        id = KeyId { suite of the node type, digest = base64url decode of the node's id (section 7) };
+        reject unless the digest is 32 bytes
      b. bytes = base64url decode of key (section 7); reject on error
      c. If type is "coseKey":
           reject unless the node type is "mlDsa87KeyId"
@@ -355,7 +356,8 @@ Output:
 
 Process:
   1. Decode with the strict decoder. Reject unless type == TYPE_SIGNATURE, tag 18, four items,
-     an empty unprotected map, payload nil and a 4627-byte signature
+     a protected header that decodes with the strict decoder to exactly the Header labels
+     (alg ALG, a 32-byte kid, typ TYP), an empty unprotected map, payload nil and a 4627-byte signature
   2. expected = deterministic CBOR of Header { kid = digest of public_key }
   3. Reject unless the protected bytes equal expected
   4. aad = deterministic CBOR of Context { 0: TYPE_CONTEXT, 1: context }
@@ -464,7 +466,7 @@ The envelope does not authenticate the sender. A protocol that needs sender auth
 
 ### Purpose
 
-A receiver never publishes a long-lived encryption key. For each message it makes a fresh ML-KEM-1024 key, signs it with its auth key, opens one envelope with it and deletes it.
+An enclave never publishes a long-lived encryption key. For each message it makes a fresh ML-KEM-1024 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
 
 ### Constants
 
@@ -506,7 +508,7 @@ NEW_TARGET(context, binding, auth_private) -> (one_time_key, signed_target)
 Input:
   context: encryption context ("qos/share-post/v1" or "qos/key-forward/v1")
   binding: 32 bytes
-  auth_private: ML-DSA-87 private key of the ephemeral or Operator auth key
+  auth_private: ML-DSA-87 private key of the ephemeral auth key
 
 Output:
   one_time_key: ML-KEM-1024 private key, held in memory only
@@ -528,7 +530,7 @@ Input:
   signed_target: CBOR bytes of a SignedTarget
   context: encryption context that the sender intends
   binding: 32 bytes that the sender trusts
-  auth_public: ML-DSA-87 public key, already checked against a pinned id
+  auth_public: ML-DSA-87 ephemeral auth key, already checked against a pinned id
 
 Output:
   receiver_public: ML-KEM-1024 public key, or error
@@ -546,12 +548,13 @@ Process:
 #### Open
 
 ```text
-OPEN(aad, envelope, one_time_key) -> plaintext
+OPEN(envelope, one_time_key) -> plaintext
 
 Process:
-  1. plaintext = DECRYPT(the context of one_time_key, aad, envelope, one_time_key)
-  2. Delete one_time_key, whether or not step 1 succeeded
-  3. Return plaintext
+  1. aad = TARGET_AAD(the binding of the target, KeyId of the auth key that signed it)
+  2. plaintext = DECRYPT(the context of one_time_key, aad, envelope, one_time_key)
+  3. Delete one_time_key, whether or not step 2 succeeded
+  4. Return plaintext
 ```
 
 ### Open Targets
@@ -565,22 +568,20 @@ Process:
 
 ### Target AAD
 
-Every envelope to a one-time target, enclave or operator, uses this AAD:
+Every envelope to a one-time target uses this AAD. Both sides build it from the target itself; the calling protocol adds nothing.
 
 ```text
 TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id      32 + 41 bytes
 
-  binding:     the 32-byte binding of the target (the manifest hash for an enclave target;
-               the value that the calling protocol defines for an operator target)
-  auth_key_id: the KeyId of the auth key that signed the target
+  binding:     the 32-byte binding of the target (the manifest hash)
+  auth_key_id: the KeyId of the ephemeral auth key that signed the target
 ```
 
 ### PCR Commitments
 
-An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys). A boot whose manifest sets both transports to P-256 uses the v1 commitment of `qos_nsm`, unchanged. Every other boot uses v2, defined here, which commits to a list of typed key ids.
+An enclave commits its ephemeral keys and its manifest hash in PCR16 (setup keys) and PCR17 (live keys) with the manifest PCR commitment of `qos_nsm`. A boot whose manifest sets both transports to P-256 uses the v1 domains, unchanged, and its attestation document's `public_key` is the P-256 ephemeral public key. Every other boot uses the v2 domains below, and its `public_key` is the P-256 ephemeral public key followed by an `EphemeralKeyIds` record, a list of typed key ids. Both use the same preimage; only the domain and the committed bytes differ: v1 commits the P-256 public key, v2 the `EphemeralKeyIds` record.
 
 ```text
-TYPE_PCR_COMMITMENT    = 14
 TYPE_EPHEMERAL_KEY_IDS = 15
 SETUP_DOMAIN           = "qos-setup-manifest-pcr-commitment-v2"
 LIVE_DOMAIN            = "qos-live-manifest-pcr-commitment-v2"
@@ -589,17 +590,11 @@ LIVE_DOMAIN            = "qos-live-manifest-pcr-commitment-v2"
 ```cddl
 EphemeralKeyIds = {
   0 => 15,                  ; type: TYPE_EPHEMERAL_KEY_IDS
-  1 => [+ KeyId],           ; the P-256 ephemeral key id (P256KeyId), then the ML-DSA-87 auth key id
-}
-PcrCommitment = {
-  0 => 14,                  ; type: TYPE_PCR_COMMITMENT
-  1 => tstr,                ; SETUP_DOMAIN or LIVE_DOMAIN
-  2 => bstr .size 32,       ; manifest hash
-  3 => EphemeralKeyIds,
+  1 => [KeyId, KeyId],      ; the P-256 ephemeral key id (P256KeyId), then the ML-DSA-87 auth key id
 }
 ```
 
-The manifest's transports fix the list. When either transport is ML-KEM-1024, the list is the P-256 ephemeral key id followed by the ML-DSA-87 auth key id. The attestation document's `public_key` holds the `EphemeralKeyIds` record of the same keys (90 bytes).
+The list is always the P-256 ephemeral key id followed by the ML-DSA-87 auth key id. The attestation document's `public_key` holds the 130-byte P-256 ephemeral public key, then the `EphemeralKeyIds` record of the same keys (90 bytes).
 
 ```text
 PCR_VALUE(domain, manifest_hash, key_ids) -> pcr
@@ -611,7 +606,9 @@ Input:
 
 Process:
   1. Decode key_ids with the strict decoder and check the EphemeralKeyIds schema
-  2. input = deterministic CBOR of PcrCommitment { 14, domain, manifest_hash, key_ids }
+  2. input = QOS canonical JSON of
+       { "domain": domain, "ephemeralPublicKey": hex(key_ids), "manifestHash": hex(manifest_hash) }
+       // the qos_nsm manifest commitment preimage, with lowercase hex
   3. commitment = SHA-384(input)
   4. Return SHA-384(48 zero bytes || commitment)      // one extension of the zero-initialized PCR
 ```
@@ -622,13 +619,13 @@ Before it encrypts to an enclave target, the sender checks, in order:
 
 1. The attestation document verifies: the chain to the AWS Nitro root, PCR0 to PCR3 from the approved manifest, and every release-pinned PCR present.
 2. Its `user_data` field equals the approved manifest hash.
-3. Its `public_key` field parses as an `EphemeralKeyIds` record. The list is the one the approved manifest's transports require, and the received ephemeral auth key hashes to the ML-DSA-87 id in it.
-4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN`, the approved manifest hash, the `public_key` bytes). This refuses a live-key attestation document, whose `public_key` holds the live keys.
+3. Its `public_key` field is a 130-byte P-256 public key followed by an `EphemeralKeyIds` record whose P-256 key id is that key's, and the received ephemeral auth key hashes to the ML-DSA-87 id in it.
+4. PCR16 equals `PCR_VALUE(SETUP_DOMAIN`, the approved manifest hash, the `EphemeralKeyIds` record bytes). This refuses a live-key attestation document, whose `public_key` holds the live keys.
 5. `VERIFY_TARGET` succeeds with that auth key, the intended context and the approved manifest hash.
 
 For a key forward, the approved manifest is the new node's manifest. The exporter also runs its manifest checks on it (approvals, quorum key id, manifest set, namespace, nonce, PCR3) before it encrypts. A sender refuses a manifest whose transport for the operation is weaker than its own policy: `qos_client` has a minimum share-post transport, and an exporter whose own key-forward transport is ML-KEM-1024 refuses a P-256 one.
 
-The sender then encrypts with:
+The sender then encrypts to the verified target, with:
 
 ```text
 aad = TARGET_AAD(manifest_hash, KeyId of the ephemeral auth key)      32 + 41 bytes
@@ -658,7 +655,7 @@ A signature carries no context. The signer and the verifier each put the Context
 | `qos/manifest-approval/v1` | Operator auth key signature: a manifest-set approval |
 | `qos/share-approval/v1` | Operator auth key signature: a share-set approval at provisioning |
 | `qos/key-forward-auth/v1` | Quorum Key signature on a key-forward envelope |
-| `qos/encryption-target/v1` | Ephemeral or Operator auth key signature on a target |
+| `qos/encryption-target/v1` | Ephemeral auth key signature on a target |
 | `qos/key-forward/v1` | Encryption to a one-time target |
 | `qos/share-post/v1` | Encryption to a one-time target |
 
@@ -681,18 +678,13 @@ A signature carries no context. The signer and the verifier each put the Context
 | 1 | `TYPE_PUBLIC_KEY` | `PublicKey` | 1: `COSE_Key` | active | 2 |
 | 2 | `TYPE_KEY_ID` | `KeyId`, COSE key thumbprint | 1: alg, 2: digest | active | 2 |
 | 3 | `TYPE_P256_KEY_ID` | `KeyId`, SHA-256 of a legacy 130-byte P-256 public key | 1: alg (`-65540`), 2: digest | active, legacy | 2 |
-| 4 | | `KeyId`, digest derived from a seed | | reserved | |
-| 5 | `TYPE_SIGNATURE` | Signature | 1: `COSE_Sign1` (tag 18) | active | 3 |
+| 5 | `TYPE_SIGNATURE` | Signature; `alg` in the protected header names the scheme | 1: `COSE_Sign1` (tag 18) | active | 3 |
 | 6 | `TYPE_CONTEXT` | Context | 1: label | active | 6 |
-| 7 | | Context with a binding | | reserved | |
-| 8 | `TYPE_ENVELOPE` | Envelope | 1: alg, 2: kid, 3: enc, 4: ciphertext | active | 4 |
+| 8 | `TYPE_ENVELOPE` | Envelope; `alg` names the HPKE suite | 1: alg, 2: kid, 3: enc, 4: ciphertext | active | 4 |
 | 9 | `TYPE_ENVELOPE_INFO` | `EnvelopeInfo` (HPKE `info`, never sent) | 1: alg, 2: kid, 3: Context | active | 4 |
 | 10 | `TYPE_TARGET` | Target | 1: Context, 2: `PublicKey`, 3: `manifest_hash` | active | 5 |
 | 11 | `TYPE_SIGNED_TARGET` | `SignedTarget` | 1: Target, 2: Signature | active | 5 |
-| 12 | | `KeyTable` (unused: the key table is JSON, section 2) | | reserved | |
-| 13 | | Wrapped seed | | reserved | |
-| 14 | `TYPE_PCR_COMMITMENT` | `PcrCommitment` (hashed into PCR16 or PCR17, never sent) | 1: domain, 2: manifest hash, 3: `EphemeralKeyIds` | active | 5 |
-| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
+| 15 | `TYPE_EPHEMERAL_KEY_IDS` | `EphemeralKeyIds` (in the attestation document's `public_key`) | 1: list of `KeyId` | active | 5 |
 
 **Algorithms.** COSE `alg` values.
 
@@ -700,7 +692,6 @@ A signature carries no context. The signer and the verifier each put the Context
 |---|---|---|---|
 | `-50` | ML-DSA-87 | `COSE_Key`, `KeyId`, protected header | RFC 9964 |
 | `-65537` | ML-KEM-1024 HPKE (`QOS-HPKE-ML-KEM-1024`) | `COSE_Key`, `KeyId`, Envelope, `EnvelopeInfo` | private use |
-| `-65539` | wrapping suite for seeds | | reserved, private use |
 | `-65540` | legacy P-256 | `KeyId` only, never in a COSE structure | private use |
 
 **COSE parameters.** The only COSE labels this specification uses.
@@ -726,7 +717,7 @@ A signature carries no context. The signer and the verifier each put the Context
 - A value never changes meaning once published, and is never reused.
 - A later version may add a value without a new format version. Adding is the only change.
 - A deprecated value keeps its meaning and stays readable where a version claims backward compatibility. A version removes it only with a new version of the format that carries it, such as a new object type or a new envelope `alg`.
-- A decoder rejects an unknown value, a reserved value, a value of another object, an unknown label and a missing label. Each parser accepts only its own values: the `KeyId` parser only 2 and 3, the Envelope parser only 8, and so on.
+- A decoder rejects an unknown value, a value of another object, an unknown label and a missing label. Each parser accepts only its own values: the `KeyId` parser only 2 and 3, the Envelope parser only 8, and so on.
 - A new optional label must define its meaning when absent. No object has an optional label today.
 
 - **Binary values**: CBOR byte strings. Where text is required (text key ids, JSON, logs), base64url without padding ([RFC 4648 section 5](https://www.rfc-editor.org/rfc/rfc4648#section-5)). A decoder rejects padding, characters outside the alphabet, whitespace and non-zero trailing bits.
@@ -734,238 +725,12 @@ A signature carries no context. The signer and the verifier each put the Context
 
 ## 8. Test Vectors
 
-Long values show their length and SHA-256. `vectors.json` in the crate root holds every full value, so an implementation can test against it without this document. Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`) so the bytes repeat. Production signing is hedged.
+[`vectors.json`](vectors.json) in the crate root holds the test vectors for every section: derivation outputs, key records and key ids, a signature and its parse rejections, a signed target, an envelope and its inputs, the PCR commitments, key tables, seed files, strict decoding and base64url. The crate's tests check every value in it.
 
-`tests/vectors/generate.py` computes every value here with OpenSSL 4.1.0 or later, the Python standard library and the Python `cryptography` package, which also verifies each signature. To regenerate the data file, run from `tests/vectors`:
+Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`), so the bytes repeat. Production signing is hedged. The one-time target key and the ML-KEM-1024 encapsulation also use fixed randomness; a real receiver and sender use fresh randomness.
+
+`tests/vectors/generate.py` computes every value with OpenSSL 4.1.0 or later, the Python standard library and the Python `cryptography` package, which also verifies each signature. To regenerate the file, run from `tests/vectors`:
 
 ```text
 python3 -I generate.py /path/to/openssl > ../../vectors.json
 ```
-
-### Derivation
-
-Seed: `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`
-
-| Label | Output |
-|---|---|
-| `qos_key_set/v1/quorum/ml-dsa-87` | `b1a0dea448ee8831b49f387133c72d7d2ebd86cd362730fbc161ba19a09b0851` |
-| `qos_key_set/v1/ephemeral/ml-dsa-87` | `3ccea9fdfad6739e842b417b72f0b169247b5ddf7248bda28ea3a74f76100de0` |
-| `qos_key_set/v1/operator/ml-dsa-87` | `af86ed383e5236b1b68a6bfccb06f95aac37bc90fa654f7c9181773125b7d2f2` |
-
-### Signing Keys and Key IDs
-
-| | Quorum Key | Ephemeral Auth Key |
-|---|---|---|
-| Public key | 2592 bytes, SHA-256 `8801144ec395dc135d9dbf464d252d98b180ac7ae8ce6bbe4f02172ab174a1cf` | 2592 bytes, SHA-256 `a4a2595baa0c9e691c3238581f8dc90bd409ba4dd2eb8cadf71726b7e9087c7e` |
-| `COSE_Key` | 2602 bytes, starts `a3010703383120590a2080c2e535cbb2` | 2602 bytes, starts `a3010703383120590a2014e430aec3b8` |
-| Digest (SHA-256 of the `COSE_Key`) | `669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | `a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4` |
-| `PublicKey` record | 2606 bytes, SHA-256 `e626d8139c41d1a7da9e3348289c055bb8dcd2f53aa8a7d122d633add060c0eb`, starts `a2000101a3010703383120590a2080c2e535cbb2` | 2606 bytes, SHA-256 `def359ca2fa90bd548d4000f183722c2786a78aa02ea27ab569241fee34435a5`, starts `a2000101a3010703383120590a2014e430aec3b8` |
-| `KeyId` (41 bytes) | `a30002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | `a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4` |
-| Text key id | `ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8` | `ml-dsa-87:oa2T9gRryo_j0JkjgkVxE3xKt5aWsjS6bQc_sq2_ZsQ` |
-
-### One-Time Target Key
-
-A real target comes from fresh randomness. This vector uses a fixed FIPS 203 seed (`d || z`).
-
-| | Value |
-|---|---|
-| FIPS 203 seed | `404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f` |
-| Public key | 1568 bytes, SHA-256 `b88cea32bb54ed0f4224e9a3d9256a636505c22e339d1e1dbba7307a82823bc0` |
-| `COSE_Key` | 1581 bytes, starts `a30107033a0001000020590620591142` |
-| Digest (SHA-256 of the `COSE_Key`) | `e4981507a30ba8530b6a14f35f66ca0716b3e6abd9f9dfc304f5fb17e71241cc` |
-| `PublicKey` record | 1585 bytes, SHA-256 `33f71bb014c04e918d99bb37052bef3164ee7a5017ab7bd3632dce91fd2ecc6a`, starts `a2000101a30107033a0001000020590620591142` |
-| `KeyId` (44 bytes) | `a30002013a00010000025820e4981507a30ba8530b6a14f35f66ca0716b3e6abd9f9dfc304f5fb17e71241cc` |
-| Text key id | `ml-kem-1024:5JgVB6MLqFMLahTzX2bKBxaz5qvZ-d_DBPX7F-cSQcw` |
-
-### P-256 Key ID
-
-The two private scalars are the SHA-256 of the ASCII texts `qos_key_set test p256 encryption key` and `qos_key_set test p256 signing key`, read as big-endian integers.
-
-| | Value |
-|---|---|
-| Public key (130 bytes: encryption point, then signing point, uncompressed SEC1) | `047e3178c07df2c3f93c2fc7d3ddbdd1efcded7cd544f4c38294ac5525ee9e48ef45ba60efd72ffa7a3e1a318557f3ce0be84dbf36a01696e639d85e09bfd4c5910449715001d093ccb2ff55828b0755f40e2e7127a85e473f4f16978fed9ca2e25d2cc44ad1114f2839f60bcaf15eaf500cc41e02ca0c0a7218ae11d9bdb4969a3d` |
-| `P256KeyId` (44 bytes) | `a30003013a000100030258206536e932ce61207f8c37f83c4a4bc61e708dd66f1ec943b6fceb3220aa6c1ca4` |
-| Text key id | `p256:ZTbpMs5hIH-MN_g8SkvGHnCN1m8eyUO2_OsyIKpsHKQ` |
-
-### Public Key Parse Rejections
-
-Each record is the Quorum Key `PublicKey` record with one change, parsed with the Quorum Key id as the pinned id. The last row changes the One-Time Target Key record instead, pinned to its id. `PARSE_PUBLIC_KEY` rejects each one.
-
-| Change | Record |
-|---|---|
-| Extra `COSE_Key` label (4, `key_ops`, `[2]`) | 2609 bytes, SHA-256 `48358a2e2d3c253494cb87ef565b4de5d166053d2cb0d213a1e0ff14922524c3` |
-| `kid` (label 2, the digest) | 2641 bytes, SHA-256 `423288c554b228af87a956627f62bb8440818c7ebfa76dc960173e37eaafef22` |
-| `priv` (label -2, the 32-byte key generation seed) | 2641 bytes, SHA-256 `e90cb0e9634390324b866e6a93c8f9839eba72ebd79333c1f22a7c6abe837a55` |
-| `kty` 2 (EC2) | 2606 bytes, SHA-256 `a2f7c0011d79547c5774a353746db3db0fb376b0f56012d09cd65cfbf5b3dcd9` |
-| Unknown `alg` -49 | 2606 bytes, SHA-256 `7ab17333a1eba60e77042d5ade0143f8549337ef893eb5b01f49bdf46a2de2c7` |
-| `alg` -65540 (legacy P-256) | 2609 bytes, SHA-256 `22834a17c1cfcf26dac12bb7d454e06f2205684e3ee1b9f2a069e9518b2c47f6` |
-| `pub` of 2591 bytes (last byte removed) | 2605 bytes, SHA-256 `d1fb0155e0125ecf6a9f9f110767ddea02fbc67d59841134e4627610c5ca7280` |
-| ML-KEM-1024 key whose first coefficient is 4095 (not below q = 3329): fails the FIPS 203 encapsulation key check | 1585 bytes, SHA-256 `a2d312fa3092073645778e85e90a305b34340932fc2d0f3db2206222498cd54f` |
-
-### Signature
-
-| | Value |
-|---|---|
-| Key | Quorum Key |
-| Context | `qos/key-forward-auth/v1` |
-| Message | `qos_key_set test message 001` (ASCII) |
-| Protected header (60 bytes) | `a3013831045820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef10736170706c69636174696f6e2f716f732d736967` |
-| `external_aad` (Context record) | `a200060177716f732f6b65792d666f72776172642d617574682f7631` |
-| `Sig_structure` (134 bytes) | `846a5369676e617475726531583ca3013831045820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef10736170706c69636174696f6e2f716f732d736967581ca200060177716f732f6b65792d666f72776172642d617574682f7631581c716f735f6b65795f7365742074657374206d65737361676520303031` |
-| Signature bytes | 4627 bytes, SHA-256 `5203f0420c20f191231356089db445656fca9c1d275ffbc35d98d217a6088edc` |
-| Signature record | 4,700 bytes, SHA-256 `35979e8a3c36dbf8a72e93cce3249ddf39bed4de9f9e03dbaf699a7d9ebc6c91`, starts `a2000501d284583ca3013831` |
-
-| Case | Result |
-|---|---|
-| Same key, context and message | success |
-| Context `qos/key-forward/v1` | error |
-| Message `qos_key_set test message 002` | error |
-| Ephemeral Auth Key | error |
-
-#### Signature Parse Rejections
-
-Each record is the Signature record above with one change. VERIFY with the Quorum Key, context `qos/key-forward-auth/v1` and the message above rejects each one.
-
-| Change | Record |
-|---|---|
-| Attached payload (the message bytes in place of `nil`) | 4,729 bytes, SHA-256 `c394e2b20eac31472b780961ca0d0c57d9049c1904b98f3b7339ea8662b6df64` |
-| Non-empty unprotected map (`{ 4: kid }`) | 4,735 bytes, SHA-256 `038f7bd861d09ae0deeb98e3ff618bf02ea74384fb240950f36c97db3002e961` |
-| Extra protected parameter (label 3, `"application/cbor"`) | 4,718 bytes, SHA-256 `4563c25c93029fe408091baf5edf4a56bcb8b3d694815cc753667a2afac743ee` |
-| Tag 17 in place of tag 18 | 4,700 bytes, SHA-256 `4caa20d4c7a14c8c01853a9522bc92b82cab7b2a556702f5658332fac9e4434f` |
-| Signature of 4626 bytes (last byte removed) | 4,699 bytes, SHA-256 `4f7d4b6f36f0003c174b0b4dcf1cef95e8f90088ecd62a2de18fb8ca2f1a1fb2` |
-
-#### Valid Signature, Wrong Context
-
-The Signature record of the Signed Target below (context `qos/encryption-target/v1`, Ephemeral Auth Key, message the Target bytes) is valid. VERIFY with context `qos/key-forward-auth/v1` rejects it.
-
-### Signed Target
-
-| | Value |
-|---|---|
-| Context | `qos/share-post/v1` |
-| Binding | `078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883` (SHA-256 of the ASCII text `qos_key_set example manifest`) |
-| Key | One-Time Target Key above |
-| Target | 1,647 bytes, SHA-256 `22e3d65b82343b3c8bfd932fad9cde0a10b8810c2f3e3364fba458192486d815` |
-| Target starts | `a4000a01a200060171716f732f73686172652d706f73742f763102a2000101a30107033a00010000` |
-| Signing key | Ephemeral Auth Key |
-| Signature bytes | 4627 bytes, SHA-256 `292c16b44930cf711d8accb70dd3a855ded917f86a0804412e89c162bab74264` |
-| Signature record | 4,700 bytes, SHA-256 `7f75ecf9ce903a6f3f1082f704c0d5dfa2427d871519f7625179756174d851da` |
-| `SignedTarget` | 6,352 bytes, SHA-256 `50f5a1a1b0d8e2dbcf0fa96f5ba0a77d4e8f9dc9cc0ac80b4af3a1f2d6b3acbf`, starts `a3000b01a4000a01` |
-
-| Case | Result |
-|---|---|
-| The target above | success |
-| The same target with context `qos/key-forward/v1` | error |
-| The same target with binding `40f8d2054aab9c6768594f9f6ca0324e1d1bc6a00b4ac7edc33c3222f56ea97f` (SHA-256 of the ASCII text `qos_key_set other manifest`) | error |
-
-### Envelope Inputs
-
-| | Value |
-|---|---|
-| `info` (67 bytes) | `a40009013a00010000025820e4981507a30ba8530b6a14f35f66ca0716b3e6abd9f9dfc304f5fb17e71241cc03a200060171716f732f73686172652d706f73742f7631` |
-| `aad` (73 bytes: binding and the ephemeral auth `KeyId`) | `078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4` |
-
-### Envelope
-
-ENCRYPT with context `qos/share-post/v1`, the `info` and `aad` above, and the One-Time Target Key as the receiver. The ML-KEM-1024 encapsulation uses fixed randomness (OpenSSL `hexikme`); a real sender uses fresh randomness.
-
-| | Value |
-|---|---|
-| Encapsulation randomness | `808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f` |
-| Shared secret | `f4b12e9d1fa9fb0422993b016262908615502af8bfec2125b8873fd7de4fd88e` |
-| Plaintext | `qos_key_set test share 001` (ASCII) |
-| Envelope | 1,661 bytes, SHA-256 `8f99605fff1d1f858a6d7c3d0ae853b633ce30d948d0ab35a30430280d3e5ec3`, starts `a50008013a00010000025820` |
-
-| Case | Result |
-|---|---|
-| The envelope above, with the One-Time Target Key decapsulation key | the plaintext |
-| One changed byte in `enc` | error |
-| Context `qos/key-forward/v1` | error |
-
-### PCR Commitments
-
-The manifest hash is the binding above. The `EphemeralKeyIds` record lists the P-256 key id above as the P-256 ephemeral key, then the Ephemeral Auth `KeyId`.
-
-| | Value |
-|---|---|
-| `EphemeralKeyIds` (90 bytes) | `a2000f0182a30003013a000100030258206536e932ce61207f8c37f83c4a4bc61e708dd66f1ec943b6fceb3220aa6c1ca4a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4` |
-| Setup `PcrCommitment` input (168 bytes) | SHA-256 `86ec7096683b55ee01f5432ccfbb9ba3d3ebbf9602644982fc5cb68b6cbfc8e6` |
-| Setup commitment (SHA-384 of the input) | `5dc3e776d4bee2f473b300c677b41ec5d0ec1e2eff4e08cce185859dd82bde466daa6daf39a842f390b7e4953668e71f` |
-| PCR16 | `785b2c543f7f68925b8cb4946b50a6ae16843102eced60991c5277c9680371309d179a0408c44b346cfe8c04f6bf77ce` |
-| Live `PcrCommitment` input (167 bytes) | SHA-256 `5241ae384abdca1c0c352397e6681e89439359b72d41cc731a7d7907feeb21da` |
-| Live commitment (SHA-384 of the input) | `9a4073c55adb0f83606d3c3de90e08d4857e4cb52230fe5e5b87448e62bb0cc1f15c2d3e66db870565864d42959e1c12` |
-| PCR17 | `9001b9803da45723fd5d152b305c9765428d1b907f5d7b5bd6bb8cce42b81f642636c7904184de63d9e5479af5e91b2b` |
-
-### Key Table
-
-The manifest's quorum key id is the P-256 key id above. The manifest holds three ids: the P-256 key id, the Quorum Key id (used here as an operator key) and the Ephemeral Auth Key id. The table has one entry for each, in QOS canonical JSON.
-
-| | Value |
-|---|---|
-| `quorum_key_id` | `p256:ZTbpMs5hIH-MN_g8SkvGHnCN1m8eyUO2_OsyIKpsHKQ` |
-| `ids` | `p256:ZTbpMs5hIH-MN_g8SkvGHnCN1m8eyUO2_OsyIKpsHKQ`, `ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8`, `ml-dsa-87:oa2T9gRryo_j0JkjgkVxE3xKt5aWsjS6bQc_sq2_ZsQ` |
-| Table | 7,477 characters, SHA-256 `c6ae85bf3690ca376158e836fb92201feecbadbe40e15b4a628e9e3af9f65a21` |
-
-`LOAD_KEY_TABLE` accepts the table above. It rejects each table below. Unless the row says otherwise, the ids and the quorum key id are the ones above.
-
-| Change | Rejected by step |
-|---|---|
-| An entry with an extra member `note` | 2 |
-| An entry with `type` `jwk` | 2 |
-| Entries in reverse order | 3 |
-| The Quorum Key entry twice | 3 |
-| A key id node with an extra member | 4a |
-| A key id node of type `mlKem1024KeyId` for an `ml-dsa-87:` id | 4a |
-| A bare string in place of a key id node | 4a |
-| A `key` with base64url padding | 4b |
-| A `key` that is the `PublicKey` record with a trailing byte | 4c |
-| A `coseKey` entry with a `p256KeyId` node | 4c |
-| An extra `coseKey` entry with an `mlKem1024KeyId` node for the One-Time Target Key; the ids also hold its id | 4c |
-| The valid table, with the Quorum Key id as the quorum key id | 4d |
-| A `p256LegacyKey` entry whose key is 129 bytes | 4d |
-| The keys of the two `coseKey` entries swapped | 4c |
-| The valid table, with ids that leave out the Ephemeral Auth Key id | 4e |
-| The table without the Ephemeral Auth Key entry | 5 |
-| A member name `type` twice in one entry | 1 |
-
-### Seed Files
-
-| Input | Loaded as | Result |
-|---|---|---|
-| `eph-seed-v1:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | ephemeral seed | accept |
-| `eph-seed-v1:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n` | ephemeral seed | accept |
-| `op-seed-v1:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | ephemeral seed | reject: prefix of another kind |
-| `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | ephemeral seed | reject: no prefix |
-| `eph-seed-v1:000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F` | ephemeral seed | reject: uppercase hex |
-| `eph-seed-v1:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n\n` | ephemeral seed | reject: two trailing newlines |
-| `eph-seed-v1:0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | ephemeral seed | reject: 62 hex characters |
-| `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | quorum seed | accept |
-
-### Strict Decoding
-
-`KeyId` records for the Quorum Key, loaded as a `KeyId`:
-
-| Input (hex) | Result |
-|---|---|
-| `a30002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | accept: the quorum key id |
-| `a30138310002025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: unsorted map keys |
-| `a300020002025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: duplicate key |
-| `a3001802013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: integer not in shortest form |
-| `bf0002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecefff` | reject: indefinite-length map |
-| `a30002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef00` | reject: trailing byte |
-| `a3001863013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: unknown type value 99 |
-| `a2013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: no type member |
-| `a40002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef0300` | reject: unknown label 3 |
-| `a3000201383102581f669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ec` | reject: digest of 31 bytes |
-| `d8185829a30002013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: tag 24 around the id |
-| `a30003013831025820669089890cb4efb9858a47fd1370aca49ebe7297bbd2d8f6f0217db2dca2ecef` | reject: type 3 (P-256 digest) with alg -50 |
-
-### Base64url
-
-| Input | Result |
-|---|---|
-| `AAECAw` | accept: bytes `00010203` |
-| `AAECAw==` | reject: padding |
-| `AAECAx` | reject: non-zero trailing bits |
-| `AA+CAw` | reject: character outside the alphabet |
-| `AAEC Aw` | reject: whitespace |

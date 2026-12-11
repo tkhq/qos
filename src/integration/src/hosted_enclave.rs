@@ -14,10 +14,10 @@ use qos_core::{
 		ProtocolPhase,
 		msg::ProtocolMsg,
 		services::boot::{
-			ApprovalV3, EphemeralKinds, KeyTableEntry, ManifestEnvelopeV3,
-			ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
-			NamespaceV3, NitroConfig, PivotConfigV3, RestartPolicy,
-			ShareSetMemberV3, ShareSetV3, Transport,
+			AnyKeyId, ApprovalV3, EphemeralKinds, KeyTableEntry,
+			ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
+			ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
+			RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
 		},
 		services::provision::share_post_auth_record,
 	},
@@ -25,10 +25,10 @@ use qos_core::{
 };
 use qos_host::host::HostServer;
 use qos_key_set::{
-	OperatorKeys, QuorumKeys, SignedTarget, base64url,
+	OperatorKeys, QuorumKeys, SignedTarget, TypedKeyId, base64url,
 	context::{MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST},
 	encrypt_to_attested_target,
-	legacy::{AnyKeyId, P256Public},
+	legacy::P256KeyId,
 	role::{Operator, Quorum},
 	seed::{OperatorSeed, QuorumSeed},
 };
@@ -89,7 +89,7 @@ pub fn ml_dsa_quorum_key(seed: [u8; 32]) -> QuorumKeys {
 pub fn p256_quorum_key_id(seed: [u8; 32]) -> AnyKeyId<Quorum> {
 	let pair =
 		qos_p256::P256Pair::from_master_seed(&Zeroizing::new(seed)).unwrap();
-	AnyKeyId::P256(P256Public::from(pair.public_key()).id())
+	AnyKeyId::P256(P256KeyId::from_public_key(&pair.public_key()))
 }
 
 /// The manifest set member backed by `operator(1)`.
@@ -169,14 +169,20 @@ pub fn approve(
 	let mut table: Vec<(String, String)> = (1..=3)
 		.map(operator)
 		.map(|o| {
-			(o.auth_key().id().to_string(), o.auth_key().key_table_entry())
+			(
+				o.auth_key().id().key_id().digest_text(),
+				o.auth_key().key_table_entry(),
+			)
 		})
 		.collect();
 	match manifest.namespace.quorum_key {
 		AnyKeyId::MlDsa87(id) => {
 			let key = ml_dsa_quorum_key(quorum_seed);
 			assert_eq!(key.quorum_key().id(), id);
-			table.push((id.to_string(), key.quorum_key().key_table_entry()));
+			table.push((
+				id.key_id().digest_text(),
+				key.quorum_key().key_table_entry(),
+			));
 		}
 		AnyKeyId::P256(id) => {
 			let pair = qos_p256::P256Pair::from_master_seed(&Zeroizing::new(
@@ -184,11 +190,13 @@ pub fn approve(
 			))
 			.unwrap();
 			let entry = KeyTableEntry::P256LegacyKey {
-				id: *qos_key_set::TypedKeyId::key_id(&id),
+				id: *id.key_id(),
 				key: pair.public_key().to_bytes(),
 			};
-			table
-				.push((id.to_string(), serde_json::to_string(&entry).unwrap()));
+			table.push((
+				id.key_id().digest_text(),
+				serde_json::to_string(&entry).unwrap(),
+			));
 		}
 	}
 	table.sort();
@@ -382,17 +390,12 @@ pub enum ShareHolder {
 
 impl ShareHolder {
 	/// The member's key id.
-	///
-	/// # Panics
-	/// Never, a P-256 pair's public key is always well formed.
 	#[must_use]
 	pub fn id(&self) -> AnyKeyId<Operator> {
 		match self {
-			Self::P256(pair) => AnyKeyId::P256(
-				P256Public::from_bytes(&pair.public_key().to_bytes())
-					.unwrap()
-					.id(),
-			),
+			Self::P256(pair) => {
+				AnyKeyId::P256(P256KeyId::from_public_key(&pair.public_key()))
+			}
 			Self::MlDsa87(keys) => AnyKeyId::MlDsa87(keys.auth_key().id()),
 		}
 	}

@@ -6,162 +6,24 @@ use crate::{
 	alg::{KeySuite, Suite},
 };
 use hpke::{
-	Deserializable, HpkeError, Kem, OpModeR, OpModeS, Serializable,
+	Deserializable, Kem, OpModeR, OpModeS, Serializable,
 	aead::{AeadTag, AesGcm256},
-	hybrid_array::{Array, typenum::U32},
 	inout::InOutBuf,
 	kdf::HkdfSha256,
-	kem::SharedSecret,
-	rand_core::{CryptoRng, TryCryptoRng, TryRng},
+	kem::MlKem1024,
+	rand_core::{TryCryptoRng, TryRng},
 };
-use ml_kem::{
-	Ciphertext, KeyExport, KeySizeUser, MlKem1024, Seed,
-	kem::{Decapsulate, Encapsulate},
-};
-use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use std::convert::Infallible;
-use subtle::{Choice, ConstantTimeEq};
 use zeroize::{Zeroize, Zeroizing};
 
-struct MlKem;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PublicKey(ml_kem::EncapsulationKey<MlKem1024>);
-
-#[derive(Clone)]
-struct PrivateKey(ml_kem::DecapsulationKey<MlKem1024>);
-
-#[derive(Clone)]
-struct EncappedKey(Ciphertext<MlKem1024>);
-
-fn write(buf: &mut [u8], bytes: &[u8]) {
-	for (out, byte) in buf.iter_mut().zip(bytes) {
-		*out = *byte;
-	}
-}
-
-impl Serializable for PublicKey {
-	type OutputSize =
-		<ml_kem::EncapsulationKey<MlKem1024> as KeySizeUser>::KeySize;
-
-	fn write_exact(&self, buf: &mut [u8]) {
-		write(buf, &self.0.to_bytes());
-	}
-}
-
-impl Deserializable for PublicKey {
-	fn from_bytes(encoded: &[u8]) -> Result<Self, HpkeError> {
-		let bytes = <&Array<u8, Self::OutputSize>>::try_from(encoded)
-			.map_err(|_| HpkeError::ValidationError)?;
-		ml_kem::EncapsulationKey::new(bytes)
-			.map(Self)
-			.map_err(|_| HpkeError::ValidationError)
-	}
-}
+type PublicKey = <MlKem1024 as Kem>::PublicKey;
+type PrivateKey = <MlKem1024 as Kem>::PrivateKey;
+type EncappedKey = <MlKem1024 as Kem>::EncappedKey;
 
 /// Whether `bytes` is an ML-KEM-1024 encapsulation key that passes the
 /// FIPS 203 encapsulation key check.
 pub(crate) fn is_valid_encapsulation_key(bytes: &[u8]) -> bool {
 	PublicKey::from_bytes(bytes).is_ok()
-}
-
-#[expect(deprecated, reason = "known-answer vectors give expanded keys")]
-impl Serializable for PrivateKey {
-	type OutputSize = <ml_kem::DecapsulationKey<MlKem1024> as ml_kem::ExpandedKeyEncoding>::EncodedSize;
-
-	fn write_exact(&self, buf: &mut [u8]) {
-		use ml_kem::ExpandedKeyEncoding;
-		let mut bytes = self.0.to_expanded_bytes();
-		write(buf, &bytes);
-		bytes.as_mut_slice().zeroize();
-	}
-}
-
-impl Deserializable for PrivateKey {
-	#[expect(deprecated, reason = "known-answer vectors give expanded keys")]
-	fn from_bytes(encoded: &[u8]) -> Result<Self, HpkeError> {
-		let bytes = <&Array<u8, Self::OutputSize>>::try_from(encoded)
-			.map_err(|_| HpkeError::ValidationError)?;
-		ml_kem::DecapsulationKey::from_expanded(bytes)
-			.map(Self)
-			.map_err(|_| HpkeError::ValidationError)
-	}
-}
-
-impl ConstantTimeEq for PrivateKey {
-	fn ct_eq(&self, other: &Self) -> Choice {
-		Choice::from(u8::from(self.0 == other.0))
-	}
-}
-
-impl Serializable for EncappedKey {
-	type OutputSize = <MlKem1024 as ml_kem::kem::Kem>::CiphertextSize;
-
-	fn write_exact(&self, buf: &mut [u8]) {
-		write(buf, &self.0);
-	}
-}
-
-impl Deserializable for EncappedKey {
-	fn from_bytes(encoded: &[u8]) -> Result<Self, HpkeError> {
-		Ciphertext::<MlKem1024>::try_from(encoded)
-			.map(Self)
-			.map_err(|_| HpkeError::ValidationError)
-	}
-}
-
-impl Kem for MlKem {
-	type PublicKey = PublicKey;
-	type PrivateKey = PrivateKey;
-	type EncappedKey = EncappedKey;
-	type NSecret = U32;
-
-	const KEM_ID: u16 = 0x0042;
-
-	fn sk_to_pk(sk: &PrivateKey) -> PublicKey {
-		PublicKey(sk.0.encapsulation_key().clone())
-	}
-
-	/// `LabeledDerive(ikm, "DeriveKeyPair", "", 64)` over SHAKE256, as
-	/// `hpke::kem::MlKem1024` derives, then ML-KEM-1024 key generation from
-	/// the 64-byte seed.
-	fn derive_keypair(ikm: &[u8]) -> (PrivateKey, PublicKey) {
-		let mut xof = Shake256::default();
-		for part in [
-			ikm,
-			b"HPKE-v1",
-			b"KEM",
-			&Self::KEM_ID.to_be_bytes(),
-			&[0, 13],
-			b"DeriveKeyPair",
-			&[0, 64],
-		] {
-			xof.update(part);
-		}
-		let mut seed = Seed::default();
-		xof.finalize_xof().read(&mut seed);
-		let key = PrivateKey(ml_kem::DecapsulationKey::from_seed(seed));
-		seed.as_mut_slice().zeroize();
-		let public = Self::sk_to_pk(&key);
-		(key, public)
-	}
-
-	fn decap(
-		sk: &PrivateKey,
-		_pk_sender_id: Option<&PublicKey>,
-		encapped_key: &EncappedKey,
-	) -> Result<SharedSecret<Self>, HpkeError> {
-		Ok(SharedSecret(sk.0.decapsulate(&encapped_key.0)))
-	}
-
-	fn encap_with_rng(
-		pk: &PublicKey,
-		_sender_id_keypair: Option<(&PrivateKey, &PublicKey)>,
-		csprng: &mut impl CryptoRng,
-	) -> Result<(SharedSecret<Self>, EncappedKey), HpkeError> {
-		let (ciphertext, shared_secret) = pk.0.encapsulate_with_rng(csprng);
-		Ok((SharedSecret(shared_secret), EncappedKey(ciphertext)))
-	}
 }
 
 /// The operating system random generator. A failed draw zeroes the output
@@ -211,21 +73,19 @@ impl DecapsulationKey {
 	/// Returns [`Error::Crypto`] if the operating system random generator
 	/// fails.
 	pub fn generate() -> Result<Self, Error> {
-		let mut seed = Seed::default();
-		let key = getrandom::fill(seed.as_mut_slice())
-			.map(|()| ml_kem::DecapsulationKey::from_seed(seed));
-		seed.as_mut_slice().zeroize();
-		Ok(Self(PrivateKey(key.map_err(|_| Error::Crypto)?)))
+		let mut seed = Zeroizing::new([0u8; 64]);
+		getrandom::fill(seed.as_mut_slice()).map_err(|_| Error::Crypto)?;
+		PrivateKey::from_bytes(seed.as_slice())
+			.map(Self)
+			.map_err(|_| Error::Crypto)
 	}
 
-	/// Load an expanded FIPS 203 decapsulation key (3,168 bytes:
-	/// `dk_pke ‖ ek ‖ H(ek) ‖ z`).
+	/// Load a key from its 64-byte FIPS 203 seed `d ‖ z`.
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::PublicKey`] if the key does not parse or fails the
-	/// FIPS 203 hash check.
-	#[cfg(feature = "test-vectors")]
+	/// Returns [`Error::PublicKey`] if `bytes` is not 64 bytes long.
+	#[cfg(test)]
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
 		PrivateKey::from_bytes(bytes).map(Self).map_err(|_| Error::PublicKey)
 	}
@@ -235,12 +95,13 @@ impl DecapsulationKey {
 	/// # Errors
 	///
 	/// Returns [`Error::Decryption`] if `enc` has the wrong length.
-	#[cfg(feature = "test-vectors")]
+	#[cfg(test)]
 	pub fn decapsulate(&self, enc: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
 		let enc =
 			EncappedKey::from_bytes(enc).map_err(|_| Error::Decryption)?;
-		let shared_secret = Zeroizing::new(self.0.0.decapsulate(&enc.0));
-		Ok(Zeroizing::new(shared_secret.to_vec()))
+		MlKem1024::decap(&self.0, None, &enc)
+			.map(|shared_secret| Zeroizing::new(shared_secret.0.to_vec()))
+			.map_err(|_| Error::Decryption)
 	}
 
 	/// The encapsulation key.
@@ -248,7 +109,7 @@ impl DecapsulationKey {
 	pub fn public_key(&self) -> CoseKey {
 		CoseKey::new(
 			KeySuite::MlKem1024Hpke,
-			self.0.0.encapsulation_key().to_bytes().to_vec(),
+			MlKem1024::sk_to_pk(&self.0).to_bytes().to_vec(),
 		)
 	}
 
@@ -267,7 +128,7 @@ impl DecapsulationKey {
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
 		let enc =
 			EncappedKey::from_bytes(enc).map_err(|_| Error::Decryption)?;
-		hpke::setup_receiver::<AesGcm256, HkdfSha256, MlKem>(
+		hpke::setup_receiver::<AesGcm256, HkdfSha256, MlKem1024>(
 			&OpModeR::Base,
 			&self.0,
 			&enc,
@@ -304,7 +165,7 @@ pub fn seal(
 	let (enc, mut ctx) = hpke::setup_sender_with_rng::<
 		AesGcm256,
 		HkdfSha256,
-		MlKem,
+		MlKem1024,
 	>(&OpModeS::Base, &key, info, &mut rng)
 	.map_err(|_| Error::Crypto)?;
 	if rng.failed {
@@ -320,5 +181,5 @@ pub fn seal(
 		.seal_inout_detached(InOutBuf::from(buf.as_mut_slice()), aad)
 		.map_err(|_| Error::Crypto)?;
 	buf.extend_from_slice(&tag.to_bytes());
-	Ok((enc.0.into(), std::mem::take(&mut *buf)))
+	Ok((enc.to_bytes().into(), std::mem::take(&mut *buf)))
 }

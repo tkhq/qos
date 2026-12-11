@@ -86,11 +86,11 @@ what else the boot makes:
   holds the 130-byte P-256 public key, then the deterministic CBOR ephemeral
   key ids record (type 15): the P-256 key id, then the auth key id.
 
-With an auth key, PCR16 and PCR17 hold the v2 commitment. This is the SHA-384
-of the deterministic CBOR PCR commitment record (type 14) over the domain
-(`qos-setup-manifest-pcr-commitment-v2` or
-`qos-live-manifest-pcr-commitment-v2`), the manifest hash and the ephemeral
-key ids record. Each response with an attestation document also carries the
+With an auth key, PCR16 and PCR17 hold the v2 commitment: the v1 JSON
+preimage with the domain `qos-setup-manifest-pcr-commitment-v2` or
+`qos-live-manifest-pcr-commitment-v2`, and the ephemeral key ids record, not
+the P-256 public key, as `ephemeralPublicKey`. The record names the P-256
+key, so the commitment binds both keys. Each response with an attestation document also carries the
 auth key in `ephemeral_auth_key`, as base64url of its CBOR key record. Only
 the JSON wire carries the new fields.
 

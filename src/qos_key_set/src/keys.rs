@@ -3,7 +3,7 @@ use crate::{
 	alg::Suite,
 	cbor::{self, Value},
 	context::{
-		self, EncryptContext, SignContext, encryption_target, target_context,
+		self, ENCRYPTION_TARGET, EncryptContext, SignContext, target_context,
 	},
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
@@ -12,9 +12,7 @@ use crate::{
 		TypedKeyId,
 	},
 	ml_dsa::SigningKey,
-	role::{
-		EncryptionRole, Ephemeral, Quorum, SigningRole, Target, TargetSigner,
-	},
+	role::{Ephemeral, Quorum, SigningRole},
 	seed::{EphemeralSeed, QuorumSeed},
 };
 use std::fmt;
@@ -49,7 +47,7 @@ impl<R: SigningRole> VerifyingKey<R> {
 	pub fn key_table_entry(&self) -> String {
 		format!(
 			r#"{{"id":{{"id":"{}","type":"mlDsa87KeyId"}},"key":"{}","type":"coseKey"}}"#,
-			self.id,
+			self.id.key_id().digest_text(),
 			crate::base64url::encode(&self.to_cbor())
 		)
 	}
@@ -90,15 +88,22 @@ impl<R: SigningRole> fmt::Debug for VerifyingKey<R> {
 	}
 }
 
-/// The public key of an encryption role. It comes only from
+/// The public key of a one-time encryption target. It comes only from
 /// [`SignedTarget::verify`].
-pub struct EncryptionKey<R: EncryptionRole> {
+pub struct EncryptionKey {
 	key: CoseKey,
 	kid: KemKeyId,
-	ctx: EncryptContext<R>,
+	ctx: EncryptContext,
+	aad: Vec<u8>,
 }
 
-impl<R: EncryptionRole> EncryptionKey<R> {
+/// The AAD of every envelope to a target: its binding ‖ the id record of the
+/// auth key that signed it.
+fn target_aad(binding: &[u8; 32], signer: &EphemeralKeyId) -> Vec<u8> {
+	[binding.as_slice(), &signer.to_cbor()].concat()
+}
+
+impl EncryptionKey {
 	/// The key id.
 	#[must_use]
 	pub fn id(&self) -> KemKeyId {
@@ -111,23 +116,19 @@ impl<R: EncryptionRole> EncryptionKey<R> {
 		self.key.to_cbor()
 	}
 
-	/// Encrypt to this key for the context it was verified for, binding the
-	/// caller's `aad`.
+	/// Encrypt to this key for the context it was verified for. The AAD is
+	/// the target's binding ‖ the id record of the auth key that signed it.
 	///
 	/// # Errors
 	///
 	/// Returns [`Error::Crypto`] if the operating system random generator
 	/// fails or `plaintext` exceeds the AES-256-GCM limit.
-	pub fn encrypt(
-		&self,
-		aad: &[u8],
-		plaintext: &[u8],
-	) -> Result<Envelope, Error> {
-		Envelope::seal(&self.key, &self.kid, self.ctx, aad, plaintext)
+	pub fn encrypt(&self, plaintext: &[u8]) -> Result<Envelope, Error> {
+		Envelope::seal(&self.key, &self.kid, self.ctx, &self.aad, plaintext)
 	}
 }
 
-impl<R: EncryptionRole> fmt::Debug for EncryptionKey<R> {
+impl fmt::Debug for EncryptionKey {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("EncryptionKey").field(self.kid.key_id()).finish()
 	}
@@ -213,29 +214,6 @@ impl<R: SigningRole> Holder<R> {
 	}
 }
 
-impl<R: TargetSigner> Holder<R> {
-	fn new_target(
-		&self,
-		ctx: EncryptContext<Target>,
-		binding: &[u8; 32],
-	) -> Result<(OneTimeKey, SignedTarget), Error> {
-		let key = DecapsulationKey::generate()?;
-		let (public, kid) = KemKeyId::public(&key);
-		let signature = self.sign(
-			encryption_target(),
-			&target_record(ctx.label(), &public, binding),
-		)?;
-		let target = SignedTarget {
-			context: ctx,
-			key: public,
-			kid,
-			binding: *binding,
-			signature,
-		};
-		Ok((OneTimeKey { key, kid, ctx }, target))
-	}
-}
-
 /// The quorum key holder: the ML-DSA-87 quorum key from the quorum seed.
 pub struct QuorumKeys(Holder<Quorum>);
 
@@ -308,10 +286,24 @@ impl EphemeralKeys {
 	/// AWS-LC aborts the process instead of returning.
 	pub fn new_target(
 		&self,
-		ctx: EncryptContext<Target>,
+		ctx: EncryptContext,
 		binding: &[u8; 32],
 	) -> Result<(OneTimeKey, SignedTarget), Error> {
-		self.0.new_target(ctx, binding)
+		let key = DecapsulationKey::generate()?;
+		let (public, kid) = KemKeyId::public(&key);
+		let signature = self.0.sign(
+			ENCRYPTION_TARGET,
+			&target_record(ctx.label(), &public, binding),
+		)?;
+		let aad = target_aad(binding, &self.0.public.id);
+		let target = SignedTarget {
+			context: ctx,
+			key: public,
+			kid,
+			binding: *binding,
+			signature,
+		};
+		Ok((OneTimeKey { key, kid, ctx, aad }, target))
 	}
 }
 
@@ -354,22 +346,6 @@ impl OperatorKeys {
 	) -> Result<Signature, Error> {
 		self.0.sign(ctx, msg)
 	}
-
-	/// Make a one-time encryption target for `ctx`, tied to `binding`,
-	/// signed by the auth key.
-	///
-	/// # Errors
-	///
-	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails while generating the key. If it fails while signing the target,
-	/// AWS-LC aborts the process instead of returning.
-	pub fn new_target(
-		&self,
-		ctx: EncryptContext<Target>,
-		binding: &[u8; 32],
-	) -> Result<(OneTimeKey, SignedTarget), Error> {
-		self.0.new_target(ctx, binding)
-	}
 }
 
 redacted_debug!(QuorumKeys, EphemeralKeys, OneTimeKey);
@@ -381,7 +357,8 @@ redacted_debug!(OperatorKeys);
 pub struct OneTimeKey {
 	key: DecapsulationKey,
 	kid: KemKeyId,
-	ctx: EncryptContext<Target>,
+	ctx: EncryptContext,
+	aad: Vec<u8>,
 }
 
 impl OneTimeKey {
@@ -389,14 +366,13 @@ impl OneTimeKey {
 	///
 	/// # Errors
 	///
-	/// Returns [`Error::Decryption`] if the envelope is for another key or
-	/// context, or does not open with `aad`.
+	/// Returns [`Error::Decryption`] if the envelope is for another key,
+	/// context, binding or auth key, or was changed.
 	pub fn decrypt(
 		self,
-		aad: &[u8],
 		envelope: &Envelope,
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
-		envelope.open(&self.key, &self.kid, self.ctx, aad)
+		envelope.open(&self.key, &self.kid, self.ctx, &self.aad)
 	}
 }
 
@@ -404,7 +380,7 @@ impl OneTimeKey {
 /// over it, in a signed target record (type 11).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedTarget {
-	context: EncryptContext<Target>,
+	context: EncryptContext,
 	key: CoseKey,
 	kid: KemKeyId,
 	binding: [u8; 32],
@@ -440,9 +416,9 @@ impl SignedTarget {
 	/// record.
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		let value = cbor::decode(bytes)?;
-		let [target, signature] = value.typed(ObjectType::SignedTarget)?;
-		let [context, key, binding] = target.typed(ObjectType::Target)?;
-		let [label] = context.typed(ObjectType::Context)?;
+		let [target, signature] = value.as_record(ObjectType::SignedTarget)?;
+		let [context, key, binding] = target.as_record(ObjectType::Target)?;
+		let [label] = context.as_record(ObjectType::Context)?;
 		let Value::Text(label) = label else { return Err(Error::Target) };
 		let key = CoseKey::from_value(key)?;
 		Ok(Self {
@@ -474,21 +450,26 @@ impl SignedTarget {
 	///
 	/// Returns [`Error::Signature`] if `auth_key` did not sign the target and
 	/// [`Error::Target`] if the target is for another context or binding.
-	pub fn verify<R: TargetSigner>(
+	pub fn verify(
 		&self,
-		auth_key: &VerifyingKey<R>,
-		ctx: EncryptContext<Target>,
+		auth_key: &VerifyingKey<Ephemeral>,
+		ctx: EncryptContext,
 		binding: &[u8; 32],
-	) -> Result<EncryptionKey<Target>, Error> {
+	) -> Result<EncryptionKey, Error> {
 		auth_key.verify(
-			encryption_target(),
+			ENCRYPTION_TARGET,
 			&target_record(self.context.label(), &self.key, &self.binding),
 			&self.signature,
 		)?;
 		if self.context != ctx || self.binding != *binding {
 			return Err(Error::Target);
 		}
-		Ok(EncryptionKey { key: self.key.clone(), kid: self.kid, ctx })
+		Ok(EncryptionKey {
+			key: self.key.clone(),
+			kid: self.kid,
+			ctx,
+			aad: target_aad(binding, &auth_key.id()),
+		})
 	}
 }
 
@@ -498,23 +479,22 @@ impl SignedTarget {
 /// `attested_public_key` and `attested_user_data` are the `public_key` and
 /// `user_data` of an attestation document the caller has already verified;
 /// `auth_key` is the ephemeral auth key record received beside it. The
-/// caller checks PCR16 against [`crate::pcr_commitment_v2`] of the same
-/// `public_key`.
+/// caller checks PCR16 against `qos_nsm`'s `SetupV2` manifest commitment of
+/// the same `public_key`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::UserData`] if `attested_user_data` is not
 /// `manifest_hash`, the errors of [`EphemeralKeyIds::from_cbor`] for an
 /// `attested_public_key` that is not an ephemeral key ids record,
-/// [`Error::KeyId`] if it has no auth key id or `auth_key` does not hash to
-/// it, the errors of [`CoseKey::parse`] if `auth_key` is not a strict key
+/// [`Error::KeyId`] if `auth_key` does not hash to its auth key id, the errors of [`CoseKey::parse`] if `auth_key` is not a strict key
 /// record, and the errors of [`SignedTarget::verify`].
 pub fn encrypt_to_attested_target(
 	attested_public_key: &[u8],
 	attested_user_data: &[u8],
 	auth_key: &[u8],
 	target: &SignedTarget,
-	ctx: EncryptContext<Target>,
+	ctx: EncryptContext,
 	manifest_hash: &[u8; 32],
 	plaintext: &[u8],
 ) -> Result<Envelope, Error> {
@@ -522,18 +502,38 @@ pub fn encrypt_to_attested_target(
 		return Err(Error::UserData);
 	}
 	let ids = EphemeralKeyIds::from_cbor(attested_public_key)?;
-	let id = ids.auth().ok_or(Error::KeyId)?;
-	let auth_key = attested_ephemeral(id, auth_key)?;
-	let key = target.verify(&auth_key, ctx, manifest_hash)?;
-	key.encrypt(&target_aad(manifest_hash, id), plaintext)
+	let auth_key = attested_ephemeral(ids.auth(), auth_key)?;
+	target.verify(&auth_key, ctx, manifest_hash)?.encrypt(plaintext)
 }
 
-/// The AAD of a one-time target that `auth_key_id` signs for
-/// `manifest_hash`: `manifest_hash ‖ deterministic CBOR of the auth key id`.
-#[must_use]
-pub fn target_aad(
-	manifest_hash: &[u8; 32],
-	auth_key_id: &EphemeralKeyId,
-) -> Vec<u8> {
-	[manifest_hash.as_slice(), &auth_key_id.to_cbor()].concat()
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		context::{KEY_FORWARD, SHARE_POST},
+		seed::EphemeralSeed,
+	};
+
+	#[test]
+	fn an_envelope_sealed_for_another_context_or_aad_does_not_open() {
+		let contents = format!("eph-seed-v1:{}", "07".repeat(32));
+		let ephemeral = EphemeralKeys::from_seed(
+			EphemeralSeed::from_file_contents(&contents).unwrap(),
+		)
+		.unwrap();
+		let binding = [7; 32];
+		let aad = target_aad(&binding, &ephemeral.auth_key().id());
+		for (ctx, aad, opens) in [
+			(SHARE_POST, aad.as_slice(), true),
+			(KEY_FORWARD, aad.as_slice(), false),
+			(SHARE_POST, &aad[..32], false),
+		] {
+			let (one_time, target) =
+				ephemeral.new_target(SHARE_POST, &binding).unwrap();
+			let envelope =
+				Envelope::seal(&target.key, &target.kid, ctx, aad, b"share")
+					.unwrap();
+			assert_eq!(one_time.decrypt(&envelope).is_ok(), opens);
+		}
+	}
 }

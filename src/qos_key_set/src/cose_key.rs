@@ -35,7 +35,7 @@ impl CoseKey {
 	/// that fails the FIPS 203 check, and [`Error::KeyId`] if the key does
 	/// not hash to `pinned`.
 	pub fn parse(record: &[u8], pinned: &KeyId) -> Result<Self, Error> {
-		let key = Self::from_value(&cbor::decode(record)?)?;
+		let key = Self::from_cbor(record)?;
 		if key.key_id() != *pinned {
 			return Err(Error::KeyId);
 		}
@@ -54,7 +54,7 @@ impl CoseKey {
 	}
 
 	pub(crate) fn from_value(record: &Value<'_>) -> Result<Self, Error> {
-		let [cose_key] = record.typed(ObjectType::PublicKey)?;
+		let [cose_key] = record.as_record(ObjectType::PublicKey)?;
 		let [kty, alg, public_key] =
 			cose_key.fields([1, 3, -1]).ok_or(Error::PublicKey)?;
 		let suite = alg
@@ -158,7 +158,7 @@ impl KeyId {
 		) {
 			return Err(Error::KeyId);
 		}
-		let [alg, digest] = value.typed(ty)?;
+		let [alg, digest] = value.as_record(ty)?;
 		let suite =
 			alg.as_int().and_then(Suite::from_alg).ok_or(Error::KeyId)?;
 		if suite.key_id_type() != ty {
@@ -197,6 +197,13 @@ impl KeyId {
 		)
 	}
 
+	/// The digest as base64url: the `id` of a JSON key id node, and the text
+	/// a key table is sorted by.
+	#[must_use]
+	pub fn digest_text(&self) -> String {
+		base64url::encode(&self.digest)
+	}
+
 	/// Parse the text form.
 	///
 	/// # Errors
@@ -206,6 +213,14 @@ impl KeyId {
 	pub fn from_text(text: &str) -> Result<Self, Error> {
 		let (name, digest) = text.split_once(':').ok_or(Error::KeyId)?;
 		let suite = Suite::from_text_name(name).ok_or(Error::KeyId)?;
+		Self::from_digest_text(suite, digest)
+	}
+
+	/// The key id of `suite` whose digest is the base64url `digest`.
+	pub(crate) fn from_digest_text(
+		suite: Suite,
+		digest: &str,
+	) -> Result<Self, Error> {
 		let digest = base64url::decode(digest)
 			.map_err(|_| Error::KeyId)?
 			.try_into()

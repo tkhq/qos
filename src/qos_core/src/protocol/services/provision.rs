@@ -3,14 +3,13 @@ use qos_key_set::{
 	Envelope, EphemeralKeys, OneTimeKey, QuorumKeys, Signature, SignedTarget,
 	base64url,
 	context::{SHARE_APPROVAL, SHARE_POST},
-	legacy::{AnyKeyId, P256Public},
+	legacy::P256KeyId,
 	operator_key,
 	role::{Operator, Quorum},
 	seed::QuorumSeed,
-	target_aad,
 };
 use qos_nsm::{nitro::unsafe_attestation_doc_from_der, types::NsmResponse};
-use qos_p256::P256Pair;
+use qos_p256::{P256Pair, P256Public};
 use zeroize::Zeroizing;
 
 use crate::protocol::{
@@ -18,8 +17,8 @@ use crate::protocol::{
 	services::{
 		attestation,
 		boot::{
-			Approval, ManifestV3, ShareApprovalV3, ShareSetMemberV3, Transport,
-			VersionedManifestEnvelope, encode_auth_key,
+			AnyKeyId, Approval, ManifestV3, ShareApprovalV3, ShareSetMemberV3,
+			Transport, VersionedManifestEnvelope, encode_auth_key,
 		},
 	},
 };
@@ -72,7 +71,6 @@ pub(crate) struct ShareTargets {
 	quorum_key: AnyKeyId<Quorum>,
 	threshold: usize,
 	manifest_hash: [u8; 32],
-	aad: Vec<u8>,
 	slots: Vec<(ShareSetMemberV3, Slot)>,
 	issued: u64,
 }
@@ -99,7 +97,6 @@ impl ShareTargets {
 		manifest_hash: [u8; 32],
 		auth: EphemeralKeys,
 	) -> Self {
-		let aad = target_aad(&manifest_hash, &auth.auth_key().id());
 		let slots = manifest
 			.share_set
 			.members
@@ -111,7 +108,6 @@ impl ShareTargets {
 			quorum_key: manifest.namespace.quorum_key,
 			threshold: manifest.share_set.threshold as usize,
 			manifest_hash,
-			aad,
 			slots,
 			issued: 0,
 		}
@@ -225,7 +221,7 @@ impl ShareTargets {
 			.map_err(|_| ProtocolError::DecryptionFailed)?;
 		let share = open
 			.key
-			.decrypt(&self.aad, &envelope)
+			.decrypt(&envelope)
 			.map_err(|_| ProtocolError::DecryptionFailed)?;
 		*slot = Slot::Posted;
 		let approval = ShareApprovalV3::SharePost {
@@ -260,7 +256,7 @@ fn verify_share_holder(
 				&qos_hex::decode(post.member_key).map_err(unauthenticated)?,
 			)
 			.map_err(unauthenticated)?;
-			if key.id() != *id {
+			if P256KeyId::from_public_key(&key) != *id {
 				return Err(ProtocolError::ShareHolderUnauthenticated);
 			}
 			let signature =
@@ -342,7 +338,7 @@ pub(in crate::protocol) fn provision(
 		VersionedManifestEnvelope::V3(envelope) => {
 			return provision_v3(
 				encrypted_share,
-				&approval,
+				approval,
 				&envelope.manifest,
 				state,
 			);
@@ -404,7 +400,7 @@ pub(in crate::protocol) fn provision(
 /// without decrypting.
 fn provision_v3(
 	encrypted_share: &[u8],
-	approval: &Approval,
+	approval: Approval,
 	manifest: &ManifestV3,
 	state: &mut ProtocolState,
 ) -> Result<bool, ProtocolError> {
@@ -412,13 +408,11 @@ fn provision_v3(
 		return Err(ProtocolError::ShareTransportNotP256);
 	}
 	approval.verify(&manifest.manifest_hash())?;
-	let key_id = AnyKeyId::P256(
-		P256Public::from_bytes(&approval.member.pub_key)
-			.map_err(|_| ProtocolError::NotShareSetMember)?
-			.id(),
-	);
-	let member =
-		ShareSetMemberV3 { alias: approval.member.alias.clone(), key_id };
+	let key_id = AnyKeyId::P256(P256KeyId::from_public_key(
+		&P256Public::from_bytes(&approval.member.pub_key)
+			.map_err(|_| ProtocolError::NotShareSetMember)?,
+	));
+	let member = ShareSetMemberV3 { alias: approval.member.alias, key_id };
 	if !manifest.share_set.members.contains(&member) {
 		return Err(ProtocolError::NotShareSetMember);
 	}
@@ -435,8 +429,8 @@ fn provision_v3(
 		state,
 		ShareApprovalV3::P256 {
 			member,
-			public_key: approval.member.pub_key.clone(),
-			signature: approval.signature.clone(),
+			public_key: approval.member.pub_key,
+			signature: approval.signature,
 		},
 	)?;
 	state.provisioner.members.push(key_id);
@@ -548,7 +542,9 @@ pub(super) fn derives_quorum_key(
 	quorum_key: AnyKeyId<Quorum>,
 ) -> Result<bool, ProtocolError> {
 	Ok(match quorum_key {
-		AnyKeyId::P256(id) => P256Public::from(pair.public_key()).id() == id,
+		AnyKeyId::P256(id) => {
+			P256KeyId::from_public_key(&pair.public_key()) == id
+		}
 		AnyKeyId::MlDsa87(id) => quorum_keys(pair)?.quorum_key().id() == id,
 	})
 }

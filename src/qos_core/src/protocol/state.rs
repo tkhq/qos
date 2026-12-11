@@ -444,8 +444,6 @@ impl ProtocolState {
 }
 
 mod handlers {
-	use qos_nsm::types::NsmResponse;
-
 	use super::ProtocolRouteResponse;
 	use crate::protocol::{
 		ProtocolError, ProtocolState,
@@ -686,15 +684,13 @@ mod handlers {
 	}
 
 	fn boot_key_forward_response(
-		result: Result<
-			(NsmResponse, Option<String>, Option<String>),
-			ProtocolError,
-		>,
+		result: Result<key::BootKeyForward, ProtocolError>,
 	) -> Result<ProtocolMsg, ProtocolMsg> {
 		result
-			.map(|(nsm_response, ephemeral_auth_key, target)| {
-				match ephemeral_auth_key {
-					Some(ephemeral_auth_key) => {
+			.map(
+				|(nsm_response, auth_key_and_target)| match auth_key_and_target
+				{
+					Some((ephemeral_auth_key, target)) => {
 						ProtocolMsg::BootKeyForwardAuthResponse {
 							nsm_response,
 							ephemeral_auth_key,
@@ -704,8 +700,8 @@ mod handlers {
 					None => {
 						ProtocolMsg::BootKeyForwardResponse { nsm_response }
 					}
-				}
-			})
+				},
+			)
 			.map_err(ProtocolMsg::ProtocolErrorResponse)
 	}
 

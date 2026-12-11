@@ -17,13 +17,13 @@
 	)
 )]
 
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt, str::FromStr};
 
 use qos_key_set::{
 	KeyId, KeyTable, OperatorKeyId, QuorumKeyId, Signature, TypedKeyId,
 	base64url,
 	context::MANIFEST_APPROVAL,
-	legacy::AnyKeyId,
+	legacy::P256KeyId,
 	operator_key,
 	role::{Operator, Quorum, SigningRole},
 };
@@ -235,7 +235,8 @@ impl<'de> Deserialize<'de> for EnvVars {
 	}
 }
 
-/// A key id as a typed node whose type names the suite of its text id.
+/// A key id as a typed node: the type names the suite and `id` is the
+/// base64url digest.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum KeyIdNode {
@@ -247,22 +248,77 @@ enum KeyIdNode {
 	P256 { id: String },
 }
 
-/// A typed key id whose type fixes its [`KeyIdNode`] variant.
+/// A typed key id whose suite fixes its [`KeyIdNode`] variant.
 trait ToKeyIdNode {
-	fn key_id_node(&self) -> KeyIdNode;
+	fn node_key_id(&self) -> &KeyId;
 }
 
 impl ToKeyIdNode for OperatorKeyId {
-	fn key_id_node(&self) -> KeyIdNode {
-		KeyIdNode::MlDsa87 { id: self.to_string() }
+	fn node_key_id(&self) -> &KeyId {
+		self.key_id()
+	}
+}
+
+/// The id of a key that is either a legacy P-256 key or an ML-DSA-87 key of
+/// signing role `R`, as in `namespace.quorum_key` or a share-set member.
+pub enum AnyKeyId<R: SigningRole> {
+	/// A legacy P-256 key id.
+	P256(P256KeyId),
+	/// An ML-DSA-87 key id.
+	MlDsa87(R::Id),
+}
+
+impl<R: SigningRole> Clone for AnyKeyId<R> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<R: SigningRole> Copy for AnyKeyId<R> {}
+
+impl<R: SigningRole> PartialEq for AnyKeyId<R> {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::P256(a), Self::P256(b)) => a == b,
+			(Self::MlDsa87(a), Self::MlDsa87(b)) => a == b,
+			_ => false,
+		}
+	}
+}
+
+impl<R: SigningRole> Eq for AnyKeyId<R> {}
+
+impl<R: SigningRole> fmt::Debug for AnyKeyId<R> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		write!(f, "AnyKeyId({self})")
+	}
+}
+
+impl<R: SigningRole> fmt::Display for AnyKeyId<R> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::P256(id) => id.fmt(f),
+			Self::MlDsa87(id) => id.fmt(f),
+		}
+	}
+}
+
+impl<R: SigningRole> FromStr for AnyKeyId<R> {
+	type Err = qos_key_set::Error;
+
+	fn from_str(text: &str) -> Result<Self, Self::Err> {
+		let id: KeyId = text.parse()?;
+		P256KeyId::try_from(id)
+			.map(Self::P256)
+			.or_else(|_| R::Id::try_from(id).map(Self::MlDsa87))
 	}
 }
 
 impl<R: SigningRole> ToKeyIdNode for AnyKeyId<R> {
-	fn key_id_node(&self) -> KeyIdNode {
+	fn node_key_id(&self) -> &KeyId {
 		match self {
-			Self::P256(id) => KeyIdNode::P256 { id: id.to_string() },
-			Self::MlDsa87(id) => KeyIdNode::MlDsa87 { id: id.to_string() },
+			Self::P256(id) => id.key_id(),
+			Self::MlDsa87(id) => id.key_id(),
 		}
 	}
 }
@@ -282,14 +338,14 @@ mod key_id_node {
 		value: &T,
 		serializer: S,
 	) -> Result<S::Ok, S::Error> {
-		value.key_id_node().serialize(serializer)
+		serialize_key_id(value.node_key_id(), serializer)
 	}
 
 	pub(super) fn serialize_key_id<S: Serializer>(
 		value: &KeyId,
 		serializer: S,
 	) -> Result<S::Ok, S::Error> {
-		let id = value.to_text();
+		let id = value.digest_text();
 		let node = match value.suite() {
 			Suite::MlDsa87 => KeyIdNode::MlDsa87 { id },
 			Suite::MlKem1024Hpke => KeyIdNode::MlKem1024 { id },
@@ -310,12 +366,7 @@ mod key_id_node {
 			KeyIdNode::MlKem1024 { id } => (Suite::MlKem1024Hpke, id),
 			KeyIdNode::P256 { id } => (Suite::P256Legacy, id),
 		};
-		if KeyId::from_text(&id).map_err(D::Error::custom)?.suite() != suite {
-			return Err(D::Error::custom(
-				"the key id prefix does not match the key id node type",
-			));
-		}
-		id.parse().map_err(D::Error::custom)
+		format!("{}:{id}", suite.text_name()).parse().map_err(D::Error::custom)
 	}
 }
 

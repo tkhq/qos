@@ -24,16 +24,15 @@ gets an audit and `rustls` moves to a pure-Rust provider.
 
 ### ML-KEM-1024 HPKE: `hpke` over `ml-kem`
 
-HPKE uses the `hpke` crate (rust-hpke) with a KEM over the RustCrypto `ml-kem`
-crate, both pure Rust, so the HPKE key schedule comes from a maintained
-implementation. This crate has its own KEM because the known-answer
-vectors give expanded FIPS 203 decapsulation keys, which the `test-vectors`
-feature loads and `hpke::kem::MlKem1024` cannot. Ciphertexts sealed by
-`hpke`'s own ML-KEM-1024 KEM open with this crate's keys.
+HPKE uses the `hpke` crate (rust-hpke) and its `hpke::kem::MlKem1024`,
+which runs on the RustCrypto `ml-kem` crate. Both are pure Rust, so the KEM
+and the HPKE key schedule come from maintained implementations and this crate
+has no KEM code of its own. Decapsulation keys are 64-byte FIPS 203 seeds
+(`d ‖ z`), as draft-ietf-hpke-pq specifies.
 
-The `hpke` features are `aes`, `alloc`, `hkdfsha2` and `nistp`. `hpke`
-needs at least one KEM feature. We use `nistp` because `x25519` pulls in the
-curve25519 crates.
+The `hpke` features are `aes`, `alloc`, `hkdfsha2` and `mlkem`. The
+`mlkem` feature also builds `x-wing`, which depends on `x25519-dalek` and
+`curve25519-dalek`. This crate does not call them.
 
 ### Deterministic CBOR: own codec
 

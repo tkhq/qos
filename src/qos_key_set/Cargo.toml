@@ -19,15 +19,12 @@ base64ct = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 hpke = { workspace = true }
-ml-kem = { workspace = true }
 qos_hex = { workspace = true }
 qos_json = { workspace = true }
 qos_p256 = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 sha3 = { workspace = true }
-shake = { workspace = true }
-subtle = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true, features = ["derive"] }
 
@@ -36,12 +33,12 @@ zeroize = { workspace = true, features = ["derive"] }
 ignored = ["aes-gcm", "sha3"]
 
 [dev-dependencies]
-qos_key_set = { path = ".", features = ["client", "test-vectors"] }
+qos_nsm = { workspace = true }
+qos_key_set = { path = ".", features = ["client"] }
 serde_json = { workspace = true }
 
 [features]
 # Operator key holder, for qos_client
 client = []
-# Exposes raw derivation, ML-DSA-87 and HPKE operations and loads ML-KEM-1024
-# decapsulation keys from bytes, for known-answer and regression vectors only
-test-vectors = []
+# Exposes the strict CBOR decoder to the fuzz targets in fuzz/
+fuzzing = []

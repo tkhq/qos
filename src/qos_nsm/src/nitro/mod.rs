@@ -11,9 +11,7 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
-use qos_key_set::{
-	CommitmentDomain, EphemeralKeyIds, TypedKeyId as _, pcr_commitment_v2,
-};
+use qos_key_set::{EphemeralKeyIds, TypedKeyId as _, legacy::P256KeyId};
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -74,12 +72,12 @@ const SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-setup-manifest-pcr-commitment-v1";
 const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-live-manifest-pcr-commitment-v1";
+const SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
+	"qos-setup-manifest-pcr-commitment-v2";
+const LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
+	"qos-live-manifest-pcr-commitment-v2";
 const MANIFEST_ONLY_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-manifest-pcr-commitment-v1";
-const SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN_V2: &str =
-	"qos-setup-manifest-pcr-commitment-v2";
-const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN_V2: &str =
-	"qos-live-manifest-pcr-commitment-v2";
 
 mod private {
 	pub trait Sealed {}
@@ -93,9 +91,10 @@ pub trait ManifestCommitmentKind: private::Sealed + Copy {
 	/// Domain separator for this commitment kind.
 	const DOMAIN: &'static str;
 
-	/// The v2 commitment domain, for a kind committed as a PCR commitment
-	/// record over the ephemeral key ids.
-	const V2: Option<CommitmentDomain> = None;
+	/// Whether the committed public key is the P-256 ephemeral public key
+	/// followed by the ephemeral key ids record, of which only the record is
+	/// committed.
+	const V2: bool = false;
 }
 
 /// Setup/boot key commitment used for provisioning and key-forwarding.
@@ -120,8 +119,10 @@ impl ManifestCommitmentKind for Live {
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
 }
 
-/// Setup key commitment for a boot that commits to an ML-DSA-87 ephemeral
-/// auth key: a PCR commitment record over the ephemeral key ids.
+/// Setup key commitment for a boot with a post-quantum transport. The
+/// attestation document's `public_key` is the P-256 ephemeral public key
+/// followed by a `qos_key_set` `EphemeralKeyIds` record, and only the record
+/// is committed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupV2;
 
@@ -129,12 +130,12 @@ impl private::Sealed for SetupV2 {}
 
 impl ManifestCommitmentKind for SetupV2 {
 	const PCR_INDEX: u16 = SETUP_MANIFEST_COMMITMENT_PCR_INDEX;
-	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
-	const V2: Option<CommitmentDomain> = Some(CommitmentDomain::Setup);
+	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
+	const V2: bool = true;
 }
 
-/// Live key commitment for a boot that commits to an ML-DSA-87 ephemeral
-/// auth key: a PCR commitment record over the ephemeral key ids.
+/// Live key commitment for a boot with a post-quantum transport; see
+/// [`SetupV2`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveV2;
 
@@ -142,8 +143,8 @@ impl private::Sealed for LiveV2 {}
 
 impl ManifestCommitmentKind for LiveV2 {
 	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
-	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN_V2;
-	const V2: Option<CommitmentDomain> = Some(CommitmentDomain::Live);
+	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
+	const V2: bool = true;
 }
 
 /// Commitment to only the manifest.
@@ -172,26 +173,17 @@ pub struct ManifestAttestationInput<'a> {
 	pub pcr3: &'a [u8],
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManifestPcrCommitmentPreimage<'a> {
-	domain: &'static str,
-	#[serde(with = "qos_hex::serde")]
-	manifest_hash: &'a [u8],
-	#[serde(with = "qos_hex::serde")]
-	ephemeral_public_key: &'a [u8],
-}
-
 fn manifest_pcr_commitment_preimage<K: ManifestCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> Vec<u8> {
-	qos_json::to_vec(&ManifestPcrCommitmentPreimage {
-		domain: K::DOMAIN,
-		manifest_hash,
-		ephemeral_public_key,
-	})
-	.expect("manifest PCR commitment preimage only contains strings")
+	format!(
+		r#"{{"domain":"{}","ephemeralPublicKey":"{}","manifestHash":"{}"}}"#,
+		K::DOMAIN,
+		qos_hex::encode(ephemeral_public_key),
+		qos_hex::encode(manifest_hash),
+	)
+	.into_bytes()
 }
 
 /// A manifest PCR commitment statically bound to its PCR index.
@@ -220,58 +212,47 @@ impl<K> Deref for PcrCommitment<K> {
 /// Compute the domain-separated manifest PCR commitment input. A v2 kind
 /// takes `ephemeral_public_key` as the P-256 ephemeral public key followed by
 /// the ephemeral key ids record, whose P-256 id must be that key's, and
-/// commits to the manifest hash and the ids.
+/// commits to the manifest hash and the record.
 ///
 /// # Errors
 ///
 /// Returns [`AttestError::InvalidPubKey`] if a v2 kind's
 /// `ephemeral_public_key` is not a P-256 key followed by its ephemeral key
-/// ids record, and [`AttestError::InvalidDigest`] if a v2 kind's
-/// `manifest_hash` is not 32 bytes.
+/// ids record.
 pub fn manifest_pcr_commitment<K: ManifestCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> Result<PcrCommitment<K>, AttestError> {
-	let hash = match K::V2 {
-		None => Sha384::digest(manifest_pcr_commitment_preimage::<K>(
-			manifest_hash,
-			ephemeral_public_key,
-		))
-		.into(),
-		Some(domain) => {
-			let (p256, ids) = ephemeral_public_key
-				.split_at_checked(P256_PUBLIC_LEN)
-				.ok_or(AttestError::InvalidPubKey)?;
-			let ids = EphemeralKeyIds::from_cbor(ids)
-				.map_err(|_| AttestError::InvalidPubKey)?;
-			let p256 = qos_key_set::legacy::P256Public::from_bytes(p256)
-				.map_err(|_| AttestError::InvalidPubKey)?;
-			if ids.p256() != p256.id().key_id() {
-				return Err(AttestError::InvalidPubKey);
-			}
-			let manifest_hash = manifest_hash
-				.try_into()
-				.map_err(|_| AttestError::InvalidDigest)?;
-			pcr_commitment_v2(domain, manifest_hash, &ids)
+	let committed = if K::V2 {
+		let (p256, ids) = ephemeral_public_key
+			.split_at_checked(P256_PUBLIC_LEN)
+			.ok_or(AttestError::InvalidPubKey)?;
+		let p256 = qos_p256::P256Public::from_bytes(p256)
+			.map_err(|_| AttestError::InvalidPubKey)?;
+		let key_ids = EphemeralKeyIds::from_cbor(ids)
+			.map_err(|_| AttestError::InvalidPubKey)?;
+		if key_ids.p256() != P256KeyId::from_public_key(&p256).key_id() {
+			return Err(AttestError::InvalidPubKey);
 		}
+		ids
+	} else {
+		ephemeral_public_key
 	};
+	let hash = Sha384::digest(manifest_pcr_commitment_preimage::<K>(
+		manifest_hash,
+		committed,
+	))
+	.into();
 	Ok(PcrCommitment { hash, marker: PhantomData })
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManifestOnlyPcrCommitmentPreimage<'a> {
-	domain: &'static str,
-	#[serde(with = "qos_hex::serde")]
-	manifest_hash: &'a [u8],
-}
-
 fn manifest_only_pcr_commitment_preimage(manifest_hash: &[u8]) -> Vec<u8> {
-	qos_json::to_vec(&ManifestOnlyPcrCommitmentPreimage {
-		domain: ManifestOnly::DOMAIN,
-		manifest_hash,
-	})
-	.expect("manifest PCR commitment preimage only contains strings")
+	format!(
+		r#"{{"domain":"{}","manifestHash":"{}"}}"#,
+		ManifestOnly::DOMAIN,
+		qos_hex::encode(manifest_hash),
+	)
+	.into_bytes()
 }
 
 /// Compute the domain-separated, ephemeral-free manifest PCR commitment input.

@@ -85,8 +85,10 @@ fn run_bridges(
 		return Ok(());
 	}
 
+	// Bind every server bridge before starting any, so a failed start drops
+	// the listeners already bound.
+	let mut servers = Vec::new();
 	let mut egress_enabled = false;
-
 	for bc in bridges {
 		match bc {
 			BridgeConfig::Server { port, host: _ } => {
@@ -96,18 +98,22 @@ fn run_bridges(
 					SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port).into();
 				let app_pool = StreamPool::single(app_socket)
 					.map_err(PivotError::Bridge)?;
-				HostBridge::new(app_pool, host_addr)
-					.map_err(PivotError::Bridge)?
-					.vsock_to_tcp();
+				servers.push(
+					HostBridge::new(app_pool, host_addr)
+						.and_then(HostBridge::listen)
+						.map_err(PivotError::Bridge)?,
+				);
 			}
-			BridgeConfig::Client { port: _, host: _ } => {
-				// only run one instance as it covers ALL ports, the others are for firewalls
-				if !egress_enabled {
-					egress_enabled = true;
-					run_egress_bridge(core_socket)?;
-				}
-			}
+			// only run one instance as it covers ALL ports, the others are for firewalls
+			BridgeConfig::Client { port: _, host: _ } => egress_enabled = true,
 		}
+	}
+
+	if egress_enabled {
+		run_egress_bridge(core_socket)?;
+	}
+	for server in servers {
+		server.vsock_to_tcp();
 	}
 
 	Ok(())

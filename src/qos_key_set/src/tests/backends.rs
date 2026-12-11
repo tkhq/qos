@@ -1,6 +1,6 @@
 //! Backend behaviour: ML-DSA-87 signing and ML-KEM-1024 HPKE.
 
-use qos_key_set::{
+use crate::{
 	Error,
 	hpke::{self, DecapsulationKey},
 	ml_dsa::{self, SigningKey},

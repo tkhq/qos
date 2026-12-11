@@ -5,8 +5,8 @@ use std::{collections::HashSet, fmt};
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use qos_crypto::sha_256;
 use qos_key_set::{
-	EphemeralKeyIds, EphemeralKeys, VerifyingKey, role::Ephemeral,
-	seed::EphemeralSeed,
+	EphemeralKeyIds, EphemeralKeys, VerifyingKey, legacy::P256KeyId,
+	role::Ephemeral, seed::EphemeralSeed,
 };
 use qos_nsm::{
 	NsmProvider,
@@ -38,10 +38,10 @@ pub use manifest::v2::{
 	DnsConfig, ManifestEnvelopeV2, ManifestV2, PivotConfigV2,
 };
 pub use manifest::v3::{
-	ApprovalV3, EnvValue, EnvVar, EnvVars, KeyTableEntry, ManifestEnvelopeV3,
-	ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
-	NamespaceV3, PivotConfigV3, ShareApprovalV3, ShareSetMemberV3, ShareSetV3,
-	Transport,
+	AnyKeyId, ApprovalV3, EnvValue, EnvVar, EnvVars, KeyTableEntry,
+	ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
+	ManifestVersionV3, NamespaceV3, PivotConfigV3, ShareApprovalV3,
+	ShareSetMemberV3, ShareSetV3, Transport,
 };
 pub use manifest::{
 	ManifestBuilder, ManifestBuilderError, ManifestVersion, VersionedManifest,
@@ -863,7 +863,7 @@ impl EphemeralBootKeys {
 
 	fn commitment(&self) -> Vec<u8> {
 		ephemeral_commitment(
-			self.p256.public_key(),
+			&self.p256.public_key(),
 			self.auth.as_ref().map(|(_, keys)| keys.auth_key()),
 		)
 	}
@@ -873,14 +873,13 @@ impl EphemeralBootKeys {
 /// `public_key`: the P-256 public key followed, when the boot made an auth
 /// key, by the ephemeral key ids record of both keys.
 pub(crate) fn ephemeral_commitment(
-	p256: P256Public,
+	p256: &P256Public,
 	auth: Option<&VerifyingKey<Ephemeral>>,
 ) -> Vec<u8> {
 	let mut committed = p256.to_bytes();
 	if let Some(key) = auth {
-		let p256_id = qos_key_set::legacy::P256Public::from(p256).id();
-		committed
-			.extend(EphemeralKeyIds::new(p256_id, Some(key.id())).to_cbor());
+		let p256_id = P256KeyId::from_public_key(p256);
+		committed.extend(EphemeralKeyIds::new(p256_id, key.id()).to_cbor());
 	}
 	committed
 }
@@ -1004,7 +1003,7 @@ mod test {
 	use std::path::Path;
 
 	use qos_key_set::{
-		OperatorKeys, context::MANIFEST_APPROVAL, legacy, seed::OperatorSeed,
+		OperatorKeys, context::MANIFEST_APPROVAL, seed::OperatorSeed,
 	};
 	use qos_nsm::nitro;
 	use qos_nsm::{
@@ -1288,15 +1287,11 @@ mod test {
 			.unwrap(),
 		)
 		.unwrap();
-		let quorum_public =
-			P256Pair::generate().unwrap().public_key().to_bytes();
-		let quorum_key =
-			legacy::P256Public::from_bytes(&quorum_public).unwrap().id();
-		let share_holder = legacy::P256Public::from_bytes(
-			&P256Pair::generate().unwrap().public_key().to_bytes(),
-		)
-		.unwrap()
-		.id();
+		let quorum_public = P256Pair::generate().unwrap().public_key();
+		let quorum_key = P256KeyId::from_public_key(&quorum_public);
+		let share_holder = P256KeyId::from_public_key(
+			&P256Pair::generate().unwrap().public_key(),
+		);
 		let member = ManifestSetMemberV3 {
 			alias: "operator".to_string(),
 			key_id: operator.auth_key().id(),
@@ -1306,7 +1301,7 @@ mod test {
 			namespace: NamespaceV3 {
 				name: "pq".to_string(),
 				nonce: 1,
-				quorum_key: legacy::AnyKeyId::P256(quorum_key),
+				quorum_key: AnyKeyId::P256(quorum_key),
 			},
 			pivot: PivotConfigV3 {
 				hash: sha_256(pivot),
@@ -1324,7 +1319,7 @@ mod test {
 				threshold: 1,
 				members: vec![ShareSetMemberV3 {
 					alias: "holder".to_string(),
-					key_id: legacy::AnyKeyId::P256(share_holder),
+					key_id: AnyKeyId::P256(share_holder),
 				}],
 			},
 			share_post_transport,
@@ -1335,15 +1330,20 @@ mod test {
 		let signature = operator
 			.sign(MANIFEST_APPROVAL, &manifest.manifest_hash())
 			.unwrap();
+		let mut key_table = vec![
+			serde_json::from_str(&operator.auth_key().key_table_entry())
+				.unwrap(),
+			KeyTableEntry::P256LegacyKey {
+				id: *qos_key_set::TypedKeyId::key_id(&quorum_key),
+				key: quorum_public.to_bytes(),
+			},
+		];
+		key_table.sort_by_key(|entry| match entry {
+			KeyTableEntry::CoseKey { id, .. }
+			| KeyTableEntry::P256LegacyKey { id, .. } => id.digest_text(),
+		});
 		ManifestEnvelopeV3 {
-			key_table: vec![
-				serde_json::from_str(&operator.auth_key().key_table_entry())
-					.unwrap(),
-				KeyTableEntry::P256LegacyKey {
-					id: *qos_key_set::TypedKeyId::key_id(&quorum_key),
-					key: quorum_public,
-				},
-			],
+			key_table,
 			manifest_set_approvals: vec![ApprovalV3 { member, signature }],
 			manifest,
 			share_set_approvals: vec![],
@@ -1411,7 +1411,7 @@ mod test {
 				.clone()
 			});
 			let committed = ephemeral_commitment(
-				P256Public::from_bytes(&p256_public).unwrap(),
+				&P256Public::from_bytes(&p256_public).unwrap(),
 				auth_key.as_ref(),
 			);
 			let expected_pcr16 = if auth {

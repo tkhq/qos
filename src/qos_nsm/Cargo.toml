@@ -17,6 +17,7 @@ workspace = true
 qos_hex = { workspace = true, features = ["serde"] }
 qos_json = { workspace = true }
 qos_key_set = { path = "../qos_key_set", version = "0.17.0" }
+qos_p256 = { workspace = true }
 borsh = { workspace = true }
 serde = { workspace = true }
 aws-nitro-enclaves-nsm-api = { workspace = true, features = ["nix"] }
@@ -31,7 +32,6 @@ x509-cert = { workspace = true }
 [dev-dependencies]
 # 1.0.0 requires Rust edition 2024
 hex-literal = { workspace = true }
-qos_p256 = { workspace = true }
 
 [features]
 # Never use in production - support for mock NSM

@@ -63,17 +63,40 @@ impl HostBridge {
 	/// NOTE: this spawns a standalone tasks and *DOES NOT WAIT* for
 	/// completion.
 	///
-	/// # Panics
+	/// # Errors
 	///
-	/// Panics if the stream pool fails to bind its listeners.
-	pub fn vsock_to_tcp(self) {
-		println!("starting vsock to tcp host bridge @ {}", self.host_addr);
-		tokio::spawn(async move {
-			let listeners = self
-				.stream_pool
-				.listen()
-				.expect("unable to listen on vsock connections");
+	/// Returns [`IOError`] if the stream pool fails to bind its listeners.
+	pub fn vsock_to_tcp(self) -> Result<(), IOError> {
+		self.listen().map(ListeningBridge::vsock_to_tcp)
+	}
 
+	/// Bind the VSOCK listeners of a VSOCK to TCP bridge without serving
+	/// them, so a caller can bind several bridges before starting any.
+	///
+	/// # Errors
+	///
+	/// Returns [`IOError`] if a listener cannot bind.
+	pub(crate) fn listen(self) -> Result<ListeningBridge, IOError> {
+		Ok(ListeningBridge {
+			listeners: self.stream_pool.listen()?,
+			host_addr: self.host_addr,
+		})
+	}
+}
+
+/// A VSOCK to TCP bridge whose listeners are bound. Dropping it releases them.
+pub(crate) struct ListeningBridge {
+	listeners: Vec<Listener>,
+	host_addr: SocketAddr,
+}
+
+impl ListeningBridge {
+	/// Spawn tasks that bridge each bound listener to its TCP port, and
+	/// return without waiting for them.
+	pub(crate) fn vsock_to_tcp(self) {
+		println!("starting vsock to tcp host bridge @ {}", self.host_addr);
+		let listeners = self.listeners;
+		tokio::spawn(async move {
 			let mut tasks = Vec::new();
 			let mut host_addr = self.host_addr;
 
@@ -119,10 +142,7 @@ async fn tcp_to_vsock(
 	enclave_stream: Stream,
 	host_addr: SocketAddr,
 ) -> Result<(), IOError> {
-	let listener = match TcpListener::bind(host_addr).await {
-		Ok(value) => value,
-		Err(err) => panic!("error binding to {host_addr}: {err}"),
-	};
+	let listener = TcpListener::bind(host_addr).await?;
 
 	loop {
 		let mut tcp_stream = match listener.accept().await {

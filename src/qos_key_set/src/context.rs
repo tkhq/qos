@@ -1,13 +1,11 @@
-//! Typed contexts and the QOS registry. A context
+//! Typed contexts and the QOS registry. A signing context
 //! names the role whose key it needs, so a payload of one role never meets
 //! another role's key.
 
 use crate::{
 	ObjectType,
 	cbor::Value,
-	role::{
-		EncryptionRole, Operator, Quorum, SigningRole, Target, TargetSigner,
-	},
+	role::{Ephemeral, Operator, Quorum, SigningRole},
 };
 use std::{fmt, marker::PhantomData};
 
@@ -33,10 +31,16 @@ pub struct SignContext<R: SigningRole> {
 	role: PhantomData<fn() -> R>,
 }
 
-/// An encryption context of role `R`.
-pub struct EncryptContext<R: EncryptionRole> {
+/// An encryption context: what a one-time target receives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct EncryptContext {
 	label: &'static str,
-	role: PhantomData<fn() -> R>,
+}
+
+impl fmt::Debug for EncryptContext {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("EncryptContext").field(&self.label).finish()
+	}
 }
 
 impl SignContext<Quorum> {
@@ -84,41 +88,51 @@ macro_rules! app_context {
 	};
 }
 
-macro_rules! context_traits {
-	($name:ident, $bound:ident) => {
-		impl<R: $bound> $name<R> {
-			const fn qos(label: &'static str) -> Self {
-				Self { label, role: PhantomData }
-			}
+impl<R: SigningRole> SignContext<R> {
+	const fn qos(label: &'static str) -> Self {
+		Self { label, role: PhantomData }
+	}
 
-			/// The context label.
-			#[must_use]
-			pub const fn label(&self) -> &'static str {
-				self.label
-			}
-		}
-		impl<R: $bound> Clone for $name<R> {
-			fn clone(&self) -> Self {
-				*self
-			}
-		}
-		impl<R: $bound> Copy for $name<R> {}
-		impl<R: $bound> PartialEq for $name<R> {
-			fn eq(&self, other: &Self) -> bool {
-				self.label == other.label
-			}
-		}
-		impl<R: $bound> Eq for $name<R> {}
-		impl<R: $bound> fmt::Debug for $name<R> {
-			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-				f.debug_tuple(stringify!($name)).field(&self.label).finish()
-			}
-		}
-	};
+	/// The context label.
+	#[must_use]
+	pub const fn label(&self) -> &'static str {
+		self.label
+	}
 }
 
-context_traits!(SignContext, SigningRole);
-context_traits!(EncryptContext, EncryptionRole);
+impl<R: SigningRole> Clone for SignContext<R> {
+	fn clone(&self) -> Self {
+		*self
+	}
+}
+
+impl<R: SigningRole> Copy for SignContext<R> {}
+
+impl<R: SigningRole> PartialEq for SignContext<R> {
+	fn eq(&self, other: &Self) -> bool {
+		self.label == other.label
+	}
+}
+
+impl<R: SigningRole> Eq for SignContext<R> {}
+
+impl<R: SigningRole> fmt::Debug for SignContext<R> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("SignContext").field(&self.label).finish()
+	}
+}
+
+impl EncryptContext {
+	const fn qos(label: &'static str) -> Self {
+		Self { label }
+	}
+
+	/// The context label.
+	#[must_use]
+	pub const fn label(&self) -> &'static str {
+		self.label
+	}
+}
 
 /// Operator auth key signature on a manifest.
 pub const MANIFEST_APPROVAL: SignContext<Operator> =
@@ -130,21 +144,18 @@ pub const SHARE_APPROVAL: SignContext<Operator> =
 pub const KEY_FORWARD_AUTH: SignContext<Quorum> =
 	SignContext::qos("qos/key-forward-auth/v1");
 /// Encryption of a forwarded quorum seed to a one-time target.
-pub const KEY_FORWARD: EncryptContext<Target> =
+pub const KEY_FORWARD: EncryptContext =
 	EncryptContext::qos("qos/key-forward/v1");
 /// Encryption of a posted share to a one-time target.
-pub const SHARE_POST: EncryptContext<Target> =
-	EncryptContext::qos("qos/share-post/v1");
+pub const SHARE_POST: EncryptContext = EncryptContext::qos("qos/share-post/v1");
 
-pub(crate) fn target_context(label: &str) -> Option<EncryptContext<Target>> {
+pub(crate) fn target_context(label: &str) -> Option<EncryptContext> {
 	[KEY_FORWARD, SHARE_POST].into_iter().find(|ctx| ctx.label() == label)
 }
 
-const ENCRYPTION_TARGET: &str = "qos/encryption-target/v1";
-
-pub(crate) const fn encryption_target<R: TargetSigner>() -> SignContext<R> {
-	SignContext::qos(ENCRYPTION_TARGET)
-}
+/// Ephemeral auth key signature on a one-time encryption target.
+pub(crate) const ENCRYPTION_TARGET: SignContext<Ephemeral> =
+	SignContext::qos("qos/encryption-target/v1");
 
 pub(crate) fn record(label: &str) -> Value<'_> {
 	Value::record(ObjectType::Context, [Value::Text(label)])

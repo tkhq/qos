@@ -46,6 +46,12 @@ provisioning document, or **live** for a post-provision app document.
 9. **Verify the manifest-only commitment.** Reconstruct PCR18 from
    `manifest_hash` as below; this does not replace step 8's key binding.
 
+A v3 manifest with an `hpkeMlKem1024EphMlDsa87` transport uses v2 PCR16 and
+PCR17 commitments. Its `public_key` is the 130-byte key above followed by
+the ephemeral key ids record ([boot_standard.md](./boot_standard.md)), the
+domains end in `-v2`, and `ephemeralPublicKey` in the preimage is the hex of
+the record in place of the key.
+
 ## Constants
 
 | Item | Value |

@@ -180,18 +180,18 @@ def p256_point(label):
 
 
 def pcr_vector(domain, binding, ephemeral_key_ids):
-    data = cbor({0: 14, 1: domain, 2: binding, 3: Raw(ephemeral_key_ids)})
-    commitment = hashlib.sha384(data).digest()
+    data = cj({"domain": domain, "ephemeralPublicKey": ephemeral_key_ids.hex(), "manifestHash": binding.hex()})
+    commitment = hashlib.sha384(data.encode()).digest()
     return {
         "domain": domain,
-        "input": data.hex(),
+        "input": data,
         "commitment": commitment.hex(),
         "pcr": hashlib.sha384(bytes(48) + commitment).hexdigest(),
     }
 
 
-def table_entry(kind, alg_node, text, key):
-    return {"id": {"id": text, "type": alg_node}, "key": b64u(key), "type": kind}
+def table_entry(kind, alg_node, kid, key):
+    return {"id": {"id": b64u(kid[2]), "type": alg_node}, "key": b64u(key), "type": kind}
 
 
 with tempfile.TemporaryDirectory() as TMP:
@@ -206,10 +206,9 @@ with tempfile.TemporaryDirectory() as TMP:
 
     kem_seed = bytes(range(0x40, 0x80))
     kem_pub = keygen("ML-KEM-1024", kem_seed, "kem", 1568)
-    kem_dk = run("pkey", "-in", path("kem"), "-outform", "DER")[-3168:]
     kem_kid = key_id(ALG_ML_KEM_1024, kem_pub)
     target_key = key_vector(ALG_ML_KEM_1024, kem_pub)
-    target_key.update({"fips203_seed": kem_seed.hex(), "decapsulation_key": kem_dk.hex()})
+    target_key.update({"fips203_seed": kem_seed.hex()})
 
     # Legacy P-256 key: encryption point, then signing point (qos_p256 encoding).
     p256_pub = p256_point(b"qos_key_set test p256 encryption key") + p256_point(b"qos_key_set test p256 signing key")
@@ -229,6 +228,8 @@ with tempfile.TemporaryDirectory() as TMP:
         {"reason": "attached payload", "signature_record": sign1(protected, {}, message, sig_bytes)},
         {"reason": "non-empty unprotected map", "signature_record": sign1(protected, {4: quorum_kid[2]}, None, sig_bytes)},
         {"reason": "extra protected parameter", "signature_record": sign1(cbor(extra_header), {}, None, sig_bytes)},
+        {"reason": "empty protected header", "signature_record": sign1(b"", {}, None, sig_bytes)},
+        {"reason": "protected header that is not CBOR", "signature_record": sign1(b"\xff\xff\xff", {}, None, sig_bytes)},
         {"reason": "tag 17 instead of 18", "signature_record": sign1(protected, {}, None, sig_bytes, tag=17)},
         {"reason": "signature of 4626 bytes", "signature_record": sign1(protected, {}, None, sig_bytes[:-1])},
     ]
@@ -298,9 +299,9 @@ with tempfile.TemporaryDirectory() as TMP:
     quorum_record = cbor(public_key_record(ALG_ML_DSA_87, quorum_pub))
     ephemeral_record = cbor(public_key_record(ALG_ML_DSA_87, ephemeral_pub))
     kem_record = cbor(public_key_record(ALG_ML_KEM_1024, kem_pub))
-    e_quorum = table_entry("coseKey", "mlDsa87KeyId", quorum_text, quorum_record)
-    e_ephemeral = table_entry("coseKey", "mlDsa87KeyId", ephemeral_text, ephemeral_record)
-    e_p256 = table_entry("p256LegacyKey", "p256KeyId", p256_text, p256_pub)
+    e_quorum = table_entry("coseKey", "mlDsa87KeyId", quorum_kid, quorum_record)
+    e_ephemeral = table_entry("coseKey", "mlDsa87KeyId", ephemeral_kid, ephemeral_record)
+    e_p256 = table_entry("p256LegacyKey", "p256KeyId", p256_kid, p256_pub)
     entries = sorted([e_quorum, e_ephemeral, e_p256], key=lambda e: e["id"]["id"].encode())
     ids = [p256_text, quorum_text, ephemeral_text]
     table = cj(entries)
@@ -320,16 +321,15 @@ with tempfile.TemporaryDirectory() as TMP:
     assert b64_padded.endswith("=")
     dup_member = table.replace('"type":"coseKey"}', '"type":"coseKey","type":"coseKey"}', 1)
     assert dup_member != table
-    kem_entry = table_entry("coseKey", "mlKem1024KeyId", kem_text, kem_record)
-    p256_as_cose = table_entry("coseKey", "p256KeyId", p256_text, p256_pub)
+    kem_entry = table_entry("coseKey", "mlKem1024KeyId", kem_kid, kem_record)
+    p256_as_cose = table_entry("coseKey", "p256KeyId", p256_kid, p256_pub)
     key_table_rejects = [
         reject("entry with an unknown member", changed(e_quorum, note="x")),
         reject("entry with an unknown type", changed(e_quorum, type="jwk")),
         reject("entries not sorted by id text", list(reversed(entries))),
         reject("duplicate entry", sorted(entries + [e_quorum], key=lambda e: e["id"]["id"].encode())),
-        reject("id node with an extra member", changed(e_quorum, id={"id": quorum_text, "type": "mlDsa87KeyId", "x": 1})),
-        reject("id node type does not match the id prefix", changed(e_quorum, id={"id": quorum_text, "type": "mlKem1024KeyId"})),
-        reject("bare string id", changed(e_quorum, id=quorum_text)),
+        reject("id node with an extra member", changed(e_quorum, id=dict(e_quorum["id"], x=1))),
+        reject("bare string id", changed(e_quorum, id=e_quorum["id"]["id"])),
         reject("key with base64url padding", changed(e_p256, key=b64_padded)),
         reject("key is not a strict key record (trailing byte)", changed(e_quorum, key=b64u(quorum_record + b"\x00"))),
         reject("coseKey entry with a p256KeyId", replaced(e_p256, p256_as_cose)),

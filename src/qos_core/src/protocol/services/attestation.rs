@@ -26,7 +26,7 @@ pub(in crate::protocol) fn live_attestation_doc(
 	let auth_keys =
 		kinds.auth.then(|| state.handles.get_ephemeral_keys()).transpose()?;
 	let auth = auth_keys.as_ref().map(qos_key_set::EphemeralKeys::auth_key);
-	let ephemeral_public_key = ephemeral_commitment(p256, auth);
+	let ephemeral_public_key = ephemeral_commitment(&p256, auth);
 	let ephemeral_auth_key = auth.map(encode_auth_key);
 
 	let nsm_response = get_post_boot_attestation_doc(

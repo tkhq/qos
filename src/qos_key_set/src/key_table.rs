@@ -59,11 +59,9 @@ impl KeyTable {
 			let Object(node) = entry.id;
 			let suite = Suite::from_json_node_type(&node.kind)
 				.ok_or(Error::KeyTable)?;
-			let id = KeyId::from_text(&node.id).map_err(|_| Error::KeyTable)?;
-			if id.suite() != suite
-				|| previous
-					.as_ref()
-					.is_some_and(|previous| *previous >= node.id)
+			let id = KeyId::from_digest_text(suite, &node.id)
+				.map_err(|_| Error::KeyTable)?;
+			if previous.as_ref().is_some_and(|previous| *previous >= node.id)
 				|| !missing.remove(&id)
 			{
 				return Err(Error::KeyTable);

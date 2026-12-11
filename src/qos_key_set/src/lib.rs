@@ -29,29 +29,31 @@ mod cbor;
 mod commitment;
 pub mod context;
 mod cose_key;
-#[cfg(feature = "test-vectors")]
-pub mod derive;
-#[cfg(not(feature = "test-vectors"))]
 mod derive;
 mod envelope;
-#[cfg(feature = "test-vectors")]
-pub mod hpke;
-#[cfg(not(feature = "test-vectors"))]
 mod hpke;
 mod key_id;
 mod key_table;
 mod keys;
 pub mod legacy;
-#[cfg(feature = "test-vectors")]
-pub mod ml_dsa;
-#[cfg(not(feature = "test-vectors"))]
 mod ml_dsa;
 mod object;
 pub mod role;
 pub mod seed;
 mod signature;
+#[cfg(test)]
+mod tests;
 
-pub use commitment::{CommitmentDomain, EphemeralKeyIds, pcr_commitment_v2};
+/// Decode `bytes` with the strict CBOR decoder and encode the result again.
+/// For the fuzz targets only.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+#[must_use]
+pub fn cbor_reencode(bytes: &[u8]) -> Option<Vec<u8>> {
+	cbor::decode(bytes).ok().map(|value| value.encode())
+}
+
+pub use commitment::EphemeralKeyIds;
 pub use cose_key::{CoseKey, KeyId};
 pub use envelope::Envelope;
 pub use key_id::{
@@ -63,7 +65,7 @@ pub use keys::OperatorKeys;
 pub use keys::{
 	EncryptionKey, EphemeralKeys, OneTimeKey, QuorumKeys, SignedTarget,
 	VerifyingKey, attested_ephemeral, encrypt_to_attested_target, operator_key,
-	quorum_key, target_aad,
+	quorum_key,
 };
 pub use object::ObjectType;
 pub use signature::Signature;

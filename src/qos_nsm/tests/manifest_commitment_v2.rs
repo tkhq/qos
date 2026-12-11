@@ -1,8 +1,7 @@
 //! v2 setup and live PCR commitments.
 
 use qos_key_set::{
-	CommitmentDomain, EphemeralKeyIds, EphemeralKeys, legacy::P256Public,
-	pcr_commitment_v2, seed::EphemeralSeed,
+	EphemeralKeyIds, EphemeralKeys, legacy::P256KeyId, seed::EphemeralSeed,
 };
 use qos_nsm::nitro::{
 	AttestError, LiveV2, ManifestCommitmentKind, SetupV2,
@@ -25,8 +24,8 @@ fn committed(
 ) -> (EphemeralKeyIds, Vec<u8>) {
 	let public = p256.public_key();
 	let ids = EphemeralKeyIds::new(
-		P256Public::from(public.clone()).id(),
-		Some(auth.auth_key().id()),
+		P256KeyId::from_public_key(&public),
+		auth.auth_key().id(),
 	);
 	let mut value = public.to_bytes();
 	value.extend(ids.to_cbor());
@@ -41,25 +40,25 @@ fn expected<K: ManifestCommitmentKind>(
 }
 
 #[test]
-fn v2_commitments_hash_the_pcr_commitment_record_of_the_key_ids() {
+fn v2_commitments_hash_the_json_preimage_of_the_key_ids_record() {
 	let p256 = qos_p256::P256Pair::generate().unwrap();
 	let (ids, value) = committed(&p256, &auth_key());
 	for (domain, pcr) in [
-		(CommitmentDomain::Setup, expected::<SetupV2>(&value)),
-		(CommitmentDomain::Live, expected::<LiveV2>(&value)),
+		("qos-setup-manifest-pcr-commitment-v2", expected::<SetupV2>(&value)),
+		("qos-live-manifest-pcr-commitment-v2", expected::<LiveV2>(&value)),
 	] {
-		let commitment = pcr_commitment_v2(domain, &MANIFEST_HASH, &ids);
+		let preimage = format!(
+			r#"{{"domain":"{domain}","ephemeralPublicKey":"{}","manifestHash":"{}"}}"#,
+			qos_hex::encode(&ids.to_cbor()),
+			qos_hex::encode(&MANIFEST_HASH),
+		);
 		let independent = Sha384::new()
 			.chain_update([0u8; 48])
-			.chain_update(commitment)
+			.chain_update(Sha384::digest(preimage))
 			.finalize()
 			.to_vec();
-		assert_eq!(pcr.unwrap(), independent, "{domain:?}");
+		assert_eq!(pcr.unwrap(), independent, "{domain}");
 	}
-	assert_ne!(
-		expected::<SetupV2>(&value).unwrap(),
-		expected::<LiveV2>(&value).unwrap()
-	);
 }
 
 #[test]

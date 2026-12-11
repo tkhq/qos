@@ -21,13 +21,12 @@ use integration::{
 use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::{ProtocolMsg, ProtocolMsgEncoding},
-	services::boot::{Transport, VersionedManifestEnvelope},
+	services::boot::{AnyKeyId, Transport, VersionedManifestEnvelope},
 };
 use qos_key_set::{
 	EphemeralKeys, base64url,
 	context::{EncryptContext, KEY_FORWARD, SHARE_POST},
-	legacy::AnyKeyId,
-	role::{Quorum, Target},
+	role::Quorum,
 	seed::EphemeralSeed,
 };
 use qos_nsm::{
@@ -49,7 +48,7 @@ fn export_to_signed_target(
 	new: &Enclave,
 	envelope: &VersionedManifestEnvelope,
 	signer: fn(&Enclave) -> EphemeralKeys,
-	ctx: EncryptContext<Target>,
+	ctx: EncryptContext,
 	binding: &[u8; 32],
 ) -> ProtocolMsg {
 	let mut forward = new.boot_key_forward(envelope);

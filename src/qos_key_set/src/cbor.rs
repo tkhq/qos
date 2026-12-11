@@ -1,5 +1,7 @@
 //! The strict deterministic CBOR profile (RFC 8949 section 4.2.1): an
-//! encoder and a decoder that accepts only input already in that form.
+//! encoder and a decoder that accepts only the exact types that are
+//! used by QOS, and only input already in deterministic form. The goal is to
+//! strictly support QOS usage and be easy to audit.
 
 use crate::Error;
 
@@ -20,7 +22,7 @@ pub(crate) enum Value<'a> {
 	Null,
 }
 
-type Entry<'a> = (Value<'a>, Value<'a>);
+pub(crate) type Entry<'a> = (Value<'a>, Value<'a>);
 
 impl<'a> Value<'a> {
 	pub(crate) fn int(value: i64) -> Self {
@@ -56,7 +58,8 @@ impl<'a> Value<'a> {
 		self.as_bytes()?.try_into().ok()
 	}
 
-	fn values<'v, const N: usize>(
+	/// The values of `entries` when their keys are exactly `labels`, in order.
+	pub(crate) fn values<'v, const N: usize>(
 		entries: &'v [Entry<'a>],
 		labels: impl IntoIterator<Item = i64>,
 	) -> Option<[&'v Self; N]> {
@@ -81,50 +84,6 @@ impl<'a> Value<'a> {
 	) -> Option<[&Self; N]> {
 		let Self::Map(entries) = self else { return None };
 		Self::values(entries, labels)
-	}
-
-	fn type_and_entries(
-		&self,
-	) -> Result<(crate::ObjectType, &[Entry<'a>]), Error> {
-		match self {
-			Self::Map(entries) => match entries.split_first() {
-				Some(((Self::Uint(0), Self::Uint(ty)), rest)) => {
-					Ok((crate::ObjectType::try_from(*ty)?, rest))
-				}
-				_ => Err(Error::Schema),
-			},
-			_ => Err(Error::Schema),
-		}
-	}
-
-	/// The type at label 0 of a typed map.
-	pub(crate) fn object_type(&self) -> Result<crate::ObjectType, Error> {
-		self.type_and_entries().map(|(ty, _)| ty)
-	}
-
-	/// The values of a typed map: label 0 holds `ty` and labels 1 to N hold
-	/// the members.
-	pub(crate) fn typed<const N: usize>(
-		&self,
-		ty: crate::ObjectType,
-	) -> Result<[&Self; N], Error> {
-		let (found, rest) = self.type_and_entries()?;
-		if found != ty {
-			return Err(Error::Schema);
-		}
-		Self::values(rest, 1..).ok_or(Error::Schema)
-	}
-
-	/// A typed map with label 0 holding `ty` and labels 1 to N holding
-	/// `members`.
-	pub(crate) fn record<const N: usize>(
-		ty: crate::ObjectType,
-		members: [Self; N],
-	) -> Self {
-		let mut entries = Vec::with_capacity(N.saturating_add(1));
-		entries.push((Self::Uint(0), Self::Uint(ty as u64)));
-		entries.extend((1..).map(Self::Uint).zip(members));
-		Self::Map(entries)
 	}
 
 	pub(crate) fn encode(&self) -> Vec<u8> {
