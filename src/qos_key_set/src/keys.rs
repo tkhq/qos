@@ -1,6 +1,6 @@
 use crate::{
 	CoseKey, Envelope, Error, ObjectType, Signature,
-	alg::Suite,
+	alg::KeyUse,
 	cbor::{self, Value},
 	context::{
 		self, ENCRYPTION_TARGET, EncryptContext, SignContext, target_context,
@@ -8,8 +8,7 @@ use crate::{
 	derive::{Label, derive},
 	hpke::DecapsulationKey,
 	key_id::{
-		EphemeralKeyId, KemKeyId, MlDsa87KeyId, OperatorKeyId, QuorumKeyId,
-		TypedKeyId,
+		EphemeralKeyId, KemKeyId, OperatorKeyId, QuorumKeyId, TypedKeyId,
 	},
 	ml_dsa::SigningKey,
 	role::{Ephemeral, Quorum, SigningRole},
@@ -109,7 +108,7 @@ impl EncryptionKey {
 	/// # Errors
 	///
 	/// Returns [`Error::Crypto`] if the operating system random generator
-	/// fails or `plaintext` exceeds the AES-256-GCM limit.
+	/// fails or `plaintext` exceeds the suite's plaintext limit.
 	pub fn encrypt(&self, plaintext: &[u8]) -> Result<Envelope, Error> {
 		Envelope::seal(&self.key, &self.kid, self.ctx, &self.aad, plaintext)
 	}
@@ -141,7 +140,7 @@ pub fn quorum_key(
 	pinned_id: &QuorumKeyId,
 	key: &[u8],
 ) -> Result<VerifyingKey<Quorum>, Error> {
-	if pinned_id.key_id().suite() != Suite::MlDsa87 {
+	if pinned_id.key_id().suite().supports(KeyUse::LegacyP256) {
 		return Err(Error::WrongSuite);
 	}
 	pinned(pinned_id, key)
@@ -181,17 +180,16 @@ struct Holder<R: SigningRole> {
 	public: VerifyingKey<R>,
 }
 
-impl<R: SigningRole<Id: MlDsa87KeyId>> Holder<R> {
+impl<R: SigningRole> Holder<R> {
 	fn new(seed: &[u8; 32], label: Label) -> Result<Self, Error> {
 		let xi = derive(seed, label);
 		let signing = SigningKey::from_xi(&xi)?;
-		let (key, id) = R::Id::public(&signing);
+		let key = signing.public_key();
+		let id = R::Id::try_from(key.key_id())?;
 		let public = VerifyingKey::new(key, id);
 		Ok(Self { signing, public })
 	}
-}
 
-impl<R: SigningRole> Holder<R> {
 	fn sign(
 		&self,
 		ctx: SignContext<R>,
@@ -201,7 +199,7 @@ impl<R: SigningRole> Holder<R> {
 	}
 }
 
-/// The quorum key holder: the ML-DSA-87 quorum key from the quorum seed.
+/// The quorum signing key derived from the quorum seed.
 pub struct QuorumKeys(Holder<Quorum>);
 
 impl QuorumKeys {
@@ -240,7 +238,7 @@ impl QuorumKeys {
 	}
 }
 
-/// The ephemeral key holder: the per-boot ML-DSA-87 auth key.
+/// The per-boot ephemeral auth key.
 pub struct EphemeralKeys(Holder<Ephemeral>);
 
 impl EphemeralKeys {
@@ -277,7 +275,8 @@ impl EphemeralKeys {
 		binding: &[u8; 32],
 	) -> Result<(OneTimeKey, SignedTarget), Error> {
 		let key = DecapsulationKey::generate()?;
-		let (public, kid) = KemKeyId::public(&key);
+		let public = key.public_key();
+		let kid = KemKeyId::try_from(public.key_id())?;
 		let signature = self.0.sign(
 			ENCRYPTION_TARGET,
 			&target_record(ctx.label(), &public, binding),
@@ -294,7 +293,7 @@ impl EphemeralKeys {
 	}
 }
 
-/// The operator key holder: the ML-DSA-87 operator auth key.
+/// The operator auth key.
 #[cfg(feature = "client")]
 pub struct OperatorKeys(Holder<crate::role::Operator>);
 
@@ -339,8 +338,7 @@ redacted_debug!(QuorumKeys, EphemeralKeys, OneTimeKey);
 #[cfg(feature = "client")]
 redacted_debug!(OperatorKeys);
 
-/// A fresh ML-KEM-1024+P-384 decapsulation key for one envelope of one
-/// context.
+/// A one-time decapsulation key for a single envelope and context.
 /// It is never serialized, and decrypting consumes it.
 pub struct OneTimeKey {
 	key: DecapsulationKey,
@@ -398,7 +396,7 @@ impl SignedTarget {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record of
 	/// another shape, [`Error::Target`] for a context that is not a QOS
-	/// encryption context, a key that is not ML-KEM-1024+P-384 or a binding
+	/// encryption context, a key unsuitable for encryption or a binding
 	/// that is not 32 bytes, [`Error::PublicKey`] for a key that is not a
 	/// strict key record and [`Error::Signature`] for a malformed signature
 	/// record.

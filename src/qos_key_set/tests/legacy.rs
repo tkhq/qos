@@ -1,103 +1,45 @@
-//! Legacy `qos_p256` keys: the P-256 key id and the loaders.
+//! Legacy quorum seed formats and public key pinning.
 
+mod common;
+use common::{SEED_HEX, quorum};
 use qos_key_set::{
-	EphemeralKeyId, Error, KeyId, OperatorKeyId, QuorumKeyId, QuorumKeys,
-	TypedKeyId, base64url,
-	legacy::{P256KeyId, load_quorum_key_file, quorum_key_p256},
+	Error, QuorumKeyId, QuorumKeys, TypedKeyId,
+	legacy::{P256KeyId, quorum_key_p256},
 	quorum_key,
 	seed::QuorumSeed,
 };
-use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
-
-const SEED_HEX: &str =
-	"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-
-fn old_pair() -> qos_p256::P256Pair {
-	let mut seed = Zeroizing::new([0u8; 32]);
-	qos_hex::decode_to_buf(SEED_HEX, &mut *seed).unwrap();
-	qos_p256::P256Pair::from_master_seed(&seed).unwrap()
-}
-
-fn quorum_keys() -> QuorumKeys {
-	QuorumKeys::from_seed(QuorumSeed::from_file_contents(SEED_HEX).unwrap())
-		.unwrap()
-}
 
 #[test]
-fn a_p256_key_id_is_the_sha256_of_the_130_byte_encoding() {
-	let public = old_pair().public_key();
-	let bytes = public.to_bytes();
-	assert_eq!(bytes.len(), 130);
-	let id = P256KeyId::from_public_key(&public);
-	let text = id.to_string();
-	assert_eq!(
-		text,
-		format!("p256:{}", base64url::encode(&Sha256::digest(&bytes)))
-	);
-	assert_eq!(text.len(), 48);
-	assert_eq!(text.parse::<P256KeyId>(), Ok(id));
-}
-
-#[test]
-fn the_quorum_key_file_loads_as_a_p256_pair_and_quorum_keys_with_unrelated_keys()
- {
-	let dir = std::env::temp_dir()
-		.join(format!("qos_key_set_legacy_{}", std::process::id()));
-	std::fs::create_dir_all(&dir).unwrap();
-	let path = dir.join("quorum.secret");
-	old_pair().to_hex_file(&path).unwrap();
-
-	let (pair, quorum) = load_quorum_key_file(&path).unwrap();
-	let old = old_pair();
-	assert_eq!(pair.public_key().to_bytes(), old.public_key().to_bytes());
-	let expected = quorum_keys();
-	assert_eq!(quorum.quorum_key(), expected.quorum_key());
-	assert_ne!(
-		P256KeyId::from_public_key(&pair.public_key()).key_id().digest(),
-		quorum.quorum_key().id().key_id().digest()
-	);
-
-	for legacy_form in [
+fn legacy_quorum_seed_formats_derive_the_same_signing_key() {
+	let expected = quorum();
+	for contents in [
 		SEED_HEX.to_uppercase(),
 		format!("0x{SEED_HEX}"),
 		format!(" \t{SEED_HEX}\r\n\n"),
 	] {
-		std::fs::write(&path, &legacy_form).unwrap();
-		qos_p256::P256Pair::from_hex_file(&path).unwrap();
-		let (pair, quorum) = load_quorum_key_file(&path).unwrap();
-		assert_eq!(pair.public_key().to_bytes(), old.public_key().to_bytes());
-		assert_eq!(quorum.quorum_key(), expected.quorum_key());
+		let seed = QuorumSeed::from_file_contents(&contents).unwrap();
+		let keys = QuorumKeys::from_seed(seed).unwrap();
+		assert_eq!(keys.quorum_key(), expected.quorum_key());
 	}
 	for bad in [format!("{SEED_HEX}00"), format!("eph-seed-v1:{SEED_HEX}")] {
-		std::fs::write(&path, &bad).unwrap();
-		assert!(qos_p256::P256Pair::from_hex_file(&path).is_err());
-		assert_eq!(load_quorum_key_file(&path).err(), Some(Error::SeedFile));
+		assert_eq!(
+			QuorumSeed::from_file_contents(&bad).unwrap_err(),
+			Error::SeedFile
+		);
 	}
-	let out_of_range =
-		"00000000000000030000000005938787000000000000000000000000000000a5";
-	std::fs::write(&path, out_of_range).unwrap();
-	assert!(qos_p256::P256Pair::from_hex_file(&path).is_err());
-	assert_eq!(load_quorum_key_file(&path).err(), Some(Error::LegacySeed));
-	std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_p256_key_id_is_a_quorum_key_id_only_for_the_legacy_loader() {
-	let public = old_pair().public_key();
+	let public = qos_p256::P256Pair::generate().unwrap().public_key();
 	let p256_id = P256KeyId::from_public_key(&public);
-	let id: KeyId = *p256_id.key_id();
-	let quorum_id = QuorumKeyId::try_from(id).unwrap();
-	assert_eq!(OperatorKeyId::try_from(id), Err(Error::KeyId));
-	assert_eq!(EphemeralKeyId::try_from(id), Err(Error::KeyId));
-	assert_eq!(id.to_string().parse::<OperatorKeyId>(), Err(Error::KeyId));
-	assert_eq!(P256KeyId::try_from(id), Ok(p256_id));
+	let quorum_id = QuorumKeyId::try_from(*p256_id.key_id()).unwrap();
 	let bytes = public.to_bytes();
 	assert_eq!(quorum_key_p256(&quorum_id, &bytes).unwrap().to_bytes(), bytes);
 	assert_eq!(quorum_key(&quorum_id, &bytes).unwrap_err(), Error::WrongSuite);
 	let mut other = bytes.clone();
 	other[1] ^= 1;
 	assert_eq!(quorum_key_p256(&quorum_id, &other).err(), Some(Error::KeyId));
-	let ml_dsa = quorum_keys().quorum_key().id();
+	let ml_dsa = quorum().quorum_key().id();
 	assert_eq!(quorum_key_p256(&ml_dsa, &bytes).err(), Some(Error::WrongSuite));
 }

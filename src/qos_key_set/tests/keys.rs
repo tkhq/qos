@@ -1,10 +1,12 @@
 //! Key holders, typed public keys and ids, signatures, targets, envelopes,
 //! and seed files.
 
+mod common;
+use common::{SEED_HEX, quorum};
 use qos_key_set::{
 	EncryptionKey, Envelope, EphemeralKeyId, EphemeralKeyIds, EphemeralKeys,
-	Error, KeyId, OneTimeKey, OperatorKeyId, OperatorKeys, QuorumKeyId,
-	QuorumKeys, Signature, SignedTarget, TypedKeyId, app_context,
+	Error, KemKeyId, KeyId, OneTimeKey, OperatorKeyId, OperatorKeys,
+	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId, app_context,
 	attested_ephemeral, base64url,
 	context::{
 		ContextError, EncryptContext, KEY_FORWARD, KEY_FORWARD_AUTH,
@@ -14,28 +16,14 @@ use qos_key_set::{
 	role::Quorum,
 	seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 };
-use sha2::{Digest, Sha256};
-
-const SEED_HEX: &str =
-	"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+use std::fs;
 
 const APP: SignContext<Quorum> = app_context!("example.com/result/v1");
 
-fn quorum() -> QuorumKeys {
-	QuorumKeys::from_seed(QuorumSeed::from_file_contents(SEED_HEX).unwrap())
-		.unwrap()
-}
-
-fn ephemeral_from(hex: &str) -> EphemeralKeys {
-	EphemeralKeys::from_seed(
-		EphemeralSeed::from_file_contents(&format!("eph-seed-v1:{hex}"))
-			.unwrap(),
-	)
-	.unwrap()
-}
-
-fn ephemeral() -> EphemeralKeys {
-	ephemeral_from(SEED_HEX)
+fn ephemeral(hex: &str) -> EphemeralKeys {
+	let seed = format!("eph-seed-v1:{hex}");
+	let seed = EphemeralSeed::from_file_contents(&seed).unwrap();
+	EphemeralKeys::from_seed(seed).unwrap()
 }
 
 fn operator(byte: u8) -> OperatorKeys {
@@ -47,9 +35,11 @@ fn operator(byte: u8) -> OperatorKeys {
 }
 
 fn verified_target(ctx: EncryptContext) -> (OneTimeKey, EncryptionKey) {
-	let binding = Sha256::digest(b"manifest").into();
-	let (one_time, target) = ephemeral().new_target(ctx, &binding).unwrap();
-	let key = target.verify(ephemeral().auth_key(), ctx, &binding).unwrap();
+	let binding = [7; 32];
+	let auth = ephemeral(SEED_HEX);
+	let (one_time, target) = auth.new_target(ctx, &binding).unwrap();
+	let target = SignedTarget::from_cbor(&target.to_cbor()).unwrap();
+	let key = target.verify(auth.auth_key(), ctx, &binding).unwrap();
 	(one_time, key)
 }
 
@@ -66,86 +56,58 @@ fn signatures_verify_only_for_their_key_context_and_message() {
 	let hedged = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap();
 	assert_ne!(hedged, sig);
 	quorum.quorum_key().verify(KEY_FORWARD_AUTH, b"message", &hedged).unwrap();
-	let parsed = Signature::from_cbor(&sig.to_cbor()).unwrap();
-	assert_eq!(parsed, sig);
-	quorum.quorum_key().verify(KEY_FORWARD_AUTH, b"message", &parsed).unwrap();
-	for (ctx, msg) in [(APP, &b"message"[..]), (KEY_FORWARD_AUTH, b"messagf")] {
-		assert_eq!(
-			quorum.quorum_key().verify(ctx, msg, &parsed),
-			Err(Error::Signature)
-		);
-	}
-	let signer = operator(1);
-	for ctx in [MANIFEST_APPROVAL, SHARE_APPROVAL] {
-		let approval = signer.sign(ctx, b"manifest").unwrap();
-		signer.auth_key().verify(ctx, b"manifest", &approval).unwrap();
-		assert_eq!(
-			operator(2).auth_key().verify(ctx, b"manifest", &approval),
-			Err(Error::Signature)
-		);
-	}
-	let approval = signer.sign(MANIFEST_APPROVAL, b"manifest").unwrap();
+	let key = quorum.quorum_key();
+	assert_eq!(key.verify(APP, b"message", &sig), Err(Error::Signature));
 	assert_eq!(
-		signer.auth_key().verify(SHARE_APPROVAL, b"manifest", &approval),
+		key.verify(KEY_FORWARD_AUTH, b"other", &sig),
 		Err(Error::Signature)
 	);
-}
-
-#[test]
-fn a_signature_record_with_any_changed_byte_does_not_verify() {
-	let quorum = quorum();
-	let record = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap().to_cbor();
-	assert_eq!(record.len(), 4700);
+	let record = sig.to_cbor();
 	for i in (0..record.len()).step_by(7) {
-		let verifies =
-			Signature::from_cbor(&flip(&record, i)).is_ok_and(|sig| {
-				quorum
-					.quorum_key()
-					.verify(KEY_FORWARD_AUTH, b"message", &sig)
-					.is_ok()
-			});
-		assert!(!verifies, "byte {i}");
+		if let Ok(changed) = Signature::from_cbor(&flip(&record, i)) {
+			let result = key.verify(KEY_FORWARD_AUTH, b"message", &changed);
+			assert_eq!(result, Err(Error::Signature), "byte {i}");
+		}
+	}
+	let signer = operator(1);
+	let other = operator(2);
+	for (ctx, wrong) in [
+		(MANIFEST_APPROVAL, SHARE_APPROVAL),
+		(SHARE_APPROVAL, MANIFEST_APPROVAL),
+	] {
+		let sig = signer.sign(ctx, b"manifest").unwrap();
+		let key = signer.auth_key();
+		key.verify(ctx, b"manifest", &sig).unwrap();
+		assert_eq!(key.verify(wrong, b"manifest", &sig), Err(Error::Signature));
+		assert_eq!(
+			other.auth_key().verify(ctx, b"manifest", &sig),
+			Err(Error::Signature)
+		);
 	}
 }
 
 #[test]
-fn a_target_opens_one_envelope_from_a_sender_that_checked_it() {
-	let binding = Sha256::digest(b"manifest").into();
-	let (one_time, target) =
-		ephemeral().new_target(SHARE_POST, &binding).unwrap();
-	let target = SignedTarget::from_cbor(&target.to_cbor()).unwrap();
-	let key =
-		target.verify(ephemeral().auth_key(), SHARE_POST, &binding).unwrap();
-	assert_eq!(
-		target
-			.verify(
-				ephemeral_from(&"01".repeat(32)).auth_key(),
-				SHARE_POST,
-				&binding
-			)
-			.unwrap_err(),
-		Error::Signature
-	);
-	let envelope = key.encrypt(b"share").unwrap();
-	let parsed = Envelope::from_cbor(&envelope.to_cbor()).unwrap();
-	assert_eq!(parsed, envelope);
+fn share_post_opens_only_an_unchanged_envelope() {
+	let (one_time, key) = verified_target(SHARE_POST);
+	let bytes = key.encrypt(b"share").unwrap().to_cbor();
+	let parsed = Envelope::from_cbor(&bytes).unwrap();
 	assert_eq!(one_time.decrypt(&parsed).unwrap().as_slice(), b"share");
-}
 
-#[test]
-fn an_envelope_with_any_changed_byte_does_not_open() {
-	let bytes =
-		verified_target(SHARE_POST).1.encrypt(b"share").unwrap().to_cbor();
-	for i in (0..bytes.len()).step_by(97).chain([bytes.len() - 1]) {
-		let (one_time, key) = verified_target(SHARE_POST);
+	// The hybrid encapsulation starts at byte 48 with 1568 ML-KEM bytes.
+	let enc = 48;
+	let p384 = enc + 1568;
+	assert_eq!(bytes[p384], 0x04); // uncompressed point
+	let tag = bytes.len() - 16;
+	let payload = tag - b"share".len();
+	for index in [12, enc, p384, payload, tag] {
+		let (receiver, key) = verified_target(SHARE_POST);
 		let bytes = key.encrypt(b"share").unwrap().to_cbor();
-		if let Ok(envelope) = Envelope::from_cbor(&flip(&bytes, i)) {
-			assert_eq!(
-				one_time.decrypt(&envelope),
-				Err(Error::Decryption),
-				"byte {i}"
-			);
-		}
+		let bad = Envelope::from_cbor(&flip(&bytes, index)).unwrap();
+		assert_eq!(
+			receiver.decrypt(&bad),
+			Err(Error::Decryption),
+			"byte {index}"
+		);
 	}
 }
 
@@ -153,68 +115,71 @@ fn an_envelope_with_any_changed_byte_does_not_open() {
 fn envelope_parsing_rejects_other_labels_alg_and_lengths() {
 	let (_, key) = verified_target(SHARE_POST);
 	let bytes = key.encrypt(b"").unwrap().to_cbor();
-	assert_eq!(bytes.len(), 4 + 6 + 2 + 32 + 4 + 1665 + 2 + 16);
-	let mut wrong_type = bytes.clone();
-	wrong_type[2] = 0x09;
-	let mut other_alg = bytes.clone();
-	other_alg[8] = 0x02;
-	let mut retired_alg = bytes.clone();
-	retired_alg[8] = 0x00;
-	let mut short_kid = bytes.clone();
-	short_kid[11] = 0x1f;
-	let mut short_ciphertext = bytes[..bytes.len() - 1].to_vec();
-	*short_ciphertext.iter_mut().rev().nth(15).unwrap() = 0x4f;
-	for (bad, error) in [
-		(wrong_type, Error::Schema),
-		(other_alg, Error::Envelope),
-		(retired_alg, Error::Envelope),
-		(short_kid, Error::Cbor),
-		(short_ciphertext, Error::Envelope),
-		([&bytes[..], &[0]].concat(), Error::Cbor),
+	// Offsets in the fixed empty-message envelope.
+	for (at, value, error) in [
+		(2, 9, Error::Schema),   // wrong type
+		(8, 2, Error::Envelope), // unknown algorithm
+		(8, 0, Error::Envelope), // retired algorithm
+		(11, 0x1f, Error::Cbor), // incorrect kid length
 	] {
-		assert_eq!(Envelope::from_cbor(&bad), Err(error));
+		let mut bad = bytes.clone();
+		bad[at] = value;
+		assert_eq!(Envelope::from_cbor(&bad), Err(error), "offset {at}");
+	}
+	let mut short_ciphertext = bytes.clone();
+	short_ciphertext.truncate(bytes.len() - 1);
+	short_ciphertext[bytes.len() - 17] = 0x4f; // CBOR byte string of length 15
+	assert_eq!(Envelope::from_cbor(&short_ciphertext), Err(Error::Envelope));
+	assert_eq!(
+		Envelope::from_cbor(&[&bytes[..], &[0]].concat()),
+		Err(Error::Cbor)
+	);
+}
+
+#[test]
+fn pinned_keys_load_only_against_their_own_id() {
+	let op = operator(1);
+	let id = op.auth_key().id();
+	let record = op.auth_key().to_cbor();
+	assert_eq!(operator_key(&id, &record).unwrap(), *op.auth_key());
+
+	let other = quorum().quorum_key().to_cbor();
+	let quorum_id = QuorumKeyId::try_from(*id.key_id()).unwrap();
+	assert_eq!(quorum_key(&quorum_id, &other), Err(Error::KeyId));
+	assert_eq!(operator_key(&id, &other), Err(Error::KeyId));
+	let auth_id = ephemeral(SEED_HEX).auth_key().id();
+	assert_eq!(attested_ephemeral(&auth_id, &other), Err(Error::KeyId));
+}
+
+#[test]
+fn key_ids_accept_only_suites_allowed_for_the_role() {
+	let signing = *quorum().quorum_key().id().key_id();
+	let kem = *verified_target(SHARE_POST).1.id().key_id();
+	let legacy = *p256_id().key_id();
+	for id in [signing, kem, legacy] {
+		let text = id.to_string();
+		assert_eq!(text.parse::<KeyId>(), Ok(id));
+		assert_eq!(
+			text.parse::<QuorumKeyId>().is_ok(),
+			id == signing || id == legacy
+		);
+		assert_eq!(text.parse::<OperatorKeyId>().is_ok(), id == signing);
+		assert_eq!(text.parse::<EphemeralKeyId>().is_ok(), id == signing);
+		assert_eq!(text.parse::<KemKeyId>().is_ok(), id == kem);
+		assert_eq!(text.parse::<legacy::P256KeyId>().is_ok(), id == legacy);
 	}
 }
 
 #[test]
-fn pinned_keys_load_only_against_their_own_id_and_suite() {
-	let quorum = quorum();
-	let record = quorum.quorum_key().to_cbor();
-	let id = quorum.quorum_key().id();
-	assert_eq!(&quorum_key(&id, &record).unwrap(), quorum.quorum_key());
-	let other =
-		QuorumKeyId::from_cbor(&operator(1).auth_key().id().to_cbor()).unwrap();
-	assert_eq!(quorum_key(&other, &record), Err(Error::KeyId));
-	assert_eq!(
-		legacy::quorum_key_p256(&id, &record).err(),
-		Some(Error::WrongSuite)
-	);
-	let auth = ephemeral();
-	let auth_id = auth.auth_key().id();
-	let auth_record = auth.auth_key().to_cbor();
-	assert_eq!(
-		&attested_ephemeral(&auth_id, &auth_record).unwrap(),
-		auth.auth_key()
-	);
-	assert_eq!(attested_ephemeral(&auth_id, &record), Err(Error::KeyId));
-	let as_operator = OperatorKeyId::from_cbor(&id.to_cbor()).unwrap();
-	assert_eq!(operator_key(&as_operator, &record).unwrap().to_cbor(), record);
-	let digest = id.to_string().split_once(':').unwrap().1.to_owned();
-	let kem = format!("ml-kem-1024-p384:{digest}");
-	assert_eq!(kem.parse::<QuorumKeyId>(), Err(Error::KeyId));
-	assert_eq!(kem.parse::<EphemeralKeyId>(), Err(Error::KeyId));
-	assert!(kem.parse::<KeyId>().is_ok());
-}
-
-#[test]
-fn a_signed_target_parses_strictly() {
-	let binding = Sha256::digest(b"manifest").into();
-	let (_, target) = ephemeral().new_target(KEY_FORWARD, &binding).unwrap();
+fn signed_targets_reject_wrong_signers_and_invalid_records() {
+	let binding = [7; 32];
+	let (_, target) =
+		ephemeral(SEED_HEX).new_target(KEY_FORWARD, &binding).unwrap();
 	let bytes = target.to_cbor();
 	assert_eq!(bytes.len(), 6450);
-	let parsed = SignedTarget::from_cbor(&bytes).unwrap();
-	assert_eq!(parsed, target);
-	parsed.verify(ephemeral().auth_key(), KEY_FORWARD, &binding).unwrap();
+	let other = ephemeral(&"01".repeat(32));
+	let result = target.verify(other.auth_key(), KEY_FORWARD, &binding);
+	assert_eq!(result.unwrap_err(), Error::Signature);
 	let mut other_type = bytes.clone();
 	other_type[2] = 0x0a;
 	let label = b"qos/key-forward/v1";
@@ -231,42 +196,34 @@ fn a_signed_target_parses_strictly() {
 }
 
 fn p256_id() -> legacy::P256KeyId {
-	let mut seed = [0u8; 32];
-	qos_hex::decode_to_buf(SEED_HEX, &mut seed).unwrap();
-	let pair = qos_p256::P256Pair::from_master_seed(&seed).unwrap();
+	let pair = qos_p256::P256Pair::generate().unwrap();
 	legacy::P256KeyId::from_public_key(&pair.public_key())
 }
 
 #[test]
-fn ephemeral_key_ids_hold_a_p256_id_then_an_ml_dsa_87_id() {
-	let auth = ephemeral().auth_key().id();
-	let ids = EphemeralKeyIds::new(p256_id(), auth);
+fn ephemeral_key_ids_require_the_legacy_id_then_the_auth_id() {
+	let auth = ephemeral(SEED_HEX).auth_key().id();
+	let legacy = p256_id();
+	let ids = EphemeralKeyIds::new(legacy, auth);
 	let parsed = EphemeralKeyIds::from_cbor(&ids.to_cbor()).unwrap();
 	assert_eq!(parsed, ids);
-	assert_eq!(parsed.p256(), p256_id().key_id());
+	assert_eq!(parsed.p256(), legacy.key_id());
 	assert_eq!(parsed.auth(), &auth);
-	let p256 = p256_id().to_cbor();
-	let ml_dsa = auth.to_cbor();
+	let p256 = legacy.to_cbor();
+	let auth = auth.to_cbor();
 	let list = |items: &[&[u8]]| {
-		let mut out = vec![
-			0xa2,
-			0x00,
-			0x0f,
-			0x01,
-			0x80 + u8::try_from(items.len()).unwrap(),
-		];
-		for item in items {
-			out.extend_from_slice(item);
-		}
+		let len = u8::try_from(items.len()).unwrap();
+		let mut out = vec![0xa2, 0, 15, 1, 0x80 + len];
+		out.extend(items.concat());
 		out
 	};
-	assert_eq!(list(&[&p256, &ml_dsa]), ids.to_cbor());
+	assert_eq!(list(&[&p256, &auth]), ids.to_cbor());
 	for bad in [
 		list(&[]),
 		list(&[&p256]),
-		list(&[&ml_dsa]),
-		list(&[&ml_dsa, &p256]),
-		list(&[&p256, &ml_dsa, &ml_dsa]),
+		list(&[&auth]),
+		list(&[&auth, &p256]),
+		list(&[&p256, &auth, &auth]),
 	] {
 		assert_eq!(EphemeralKeyIds::from_cbor(&bad), Err(Error::KeyId));
 	}
@@ -297,10 +254,9 @@ fn a_key_forward_envelope_verifies_against_the_pinned_quorum_key_alone() {
 
 #[test]
 fn app_contexts_reject_bad_labels_qos_labels_and_labels_over_64_characters() {
-	let max = "a".repeat(64);
-	let max: &'static str = Box::leak(max.into_boxed_str());
+	let max = SEED_HEX; // 64 valid label characters
 	assert_eq!(SignContext::<Quorum>::app(max).unwrap().label(), max);
-	let long: &'static str = Box::leak("a".repeat(65).into_boxed_str());
+	let long = Box::leak(format!("{max}a").into_boxed_str());
 	for label in ["", "Example", "a b", "a:b", "qos/manifest-approval/v1", long]
 	{
 		assert_eq!(
@@ -313,96 +269,75 @@ fn app_contexts_reject_bad_labels_qos_labels_and_labels_over_64_characters() {
 
 #[test]
 fn seed_files_load_only_as_their_own_kind() {
-	let dir = std::env::temp_dir()
-		.join(format!("qos_key_set_seed_files_{}", std::process::id()));
-	std::fs::create_dir_all(&dir).unwrap();
-	let write = |name: &str, contents: &str| {
-		let path = dir.join(name);
-		std::fs::write(&path, contents).unwrap();
-		path
-	};
-	let bare = write("quorum.key", &format!("{SEED_HEX}\n"));
-	let eph = write("ephemeral.key", &format!("eph-seed-v1:{SEED_HEX}"));
-	let op = write("operator.seed", &format!("op-seed-v1:{SEED_HEX}\n"));
-	let expected: [u8; 32] =
-		qos_hex::decode(SEED_HEX).unwrap().try_into().unwrap();
-
-	assert_eq!(QuorumSeed::from_file(&bare).unwrap().as_bytes(), &expected);
-	assert_eq!(EphemeralSeed::from_file(&eph).unwrap().as_bytes(), &expected);
-	assert_eq!(OperatorSeed::from_file(&op).unwrap().as_bytes(), &expected);
-	for path in [&bare, &op] {
+	let dir =
+		std::env::temp_dir().join(format!("qos_seeds_{}", std::process::id()));
+	fs::create_dir(&dir).unwrap();
+	let path = dir.join("seed");
+	let quorum_id = quorum().quorum_key().id();
+	let eph_id = ephemeral(SEED_HEX).auth_key().id();
+	let op_seed = format!("op-seed-v1:{SEED_HEX}");
+	let op = OperatorSeed::from_file_contents(&op_seed).unwrap();
+	let op_id = OperatorKeys::from_seed(op).unwrap().auth_key().id();
+	for prefix in ["", "eph-seed-v1:", "op-seed-v1:"] {
+		fs::write(&path, format!("{prefix}{SEED_HEX}\n")).unwrap();
+		let quorum =
+			QuorumSeed::from_file(&path).and_then(QuorumKeys::from_seed);
+		let eph =
+			EphemeralSeed::from_file(&path).and_then(EphemeralKeys::from_seed);
+		let op =
+			OperatorSeed::from_file(&path).and_then(OperatorKeys::from_seed);
 		assert_eq!(
-			EphemeralSeed::from_file(path).unwrap_err(),
-			Error::SeedFile
+			quorum.map(|k| k.quorum_key().id()),
+			prefix.is_empty().then_some(quorum_id).ok_or(Error::SeedFile)
+		);
+		assert_eq!(
+			eph.map(|k| k.auth_key().id()),
+			(prefix == "eph-seed-v1:").then_some(eph_id).ok_or(Error::SeedFile)
+		);
+		assert_eq!(
+			op.map(|k| k.auth_key().id()),
+			(prefix == "op-seed-v1:").then_some(op_id).ok_or(Error::SeedFile)
 		);
 	}
-	for path in [&bare, &eph] {
-		assert_eq!(OperatorSeed::from_file(path).unwrap_err(), Error::SeedFile);
-	}
-	for path in [&eph, &op] {
-		assert_eq!(QuorumSeed::from_file(path).unwrap_err(), Error::SeedFile);
-	}
-	for bad in [
-		format!("eph-seed-v2:{SEED_HEX}"),
-		format!("EPH-SEED-V1:{SEED_HEX}"),
-		format!("eph-seed-v1:{SEED_HEX} "),
-		format!("eph-seed-v1:{SEED_HEX}00"),
-		format!(" eph-seed-v1:{SEED_HEX}"),
-	] {
-		let path = write("bad.key", &bad);
-		assert_eq!(
-			EphemeralSeed::from_file(&path).unwrap_err(),
-			Error::SeedFile,
-			"{bad:?}"
-		);
-	}
-	std::fs::write(dir.join("binary.key"), [0xff; 76]).unwrap();
-	assert_eq!(
-		EphemeralSeed::from_file(dir.join("binary.key")).unwrap_err(),
-		Error::SeedFile
-	);
+	fs::write(&path, [0xff; 76]).unwrap();
+	assert_eq!(EphemeralSeed::from_file(&path).unwrap_err(), Error::SeedFile);
+	fs::remove_dir_all(dir).unwrap();
 	assert!(matches!(
-		QuorumSeed::from_file(dir.join("absent.key")),
+		QuorumSeed::from_file(path),
 		Err(Error::SeedFileRead(std::io::ErrorKind::NotFound))
 	));
-	std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn the_decoder_refuses_cbor_outside_the_deterministic_profile() {
-	let nested = |depth: usize| [vec![0x81; depth], vec![0x00]].concat();
+	let nested = |depth| [vec![0x81; depth], vec![0]].concat();
 	assert_eq!(KeyId::from_cbor(&nested(16)), Err(Error::Schema));
+	assert_eq!(KeyId::from_cbor(&nested(17)), Err(Error::Cbor));
+
+	// Reject invalid encodings before checking the key id schema.
 	for bad in [
-		nested(17),
-		vec![0xf9, 0x00, 0x00],
-		vec![0xfb, 0, 0, 0, 0, 0, 0, 0, 0],
-		vec![0xf7],
-		vec![0xf8, 0x20],
-		vec![0x3b, 0x80, 0, 0, 0, 0, 0, 0, 0],
-		vec![0x62, 0xff, 0xfe],
-		vec![0x5f, 0x40, 0xff],
-		vec![0x9f, 0xff],
-		vec![0x1c],
-		vec![0xff],
-		vec![0x59, 0x00, 0x01, 0x00],
-		vec![0x5a, 0xff, 0xff, 0xff, 0xff],
-		vec![0x82, 0x00],
-		vec![],
+		"f90000",
+		"fb0000000000000000", // floats
+		"f7",
+		"f820",
+		"1c",
+		"ff",                 // unsupported simple values, reserved and break
+		"3b8000000000000000", // below i64::MIN
+		"62fffe",             // invalid UTF-8
+		"5f40ff",
+		"9fff",     // indefinite string and array
+		"59000100", // non-minimal length
+		"5affffffff",
+		"8200",
+		"", // truncated
 	] {
-		assert_eq!(KeyId::from_cbor(&bad), Err(Error::Cbor), "{bad:02x?}");
+		let bytes = qos_hex::decode(bad).unwrap();
+		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Cbor), "{bad}");
 	}
-	for allowed in [
-		vec![0xf4],
-		vec![0xf5],
-		vec![0xf6],
-		vec![0x3b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-		vec![0xc1, 0x00],
-	] {
-		assert_eq!(
-			KeyId::from_cbor(&allowed),
-			Err(Error::Schema),
-			"{allowed:02x?}"
-		);
+	// Valid CBOR values that are not key ids.
+	for valid in ["f4", "f5", "f6", "3b7fffffffffffffff", "c100"] {
+		let bytes = qos_hex::decode(valid).unwrap();
+		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Schema), "{valid}");
 	}
 }
 

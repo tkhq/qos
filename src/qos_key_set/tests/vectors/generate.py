@@ -224,10 +224,6 @@ def pcr_vector(domain, binding, ephemeral_key_ids):
     }
 
 
-def table_entry(kind, alg_node, kid, key):
-    return {"id": {"id": b64u(kid[2]), "type": alg_node}, "key": b64u(key), "type": kind}
-
-
 with tempfile.TemporaryDirectory() as TMP:
     seed = bytes(range(32))
     labels = ["qos_key_set/v1/quorum/ml-dsa-87", "qos_key_set/v1/ephemeral/ml-dsa-87", "qos_key_set/v1/operator/ml-dsa-87"]
@@ -331,57 +327,6 @@ with tempfile.TemporaryDirectory() as TMP:
     ephemeral_key_ids = cbor({0: 15, 1: [p256_kid, ephemeral_kid]})
     assert len(ephemeral_key_ids) == 90
 
-    # Key table: the manifest's quorum key is the legacy P-256 key; the quorum ML-DSA key is
-    # used here as an operator key.
-    p256_text, quorum_text, ephemeral_text, kem_text = map(text_id, (p256_kid, quorum_kid, ephemeral_kid, kem_kid))
-    quorum_record = cbor(public_key_record(ALG_ML_DSA_87, quorum_pub))
-    ephemeral_record = cbor(public_key_record(ALG_ML_DSA_87, ephemeral_pub))
-    kem_record = cbor(public_key_record(ALG_ML_KEM_1024_P384, kem_pub))
-    e_quorum = table_entry("coseKey", "mlDsa87KeyId", quorum_kid, quorum_record)
-    e_ephemeral = table_entry("coseKey", "mlDsa87KeyId", ephemeral_kid, ephemeral_record)
-    e_p256 = table_entry("p256LegacyKey", "p256KeyId", p256_kid, p256_pub)
-    entries = sorted([e_quorum, e_ephemeral, e_p256], key=lambda e: e["id"]["id"].encode())
-    ids = [p256_text, quorum_text, ephemeral_text]
-    table = cj(entries)
-
-    def replaced(old, new):
-        return [new if e is old else e for e in entries]
-
-    def changed(old, **members):
-        e = json.loads(cj(old))
-        e.update(members)
-        return replaced(old, e)
-
-    def reject(reason, t, reject_ids=ids, quorum=p256_text):
-        return {"reason": reason, "table": t if isinstance(t, str) else cj(t), "ids": reject_ids, "quorum_key_id": quorum}
-
-    b64_padded = base64.urlsafe_b64encode(p256_pub).decode()
-    assert b64_padded.endswith("=")
-    dup_member = table.replace('"type":"coseKey"}', '"type":"coseKey","type":"coseKey"}', 1)
-    assert dup_member != table
-    kem_entry = table_entry("coseKey", "mlKem1024P384KeyId", kem_kid, kem_record)
-    p256_as_cose = table_entry("coseKey", "p256KeyId", p256_kid, p256_pub)
-    key_table_rejects = [
-        reject("entry with an unknown member", changed(e_quorum, note="x")),
-        reject("entry with an unknown type", changed(e_quorum, type="jwk")),
-        reject("entries not sorted by id text", list(reversed(entries))),
-        reject("duplicate entry", sorted(entries + [e_quorum], key=lambda e: e["id"]["id"].encode())),
-        reject("id node with an extra member", changed(e_quorum, id=dict(e_quorum["id"], x=1))),
-        reject("bare string id", changed(e_quorum, id=e_quorum["id"]["id"])),
-        reject("key with base64url padding", changed(e_p256, key=b64_padded)),
-        reject("key is not a strict key record (trailing byte)", changed(e_quorum, key=b64u(quorum_record + b"\x00"))),
-        reject("coseKey entry with a p256KeyId", replaced(e_p256, p256_as_cose)),
-        reject("coseKey entry with an mlKem1024P384KeyId", sorted(entries + [kem_entry], key=lambda e: e["id"]["id"].encode()),
-               ids + [kem_text]),
-        reject("p256LegacyKey entry for an id that is not the quorum key id", entries, quorum=quorum_text),
-        reject("p256LegacyKey key not 130 bytes", changed(e_p256, key=b64u(p256_pub[:-1]))),
-        reject("id node differs from the id computed from the key",
-               [e if e not in (e_quorum, e_ephemeral) else dict(e, key=(e_ephemeral if e is e_quorum else e_quorum)["key"]) for e in entries]),
-        reject("entry that no manifest id refers to", entries, [p256_text, quorum_text]),
-        reject("manifest id with no entry", [e for e in entries if e is not e_ephemeral]),
-        reject("duplicate JSON member name", dup_member),
-    ]
-
     seed_hex = seed.hex()
     q_id = cbor(quorum_kid)
     digest = quorum_kid[2]
@@ -408,7 +353,7 @@ with tempfile.TemporaryDirectory() as TMP:
             "ephemeral": key_vector(ALG_ML_DSA_87, ephemeral_pub),
         },
         "one_time_target_key": target_key,
-        "p256_key_id": {"public_key": p256_pub.hex(), "key_id": cbor(p256_kid).hex(), "key_id_text": p256_text},
+        "p256_key_id": {"public_key": p256_pub.hex(), "key_id": cbor(p256_kid).hex(), "key_id_text": text_id(p256_kid)},
         "signature": {
             "key": "quorum",
             "context": sig_ctx,
@@ -457,7 +402,6 @@ with tempfile.TemporaryDirectory() as TMP:
             "setup": pcr_vector("qos-setup-manifest-pcr-commitment-v2", binding, ephemeral_key_ids),
             "live": pcr_vector("qos-live-manifest-pcr-commitment-v2", binding, ephemeral_key_ids),
         },
-        "key_table": {"quorum_key_id": p256_text, "ids": ids, "table": table, "rejects": key_table_rejects},
         "seed_files": [
             {"input": "eph-seed-v1:" + seed_hex, "kind": "ephemeral", "accept": True},
             {"input": "eph-seed-v1:" + seed_hex + "\n", "kind": "ephemeral", "accept": True},

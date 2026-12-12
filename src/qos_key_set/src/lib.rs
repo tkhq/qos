@@ -74,10 +74,8 @@ pub enum Error {
 	#[error("value is not canonical unpadded base64url")]
 	Base64Url,
 	/// A `COSE_Key` has a parameter other than `kty`, `alg` and `pub`, another
-	/// `kty`, an unknown `alg`, or a wrong key length.
-	#[error(
-		"public key is not an AKP COSE_Key with only kty, alg and pub, a known alg and its key length"
-	)]
+	/// `kty`, an unknown `alg`, or invalid key bytes for the suite.
+	#[error("invalid AKP COSE_Key parameters or public key bytes")]
 	PublicKey,
 	/// A key id is malformed, or a key does not hash to the pinned id.
 	#[error("key id is malformed or does not match the key")]
@@ -87,9 +85,6 @@ pub enum Error {
 		"seed file does not have the expected prefix and 64 lowercase hex characters"
 	)]
 	SeedFile,
-	/// A quorum seed derives an out-of-range legacy P-256 scalar.
-	#[error("quorum seed derives no valid legacy P-256 key")]
-	LegacySeed,
 	/// A seed file cannot be read.
 	#[error("seed file cannot be read: {0}")]
 	SeedFileRead(std::io::ErrorKind),
@@ -100,7 +95,7 @@ pub enum Error {
 	Target,
 	/// An envelope has another `alg` or a member of the wrong length.
 	#[error(
-		"envelope has another alg, a kid that is not 32 bytes, an enc that is not 1665 bytes or a ciphertext shorter than 16 bytes"
+		"envelope has an unsupported alg, a kid or enc of the wrong length, or a ciphertext shorter than the authentication tag"
 	)]
 	Envelope,
 	/// A key has the wrong suite for the operation.

@@ -1,115 +1,56 @@
 # QOS Key Set Specification
 
-This document specifies the key schemes of the QOS Key Set, the post-quantum successor to the `qos_p256` keys. It defines the Quorum Key, the per-boot ephemeral auth key, the Operator auth key, and the one-time keys that receive encrypted data. The `qos_key_set` crate is the canonical implementation.
+`qos_key_set` is the canonical implementation of the post-quantum successor to `qos_p256`.
 
 ## Overview
 
-A QOS Key Set has two algorithms and four kinds of key:
+| Key | Purpose | Source |
+|---|---|---|
+| Quorum | Sign key-forward envelopes and application messages | Quorum seed |
+| Operator auth | Sign manifest and share approvals | Operator seed |
+| Ephemeral auth | Sign one-time targets for one boot | Ephemeral seed |
+| One-time target | Receive one encrypted message | Fresh randomness |
 
-1. **Quorum Key** - ML-DSA-87 signing key, derived from the quorum seed
-2. **Ephemeral Auth Key** - ML-DSA-87 signing key, derived from the ephemeral seed of one boot
-3. **Operator Auth Key** - ML-DSA-87 signing key, derived from an operator seed
-4. **One-Time Encryption Target** - ML-KEM-1024+P-384 key from fresh randomness, used for one message
+Signing and encryption use separate keys. Senders encrypt only to verified one-time targets (section 5).
+Every signature and ciphertext binds a context label (section 6).
 
-- A key either signs or receives encrypted data, never both.
-- There is no long-lived encryption key. A sender encrypts only to a one-time target that an ephemeral auth key signed (section 5).
-- Every signature and ciphertext is bound to a context label (section 6).
-- Keys and signatures are COSE structures (`COSE_Key`, `COSE_Sign1`) in deterministic CBOR, and every object is a typed map (section 7).
-- Legacy P-256 keys have their own key id format. The [boot protocol](../../docs/post_quantum_boot.md) defines how QOS uses these keys alongside post-quantum keys.
+`CBOR` means deterministic encoding. `strict_decode` checks the encoding and the exact schema (section 7).
+A failed check stops the operation.
 
 ## 1. Seeds and Derivation
 
-### Purpose
+Store, share or forward only the 32-byte seed. Keep derived private keys in memory.
+Each signing role uses its own [HKDF-SHA512](https://www.rfc-editor.org/rfc/rfc5869) label.
 
-A seed is 32 secret bytes. Each signing key derives from one seed, so only seeds are stored, shared or forwarded.
-
-### Algorithm
-
-- **KDF**: [HKDF-SHA512](https://www.rfc-editor.org/rfc/rfc5869)
-- **Seed Size**: 32 bytes
-- **Output Size**: 32 bytes
-
-### Constants
-
-```text
-SALT = b"qos_key_set/v1"
-INFO = b"qos_key_set/v1/info"
-```
-
-### Labels
-
-Each kind of seed uses only its own label.
-
-| Seed | Label | Output |
+| Seed | Label | File prefix |
 |---|---|---|
-| Quorum seed | `b"qos_key_set/v1/quorum/ml-dsa-87"` | ML-DSA-87 key generation seed |
-| Ephemeral seed | `b"qos_key_set/v1/ephemeral/ml-dsa-87"` | ML-DSA-87 key generation seed |
-| Operator seed | `b"qos_key_set/v1/operator/ml-dsa-87"` | ML-DSA-87 key generation seed |
-
-### Operations
-
-#### Derive
+| Quorum | `qos_key_set/v1/quorum/ml-dsa-87` | None |
+| Ephemeral | `qos_key_set/v1/ephemeral/ml-dsa-87` | `eph-seed-v1:` |
+| Operator | `qos_key_set/v1/operator/ml-dsa-87` | `op-seed-v1:` |
 
 ```text
-DERIVE(seed, label) -> secret
+DERIVE(seed, label):
+    prk = HKDF-Extract-SHA512(salt=b"qos_key_set/v1", ikm=seed)
+    info = b"qos_key_set/v1/info" || u32_be(len(label)) || label
+    return HKDF-Expand-SHA512(prk, info, length=32)
 
-Input:
-  seed: 32-byte seed
-  label: byte string from the Labels table
-
-Output:
-  secret: 32-byte derived secret
-
-Process:
-  1. prk = HKDF-Extract-SHA512(salt=SALT, ikm=seed)
-  2. info = INFO || u32_be(len(label)) || label
-  3. secret = HKDF-Expand-SHA512(prk, info, length=32)
-  4. Return secret
-```
-
-#### Generate Signing Key
-
-```text
-SIGNING_KEY(seed, label) -> (private_key, public_key)
-
-Input:
-  seed: 32-byte seed
-  label: byte string from the Labels table
-
-Output:
-  private_key: ML-DSA-87 private key (kept in memory only)
-  public_key: ML-DSA-87 public key (2592 bytes)
-
-Process:
-  1. xi = DERIVE(seed, label)
-  2. (public_key, private_key) = ML-DSA-87.KeyGen_internal(xi)   // FIPS 204
-  3. Return (private_key, public_key)
+SIGNING_KEY(seed, label):
+    (public, private) = ML-DSA-87.KeyGen_internal(DERIVE(seed, label))
+    return (private, public)
 ```
 
 ### Seed Files
 
-A seed file is a typed prefix and the seed in lowercase hex, with at most one trailing newline.
-
-| Seed | File content |
-|---|---|
-| Ephemeral seed | `eph-seed-v1:` + 64 hex characters |
-| Operator seed | `op-seed-v1:` + 64 hex characters |
-| Quorum seed | 64 hex characters, no prefix (unchanged from `qos_p256`) |
-
-A loader rejects a file whose prefix does not match the kind it loads.
+Write the role's prefix followed by 64 lowercase hex characters and at most one trailing newline.
+Reject a mismatched prefix. For legacy `qos_p256` compatibility, the quorum loader also accepts
+mixed-case hex, an optional `0x` prefix and surrounding whitespace.
 
 ## 2. Public Keys and Key IDs
 
-### Purpose
-
-A public key has one byte form. A key id names that form. Manifests, attestation documents and headers carry key ids.
-
-### Algorithm
-
-- **Key Format**: [COSE_Key](https://www.rfc-editor.org/rfc/rfc9052#section-7) with key type `AKP` ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)), inside a typed key record
-- **Digest**: [COSE Key Thumbprint](https://www.rfc-editor.org/rfc/rfc9679) with SHA-256
-
-### Constants
+A key id pairs a suite with a 32-byte digest. Manifests and attestations pin these ids.
+The digest for an AKP key ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) is the
+[SHA-256 thumbprint](https://www.rfc-editor.org/rfc/rfc9679) of the inner
+[COSE_Key](https://www.rfc-editor.org/rfc/rfc9052#section-7). Legacy P-256 uses the raw public key.
 
 | Algorithm | `alg` | Text name | Public key size |
 |---|---|---|---|
@@ -117,23 +58,14 @@ A public key has one byte form. A key id names that form. Manifests, attestation
 | ML-KEM-1024+P-384 HPKE | `-65538` (private use) | `ml-kem-1024-p384` | 1665 bytes |
 | Legacy P-256 (key ids only) | `-65540` (private use) | `p256` | 130 bytes (`qos_p256` encoding, no `COSE_Key`) |
 
-```text
-KTY_AKP              = 7
-TYPE_PUBLIC_KEY      = 1
-TYPE_KEY_ID          = 2      // COSE key thumbprint
-TYPE_P256_KEY_ID     = 3      // SHA-256 of a legacy 130-byte P-256 public key
-```
-
 ### Public Key Format
-
-Deterministic CBOR (section 7):
 
 ```cddl
 PublicKey = {
   0 => 1,                   ; type: TYPE_PUBLIC_KEY
   1 => {
     1 => 7,                 ; kty: AKP
-    3 => -50 / -65538,      ; alg, from the Constants table
+    3 => -50 / -65538,      ; alg, from the suite table
     -1 => bstr,             ; pub: the public key bytes
   },
 }
@@ -155,84 +87,38 @@ P256KeyId = {
 }
 ```
 
+The encoded key id length depends on the CBOR encoding of `alg`. It is 41 bytes for ML-DSA-87 and 44 bytes for ML-KEM-1024+P-384 and legacy P-256.
+
 The text form, for logs and the CLI, is `text_name(alg) || ":" || base64url(digest)`. A parser rejects a type and alg pair that is not in this CDDL.
 
-### Operations
-
-#### Key ID
+### Key IDs and validation
 
 ```text
-KEY_ID(public_key) -> key_id
+KEY_ID(public_key):
+    digest = SHA-256(CBOR(public_key[1]))
+    return {0: 2, 1: public_key[1][3], 2: digest}
 
-Input:
-  public_key: PublicKey
+P256_KEY_ID(p256_public):
+    require len(p256_public) == 130
+    return {0: 3, 1: -65540, 2: SHA-256(p256_public)}
 
-Output:
-  key_id: KeyId; text form such as "ml-dsa-87:ZpCJiQy077mFikf9E3CspJ6-cpe70tj28CF9styi7O8"
-
-Process:
-  1. bytes = deterministic CBOR of the inner COSE_Key { 1: 7, 3: alg, -1: pub }
-  2. digest = SHA-256(bytes)                      // the RFC 9679 thumbprint
-  3. Return KeyId { type = TYPE_KEY_ID, alg = public_key.alg, digest }
+PARSE_PUBLIC_KEY(bytes, pinned_id):
+    key = strict_decode(PublicKey, bytes)
+    VALIDATE_PUBLIC_KEY(key)
+    require KEY_ID(key) == pinned_id
+    return key
 ```
 
-```text
-P256_KEY_ID(p256_public) -> key_id
-
-Input:
-  p256_public: the 130-byte qos_p256 public key
-
-Process:
-  1. Return KeyId { type = TYPE_P256_KEY_ID, alg = -65540, digest = SHA-256(p256_public) }
-```
-
-#### Parse Public Key
-
-```text
-PARSE_PUBLIC_KEY(bytes, pinned_id) -> public_key
-
-Input:
-  bytes: CBOR bytes
-  pinned_id: KeyId that the caller already trusts
-
-Output:
-  public_key: PublicKey, or error
-
-Process:
-  1. Decode bytes with the strict decoder (section 7)
-  2. Reject unless the record has exactly labels 0 and 1, and type == TYPE_PUBLIC_KEY
-  3. Reject unless the COSE_Key has exactly labels 1, 3 and -1, and kty == KTY_AKP
-  4. Reject an alg that is not in the Constants table
-  5. Reject a pub that is not a byte string of the size for alg
-  6. For ML-KEM-1024+P-384, run the FIPS 203 encapsulation key check on the first 1568 bytes and
-     reject unless the last 97 bytes are an uncompressed P-384 point on the curve
-  7. Reject if KEY_ID(public_key) != pinned_id
-  8. Return public_key
-```
-
-A public key loads only against a pinned id.
+`VALIDATE_PUBLIC_KEY` requires the exact public key length for the suite.
+For ML-KEM-1024+P-384, check the first 1568 bytes as a FIPS 203 encapsulation key
+and require the last 97 bytes to encode an uncompressed P-384 point on the curve.
+The caller must already trust `pinned_id`.
 
 ## 3. ML-DSA-87 Signatures
 
-### Purpose
-
-The Quorum Key, the ephemeral auth key and the Operator auth key sign with ML-DSA-87.
-
-### Algorithm
-
-- **Signature Scheme**: ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), security category 5
-- **Signature Generation**: Hedged, with an empty FIPS 204 context string
-- **Signature Size**: 4627 bytes
-- **Signature Format**: [COSE_Sign1](https://www.rfc-editor.org/rfc/rfc9052#section-4.2), tagged, with a detached payload, inside a typed signature record
-
-### Constants
-
-```text
-ALG            = -50
-TYP            = "application/qos-sig"
-TYPE_SIGNATURE = 5
-TYPE_CONTEXT   = 6
-```
+All three signing roles use hedged ML-DSA-87 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final), category 5)
+with an empty FIPS context. The message travels separately from the tagged
+[COSE_Sign1](https://www.rfc-editor.org/rfc/rfc9052#section-4.2) signature.
 
 ### Signature Format
 
@@ -251,69 +137,37 @@ Header = {
   4 => bstr .size 32,       ; kid: digest of the signing key (section 2)
   16 => "application/qos-sig",   ; typ
 }
-Context = { 0 => 6, 1 => tstr }  ; section 6
 ```
 
-The payload is detached: the message always travels beside the signature.
+### Signing and verification
 
-### Operations
-
-#### Sign
+Both sides construct the protected header from the signing key's digest and use the
+role's expected context. The verifier uses a pinned key and never selects the key,
+algorithm or context from the signature.
 
 ```text
-SIGN(context, message, private_key) -> signature
+SIGNATURE_INPUT(key, context, message):
+    protected = CBOR({1: -50, 4: KEY_ID(key)[2], 16: "application/qos-sig"})
+    aad = CBOR({0: 6, 1: context})
+    input = CBOR(["Signature1", protected, aad, message])
+    return (protected, input)
 
-Input:
-  context: context label for a signing key of this role
-  message: arbitrary-length byte string
-  private_key: ML-DSA-87 private key
+SIGN(context, message, private_key):
+    (protected, input) = SIGNATURE_INPUT(public_key_of(private_key), context, message)
+    sig = ML-DSA-87.Sign(private_key, input, ctx="")
+    return {0: 5, 1: 18([protected, {}, nil, sig])}
 
-Output:
-  signature: Signature
-
-Process:
-  1. protected = deterministic CBOR of Header { kid = digest of the signing key }
-  2. aad = deterministic CBOR of Context { 0: TYPE_CONTEXT, 1: context }
-  3. to_sign = deterministic CBOR of [ "Signature1", protected, aad, message ]   // all three as byte strings
-  4. signature_bytes = ML-DSA-87.Sign(private_key, to_sign, ctx = "")
-  5. Return Signature { 0: TYPE_SIGNATURE, 1: 18([ protected, {}, nil, signature_bytes ]) }
+VERIFY(context, message, signature, public_key):
+    record = strict_decode(Signature, signature)
+    (expected, input) = SIGNATURE_INPUT(public_key, context, message)
+    (protected, {}, nil, sig) = contents of tag 18 in record[1]
+    require protected == expected
+    require ML-DSA-87.Verify(public_key, input, sig, ctx="")
 ```
 
-#### Verify
-
-```text
-VERIFY(context, message, signature, public_key) -> result
-
-Input:
-  context: context label that the verifier expects
-  message: arbitrary-length byte string
-  signature: CBOR bytes of a Signature
-  public_key: ML-DSA-87 public key, already checked against a pinned id
-
-Output:
-  result: success or error
-
-Process:
-  1. Decode with the strict decoder. Reject unless type == TYPE_SIGNATURE, tag 18, four items,
-     a protected header that decodes with the strict decoder to exactly the Header labels
-     (alg ALG, a 32-byte kid, typ TYP), an empty unprotected map, payload nil and a 4627-byte signature
-  2. expected = deterministic CBOR of Header { kid = digest of public_key }
-  3. Reject unless the protected bytes equal expected
-  4. aad = deterministic CBOR of Context { 0: TYPE_CONTEXT, 1: context }
-  5. to_verify = deterministic CBOR of [ "Signature1", expected, aad, message ]
-  6. Perform ML-DSA-87 verification of the signature bytes over to_verify
-  7. Return success if valid, error otherwise
-```
-
-The verifier builds the header and the context record itself. It never takes the algorithm, the key or the context from the received signature.
+`protected`, `aad` and `message` are byte strings. Messages may have any length. Decode the protected header strictly as `Header`.
 
 ## 4. ML-KEM-1024+P-384 HPKE
-
-### Purpose
-
-Encryption to a one-time target with ML-KEM-1024+P-384 and AES-GCM-256.
-
-### Algorithm
 
 [HPKE](https://www.rfc-editor.org/rfc/rfc9180) in base mode only:
 
@@ -323,14 +177,6 @@ Encryption to a one-time target with ML-KEM-1024+P-384 and AES-GCM-256.
 - **Private Key**: 32-byte seed
 - **Public Key and Encapsulation Size**: 1665 bytes (1568 bytes of ML-KEM-1024, then a 97-byte uncompressed P-384 point)
 - **Tag Size**: 16 bytes
-
-### Constants
-
-```text
-ALG                = -65538     // private use; text name "QOS-HPKE-MLKEM1024-P384"
-TYPE_ENVELOPE      = 8
-TYPE_ENVELOPE_INFO = 9
-```
 
 ### Envelope Format
 
@@ -350,71 +196,38 @@ EnvelopeInfo = {
 }
 ```
 
-### Operations
+### Encryption and decryption
 
-#### Encrypt
-
-```text
-ENCRYPT(context, aad, plaintext, receiver_public) -> envelope
-
-Input:
-  context: context label for encryption
-  aad: byte string supplied by the calling protocol
-  plaintext: arbitrary-length byte string
-  receiver_public: ML-KEM-1024+P-384 public key (1665 bytes)
-
-Output:
-  envelope: Envelope
-
-Process:
-  1. kid = digest of receiver_public (section 2)
-  2. info = deterministic CBOR of EnvelopeInfo { ALG, kid, Context { context } }
-  3. (enc, ciphertext) = HPKE.SealBase(receiver_public, info, aad, plaintext)
-  4. Return Envelope { 0: TYPE_ENVELOPE, 1: ALG, 2: kid, 3: enc, 4: ciphertext }
-```
-
-#### Decrypt
+Both sides derive `info` locally from the recipient's key id and expected encryption context.
+The calling protocol supplies `aad`. Both `aad` and plaintext are byte strings. A mismatch in either input causes decryption to fail.
 
 ```text
-DECRYPT(context, aad, envelope, receiver_private) -> plaintext
+ENVELOPE_INFO(receiver_public, context):
+    kid = KEY_ID(receiver_public)[2]
+    info = CBOR({0: 9, 1: -65538, 2: kid, 3: {0: 6, 1: context}})
+    return (kid, info)
 
-Input:
-  context: context label that the receiver expects
-  aad: byte string supplied by the calling protocol
-  envelope: CBOR bytes of an Envelope
-  receiver_private: ML-KEM-1024+P-384 private key
+ENCRYPT(context, aad, plaintext, receiver_public):
+    (kid, info) = ENVELOPE_INFO(receiver_public, context)
+    (enc, ciphertext) = HPKE.SealBase(receiver_public, info, aad, plaintext)
+    return {0: 8, 1: -65538, 2: kid, 3: enc, 4: ciphertext}
 
-Output:
-  plaintext: decrypted message
-
-Process:
-  1. Decode with the strict decoder. Reject unless type == TYPE_ENVELOPE, the labels are exactly 0 to 4,
-     enc is 1665 bytes and ciphertext is at least 16 bytes
-  2. Reject unless alg == ALG and kid is the digest of the receiver key
-  3. info = deterministic CBOR of EnvelopeInfo { ALG, kid, Context { context } }
-  4. plaintext = HPKE.OpenBase(enc, receiver_private, info, aad, ciphertext)
-  5. Return plaintext (or one opaque error if any step fails)
+DECRYPT(context, aad, envelope, receiver_private):
+    e = strict_decode(Envelope, envelope)
+    (kid, info) = ENVELOPE_INFO(public_key_of(receiver_private), context)
+    require e[2] == kid and len(e[4]) >= 16
+    return HPKE.OpenBase(e[3], receiver_private, info, aad, e[4])
 ```
 
-`info` holds what this crate sets for every envelope. `aad` holds what the calling protocol adds. A mismatch in either makes decryption fail.
+Return one opaque error for any decryption failure. Protocols requiring sender authentication must sign the envelope.
 
-`info` is 50 bytes plus the context label (51 plus the label from 24 characters), so at most 115 bytes. RFC 9180 section 7.2.1 recommends a limit of 64 bytes, so an implementation of this specification must accept an `info` of at least 115 bytes.
-
-The envelope does not authenticate the sender. A protocol that needs sender authentication signs the envelope.
+For this suite, `info` adds 50 bytes to a context label shorter than 24 bytes and 51 otherwise.
+Implementations must support `info` lengths through 115 bytes despite the 64-byte recommendation in RFC 9180 section 7.2.1.
 
 ## 5. One-Time Encryption Targets
 
-### Purpose
-
-For each message the receiver makes a fresh ML-KEM-1024+P-384 key, signs it with its ephemeral auth key, opens one envelope with it and deletes it.
-
-### Constants
-
-```text
-TARGET_CONTEXT     = "qos/encryption-target/v1"
-TYPE_TARGET        = 10
-TYPE_SIGNED_TARGET = 11
-```
+The receiver signs a fresh encryption key for each message. The sender independently
+establishes the expected 32-byte binding and chooses `qos/share-post/v1` or `qos/key-forward/v1`.
 
 ### Target Format
 
@@ -432,78 +245,49 @@ SignedTarget = {
 }
 ```
 
-The calling protocol supplies the 32-byte binding. The sender checks it against an independently established value.
+The size of a `SignedTarget` depends on the signing and encryption suites and the CBOR encoding of the context label. With ML-DSA-87, ML-KEM-1024+P-384 and `qos/share-post/v1`, it is 6,449 bytes.
 
-A `SignedTarget` is 6,352 bytes with the context `qos/share-post/v1`. Each extra label character adds one byte.
-
-### Operations
-
-#### New Target
+### Create, verify and use a target
 
 ```text
-NEW_TARGET(context, binding, auth_private) -> (one_time_key, signed_target)
+TARGET_CONTEXT = "qos/encryption-target/v1"
 
-Input:
-  context: encryption context ("qos/share-post/v1" or "qos/key-forward/v1")
-  binding: 32 bytes
-  auth_private: ML-DSA-87 private key of the ephemeral auth key
+NEW_TARGET(context, binding, auth_private):
+    (private, public) = ML-KEM-1024+P-384.KeyGen(32 fresh bytes from the OS)
+    target = {0: 10, 1: {0: 6, 1: context}, 2: PublicKey(public), 3: binding}
+    signature = SIGN(TARGET_CONTEXT, CBOR(target), auth_private)
+    one_time_key = (private, context, binding, KEY_ID(public_key_of(auth_private)))
+    return (one_time_key, {0: 11, 1: target, 2: signature})
 
-Output:
-  one_time_key: ML-KEM-1024+P-384 private key, held in memory only
-  signed_target: SignedTarget
-
-Process:
-  1. Generate an ML-KEM-1024+P-384 key pair from a 32-byte seed of operating system randomness
-  2. target = Target { Context { context }, PublicKey of the public key, binding }
-  3. signature = SIGN(TARGET_CONTEXT, deterministic CBOR of target, auth_private)
-  4. Return (the private key, SignedTarget { target, signature })
+VERIFY_TARGET(signed_target, context, binding, auth_public):
+    signed = strict_decode(SignedTarget, signed_target)
+    target = signed[1]
+    VERIFY(TARGET_CONTEXT, CBOR(target), CBOR(signed[2]), auth_public)
+    require target[1] == {0: 6, 1: context} and target[3] == binding
+    key = target[2]
+    require key[1][3] == -65538
+    VALIDATE_PUBLIC_KEY(key)
+    return key
 ```
 
-#### Verify Target
-
-```text
-VERIFY_TARGET(signed_target, context, binding, auth_public) -> receiver_public
-
-Input:
-  signed_target: CBOR bytes of a SignedTarget
-  context: encryption context that the sender intends
-  binding: 32 bytes that the sender trusts
-  auth_public: ML-DSA-87 ephemeral auth key, already checked against a pinned id
-
-Output:
-  receiver_public: ML-KEM-1024+P-384 public key, or error
-
-Process:
-  1. Decode with the strict decoder and check the SignedTarget and Target schemas.
-     The target's bytes inside the input are its deterministic CBOR
-  2. VERIFY(TARGET_CONTEXT, those bytes, signature, auth_public)
-  3. Reject unless the target's context label == context
-  4. Reject unless target.binding == binding
-  5. Parse target.key as an ML-KEM-1024+P-384 PublicKey (section 2, steps 2 to 6)
-  6. Return target.key
-```
-
-#### Open
-
-```text
-OPEN(envelope, one_time_key) -> plaintext
-
-Process:
-  1. aad = TARGET_AAD(the binding of the target, KeyId of the auth key that signed it)
-  2. plaintext = DECRYPT(the context of one_time_key, aad, envelope, one_time_key)
-  3. Delete one_time_key, whether or not step 2 succeeded
-  4. Return plaintext
-```
+Keep the one-time key in memory only.
+The sender verifies with the pinned ephemeral auth key and calls `ENCRYPT` only with the verified key, context and target AAD.
 
 ### Target AAD
 
-Every envelope to a one-time target uses this AAD. Both sides build it from the target itself; the calling protocol adds nothing.
+Both sides use exactly the same additional authenticated data. Its length is 32 bytes
+plus the encoded auth key id length (73 bytes total with ML-DSA-87).
 
 ```text
-TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id      32 + 41 bytes
+TARGET_AAD(binding, auth_key_id) = binding || CBOR(auth_key_id)
 
-  binding:     the 32-byte binding of the target
-  auth_key_id: the KeyId of the ephemeral auth key that signed the target
+OPEN(envelope, one_time_key):
+    (private, context, binding, auth_key_id) = one_time_key
+    aad = TARGET_AAD(binding, auth_key_id)
+    try:
+        return DECRYPT(context, aad, envelope, private)
+    finally:
+        delete one_time_key
 ```
 
 ### Ephemeral key IDs
@@ -511,17 +295,15 @@ TARGET_AAD(binding, auth_key_id) = binding || deterministic CBOR of auth_key_id 
 ```cddl
 EphemeralKeyIds = {
   0 => 15,                  ; type: TYPE_EPHEMERAL_KEY_IDS
-  1 => [KeyId, KeyId],      ; the P-256 ephemeral key id (P256KeyId), then the ML-DSA-87 auth key id
+  1 => [KeyId, KeyId],      ; the P-256 ephemeral key id (P256KeyId), then the ephemeral auth key id
 }
 ```
 
-The 90-byte record always contains the P-256 key id first and the ML-DSA-87 auth key id second.
+The record contains exactly two key ids in this order. Its length depends on the encoded ids. With a P-256 id (44 bytes) and an ML-DSA-87 id (41 bytes), the record is 90 bytes including the 5-byte CBOR framing.
 
 ## 6. Contexts
 
-### Purpose
-
-A context is a text label that binds a signature or an envelope to one purpose. An output made for one context never verifies or decrypts for another.
+A signature or envelope is valid only for its intended purpose.
 
 ### Context Format
 
@@ -551,8 +333,18 @@ A signature carries no context. The signer and the verifier each put the Context
 
 ## 7. Encoding
 
-- **CBOR**: every object is deterministic CBOR ([RFC 8949 section 4.2.1](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)): definite lengths, shortest integers, lengths and tags, map keys sorted by the bytewise order of their encodings. The decoder accepts exactly one data item and rejects any input that is not already in this form; it does not re-encode. It also rejects duplicate map keys, floats, simple values other than `false`, `true` and `null`, negative integers below `-2^63`, text that is not UTF-8, nesting deeper than 16, and a tag at any position where the object's schema has none. In this specification the only tag is 18, around the `COSE_Sign1` of a Signature.
-- **Typed objects**: every object this specification defines is a CBOR map with a `type` member at label 0. COSE structures (`COSE_Key`, `COSE_Sign1` and its protected header) keep their own registered labels and sit inside a typed object. The registries below list every value this specification uses.
+`strict_decode` accepts exactly one [deterministic CBOR](https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1)
+item matching the requested schema. Reject noncanonical input without re-encoding it.
+
+- Require definite lengths and the shortest encodings of integers, lengths and tags.
+- Require unique map keys sorted bytewise by their encodings. Reject extra or missing fields.
+- Reject floats, integers below `-2^63`, invalid UTF-8, nesting deeper than 16 and simple values other than `false`, `true` and `null`.
+- Allow tag 18 only around the `COSE_Sign1` in a signature. Reject all other tags.
+- Each QOS map has its registered type at label 0. Nested COSE structures retain their own labels.
+
+Use CBOR byte strings for binary values. For text, use [unpadded base64url](https://www.rfc-editor.org/rfc/rfc4648#section-5)
+and reject padding, whitespace, characters outside the alphabet and nonzero trailing bits.
+Seed files use hex (section 1).
 
 ### Registries
 
@@ -592,24 +384,16 @@ A signature carries no context. The signer and the verifier each put the Context
 | protected header | 16 | `typ` | `application/qos-sig` |
 | CBOR tag | 18 | `COSE_Sign1` | accepted only inside a Signature |
 
-**HPKE suite.** KEM `0x0051` (MLKEM1024-P384), KDF `0x0002` (HKDF-SHA384), AEAD `0x0002` (AES-256-GCM).
+### Registry rules
 
-**Contexts.** The context labels are listed in section 6.
-
-**Rules for every registry.**
-
-- A value never changes meaning once published, and is never reused.
-- A later version may add a value without a new format version. Adding is the only change.
-- A deprecated value keeps its meaning and stays readable where a version claims backward compatibility. A version removes it only with a new version of the format that carries it, such as a new object type or a new envelope `alg`.
-- A decoder rejects an unknown value, a value of another object, an unknown label and a missing label. Each parser accepts only its own values: the `KeyId` parser only 2 and 3, the Envelope parser only 8, and so on.
-- A new optional label must define its meaning when absent. No object has an optional label today.
-
-- **Binary values**: CBOR byte strings. Where text is required (text key ids, JSON, logs), base64url without padding ([RFC 4648 section 5](https://www.rfc-editor.org/rfc/rfc4648#section-5)). A decoder rejects padding, characters outside the alphabet, whitespace and non-zero trailing bits.
-- **Seeds**: lowercase hex (section 1).
+- Published values never change meaning or get reused. New values may be added without changing the format version.
+- Reject unknown values and values assigned to a different object. Context labels are listed in section 6.
+- Keep deprecated values readable wherever backward compatibility is claimed. Removal requires a new version of the enclosing format, such as a new object type or envelope `alg`.
+- All current labels are required. Any future optional label must define what its absence means.
 
 ## 8. Test Vectors
 
-[`vectors.json`](vectors.json) contains the key scheme vectors and the inputs shared with the [boot protocol](../../docs/post_quantum_boot.md#test-vectors).
+[`vectors.json`](vectors.json) contains the key scheme vectors and PCR commitment inputs.
 
 Vector signatures are deterministic (FIPS 204 deterministic variant, OpenSSL `deterministic:1`), so the bytes repeat. Production signing is hedged. The one-time target key and the ML-KEM-1024+P-384 encapsulation also use fixed randomness; a real receiver and sender use fresh randomness.
 

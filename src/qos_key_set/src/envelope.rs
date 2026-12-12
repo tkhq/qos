@@ -11,8 +11,7 @@ use zeroize::Zeroizing;
 const TAG_LEN: usize = 16;
 
 /// An HPKE base mode envelope (type 8): `alg`, the recipient `kid`, the
-/// encapsulated key `enc` and the AEAD `ciphertext`. `alg` names the suite;
-/// ML-KEM-1024+P-384 HPKE is the only one today.
+/// encapsulated key `enc` and the AEAD `ciphertext`. `alg` names the suite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
 	kid: [u8; 32],
@@ -65,9 +64,9 @@ impl Envelope {
 	///
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
-	/// not an envelope, and [`Error::Envelope`] for another `alg`, a `kid`
-	/// that is not 32 bytes, an `enc` that is not 1,665 bytes or a
-	/// `ciphertext` shorter than 16 bytes.
+	/// not an envelope, and [`Error::Envelope`] for an unsupported `alg`, a `kid`
+	/// that is not 32 bytes, an `enc` of the wrong length or a
+	/// `ciphertext` shorter than the suite's authentication tag.
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		let value = cbor::decode(bytes)?;
 		let [alg_value, kid, enc, ciphertext] =

@@ -6,8 +6,11 @@ use crate::{
 	legacy::P256KeyId,
 };
 
-/// The committed ephemeral key ids (type 15): the P-256 ephemeral key id,
-/// then the ML-DSA-87 auth key id.
+/// The commitment (type 15) lists the P-256 ephemeral key id first,
+/// followed by the ephemeral auth key id.
+///
+/// Committing to both keys lets apps keep signing app proofs with P-256
+/// while they migrate to post-quantum signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EphemeralKeyIds {
 	p256: P256KeyId,
@@ -28,7 +31,7 @@ impl EphemeralKeyIds {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
 	/// not an ephemeral key ids record, and [`Error::KeyId`] for a list that
-	/// is not a P-256 key id followed by an ML-DSA-87 key id.
+	/// does not contain exactly a [`P256KeyId`] followed by an [`EphemeralKeyId`].
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		let value = cbor::decode(bytes)?;
 		let [ids] = value.as_record(ObjectType::EphemeralKeyIds)?;
@@ -53,7 +56,7 @@ impl EphemeralKeyIds {
 		self.p256.key_id()
 	}
 
-	/// The ML-DSA-87 auth key id.
+	/// The ephemeral auth key id.
 	#[must_use]
 	pub fn auth(&self) -> &EphemeralKeyId {
 		&self.auth

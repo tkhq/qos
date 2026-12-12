@@ -14,7 +14,7 @@ const TYP: &str = "application/qos-sig";
 
 /// A signature record (type 5): a tagged `COSE_Sign1` with an empty
 /// unprotected header and a detached payload. `alg` in the protected header
-/// names the scheme; ML-DSA-87 is the only one today.
+/// identifies the signature scheme.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
 	kid: [u8; 32],
@@ -136,9 +136,9 @@ impl Signature {
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
 	/// not a signature record, and [`Error::Signature`] for a `COSE_Sign1` that
 	/// is not tagged 18, has another number of items, a protected header that
-	/// is not exactly the ML-DSA-87 `alg`, a 32-byte `kid` and the QOS
+	/// does not contain exactly a supported `alg`, a 32-byte `kid` and the QOS
 	/// `typ`, a non-empty unprotected header, an attached payload or a
-	/// signature that is not 4,627 bytes.
+	/// signature of the wrong length for its suite.
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
 		Self::from_value(&cbor::decode(bytes)?)
 	}

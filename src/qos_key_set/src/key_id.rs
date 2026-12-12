@@ -1,13 +1,10 @@
 //! Role-typed key ids. Each field takes the id type of its
 //! role, so an id of the wrong suite fails when it is parsed.
 
-use crate::{
-	CoseKey, Error, KeyId, alg::Suite, hpke::DecapsulationKey,
-	ml_dsa::SigningKey,
-};
+use crate::{Error, KeyId, alg::KeyUse};
 use std::{fmt, str::FromStr};
 
-/// A key id whose suite is fixed by its type.
+/// A key id whose type restricts the allowed suites.
 pub trait TypedKeyId:
 	sealed::Sealed
 	+ fmt::Display
@@ -24,7 +21,7 @@ pub trait TypedKeyId:
 		self.key_id().to_cbor()
 	}
 
-	/// Parse a key id record of this type's suite.
+	/// Parse a key id record for this role.
 	///
 	/// # Errors
 	///
@@ -40,7 +37,7 @@ mod sealed {
 }
 
 macro_rules! typed_key_id {
-	($(#[$doc:meta])* $name:ident, $($suite:path)|+) => {
+	($(#[$doc:meta])* $name:ident, $usage:ident) => {
 		$(#[$doc])*
 		#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 		pub struct $name(KeyId);
@@ -71,7 +68,7 @@ macro_rules! typed_key_id {
 			type Error = Error;
 
 			fn try_from(id: KeyId) -> Result<Self, Error> {
-				if !matches!(id.suite(), $($suite)|+) {
+				if !id.suite().supports(KeyUse::$usage) {
 					return Err(Error::KeyId);
 				}
 				Ok(Self(id))
@@ -81,60 +78,25 @@ macro_rules! typed_key_id {
 }
 
 typed_key_id!(
-	/// The id of the quorum key, as in `namespace.quorumKeyId`: `ml-dsa-87`,
-	/// or `p256` for a manifest that keeps a legacy P-256 quorum key.
-	QuorumKeyId,
-	Suite::MlDsa87 | Suite::P256Legacy
+	/// The quorum signing key id or a legacy P-256 quorum key id.
+	QuorumKeyId, QuorumSigning
 );
 typed_key_id!(
-	/// The id of an operator auth key, as in a manifest-set member: `ml-dsa-87`.
-	OperatorKeyId,
-	Suite::MlDsa87
+	/// The operator auth key id of a manifest-set member.
+	OperatorKeyId, OperatorSigning
 );
 typed_key_id!(
-	/// The id of an ephemeral auth key, as in an attestation document:
-	/// `ml-dsa-87`.
-	EphemeralKeyId,
-	Suite::MlDsa87
+	/// The ephemeral auth key id in an attestation document.
+	EphemeralKeyId, EphemeralSigning
 );
 typed_key_id!(
-	/// The id of a one-time encryption target key: `ml-kem-1024-p384`.
-	KemKeyId,
-	Suite::MlKem1024P384Hpke
+	/// The encryption key id of a one-time target.
+	KemKeyId, OneTimeTargetEncryption
 );
 typed_key_id!(
-	/// The id of a legacy `qos_p256` public key: `p256`.
-	P256KeyId,
-	Suite::P256Legacy
+	/// The id of a legacy `qos_p256` public key.
+	P256KeyId, LegacyP256
 );
-
-pub(crate) trait MlDsa87KeyId: TypedKeyId {
-	fn public(key: &SigningKey) -> (CoseKey, Self);
-}
-
-macro_rules! ml_dsa_87_key_id {
-	($($name:ident),*) => {
-		$(impl MlDsa87KeyId for $name {
-			fn public(key: &SigningKey) -> (CoseKey, Self) {
-				let public = key.public_key();
-				let id = public.key_id();
-				(public, Self(id))
-			}
-		})*
-	};
-}
-
-ml_dsa_87_key_id!(QuorumKeyId, EphemeralKeyId);
-#[cfg(feature = "client")]
-ml_dsa_87_key_id!(OperatorKeyId);
-
-impl KemKeyId {
-	pub(crate) fn public(key: &DecapsulationKey) -> (CoseKey, Self) {
-		let public = key.public_key();
-		let id = public.key_id();
-		(public, Self(id))
-	}
-}
 
 impl P256KeyId {
 	/// The id of a legacy `qos_p256` public key: SHA-256 of its 130-byte

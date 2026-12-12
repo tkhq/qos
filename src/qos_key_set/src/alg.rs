@@ -1,6 +1,10 @@
 //! Algorithm registry: each suite is named by its COSE `alg` value.
 
 use crate::ObjectType;
+use KeyUse::{
+	EphemeralSigning, LegacyP256, OneTimeTargetEncryption, OperatorSigning,
+	QuorumSigning,
+};
 
 /// The algorithm suite a key id names.
 #[non_exhaustive]
@@ -16,7 +20,30 @@ pub enum Suite {
 	P256Legacy,
 }
 
+/// Uses permitted by the protocol. Each suite opts into its roles explicitly.
+#[derive(Clone, Copy)]
+pub(crate) enum KeyUse {
+	QuorumSigning,
+	OperatorSigning,
+	EphemeralSigning,
+	OneTimeTargetEncryption,
+	LegacyP256,
+}
+
 impl Suite {
+	pub(crate) const fn supports(self, usage: KeyUse) -> bool {
+		match self {
+			Self::MlDsa87 => {
+				matches!(
+					usage,
+					QuorumSigning | OperatorSigning | EphemeralSigning
+				)
+			}
+			Self::MlKem1024P384Hpke => matches!(usage, OneTimeTargetEncryption),
+			Self::P256Legacy => matches!(usage, QuorumSigning | LegacyP256),
+		}
+	}
+
 	const ALL: [Self; 3] =
 		[Self::MlDsa87, Self::MlKem1024P384Hpke, Self::P256Legacy];
 
@@ -72,10 +99,12 @@ impl KeySuite {
 			.find(|suite| Suite::from(*suite).alg() == alg)
 	}
 
-	pub(crate) const fn public_key_len(self) -> usize {
+	pub(crate) fn is_valid_public_key(self, bytes: &[u8]) -> bool {
 		match self {
-			Self::MlDsa87 => 2592,
-			Self::MlKem1024P384Hpke => 1665,
+			Self::MlDsa87 => bytes.len() == 2592,
+			Self::MlKem1024P384Hpke => {
+				bytes.len() == 1665 && crate::hpke::is_valid_public_key(bytes)
+			}
 		}
 	}
 }

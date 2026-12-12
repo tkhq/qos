@@ -52,7 +52,7 @@ macro_rules! seed_type {
 
 			/// The seed.
 			#[must_use]
-			pub fn as_bytes(&self) -> &[u8; 32] {
+			pub(crate) fn as_bytes(&self) -> &[u8; 32] {
 				&self.0
 			}
 		}

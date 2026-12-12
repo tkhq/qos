@@ -3,13 +3,17 @@ use crate::{
 	alg::{KeySuite, Suite},
 	base64url,
 	cbor::{self, Value},
-	hpke::is_valid_public_key,
 };
 use base64ct::{Base64UrlUnpadded, Encoding};
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 
+// COSE_Key common labels (RFC 9052 §7.1). QOS omits kid (2).
+const LABEL_KTY: i64 = 1;
+const LABEL_ALG: i64 = 3;
+// RFC 9964 assigns the AKP key type and its public key label.
 const KTY_AKP: u64 = 7;
+const LABEL_PUB: i64 = -1;
 
 /// A public key: an AKP `COSE_Key` with exactly the parameters `kty`, `alg`
 /// and `pub`, inside a key record (type 1).
@@ -32,9 +36,7 @@ impl CoseKey {
 	/// Returns [`Error::Cbor`] for input that is not strict deterministic
 	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a record that
 	/// is not a key record, [`Error::PublicKey`] for a `COSE_Key` with another
-	/// parameter, `kty` or `alg`, a wrong `pub` length or an
-	/// ML-KEM-1024+P-384 key whose ML-KEM half fails the FIPS 203 check or
-	/// whose P-384 half is not an uncompressed point on the curve, and
+	/// parameter, `kty` or `alg`, or a key that fails suite validation, and
 	/// [`Error::KeyId`] if the key does not hash to `pinned`.
 	pub fn parse(record: &[u8], pinned: &KeyId) -> Result<Self, Error> {
 		let key = Self::from_value(&cbor::decode(record)?)?;
@@ -46,17 +48,16 @@ impl CoseKey {
 
 	pub(crate) fn from_value(record: &Value<'_>) -> Result<Self, Error> {
 		let [cose_key] = record.as_record(ObjectType::PublicKey)?;
-		let [kty, alg, public_key] =
-			cose_key.fields([1, 3, -1]).ok_or(Error::PublicKey)?;
+		let [kty, alg, public_key] = cose_key
+			.fields([LABEL_KTY, LABEL_ALG, LABEL_PUB])
+			.ok_or(Error::PublicKey)?;
 		let suite = alg
 			.as_int()
 			.and_then(KeySuite::from_alg)
 			.ok_or(Error::PublicKey)?;
 		let public_key = public_key.as_bytes().ok_or(Error::PublicKey)?;
 		if *kty != Value::Uint(KTY_AKP)
-			|| public_key.len() != suite.public_key_len()
-			|| (suite == KeySuite::MlKem1024P384Hpke
-				&& !is_valid_public_key(public_key))
+			|| !suite.is_valid_public_key(public_key)
 		{
 			return Err(Error::PublicKey);
 		}
@@ -77,9 +78,9 @@ impl CoseKey {
 
 	fn cose_key(&self) -> Value<'_> {
 		Value::Map(vec![
-			(Value::Uint(1), Value::Uint(KTY_AKP)),
-			(Value::Uint(3), Value::int(self.suite().alg())),
-			(Value::int(-1), Value::Bytes(&self.public_key)),
+			(Value::int(LABEL_KTY), Value::Uint(KTY_AKP)),
+			(Value::int(LABEL_ALG), Value::int(self.suite().alg())),
+			(Value::int(LABEL_PUB), Value::Bytes(&self.public_key)),
 		])
 	}
 
@@ -159,8 +160,7 @@ impl KeyId {
 		Ok(Self { suite, digest })
 	}
 
-	/// The key id record in deterministic CBOR: 41 bytes for ML-DSA-87, 44
-	/// for ML-KEM-1024+P-384 HPKE and legacy P-256.
+	/// The key id record in deterministic CBOR. Its length depends on the suite.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
 		self.value().encode()
