@@ -1,0 +1,41 @@
+[package]
+name = "qos_key_set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Post-quantum keys for QOS: ML-DSA-87 signing and ML-KEM-1024+P-384 HPKE"
+repository = "https://github.com/tkhq/qos"
+keywords = ["quorumos", "ml-dsa", "ml-kem", "hpke", "post-quantum"]
+categories = ["cryptography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = { workspace = true }
+aws-lc-rs = { workspace = true }
+base64ct = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+hpke = { workspace = true }
+qos_hex = { workspace = true }
+qos_p256 = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true, features = ["derive"] }
+
+[package.metadata.cargo-machete]
+# Listed only to turn on its zeroize feature in hpke's graph.
+ignored = ["aes-gcm"]
+
+[dev-dependencies]
+qos_key_set = { path = ".", features = ["client"] }
+serde_json = { workspace = true }
+
+[features]
+# Operator key holder, for qos_client
+client = []
+# Exposes the strict CBOR decoder to the fuzz targets in fuzz/
+fuzzing = []

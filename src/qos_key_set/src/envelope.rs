@@ -1,0 +1,99 @@
+use crate::{
+	Error, KemKeyId, ObjectType, TypedKeyId,
+	alg::Suite,
+	cbor::{self, Value},
+	context::{self, EncryptContext},
+	cose_key::CoseKey,
+	hpke::{self, DecapsulationKey, ENC_LEN},
+};
+use zeroize::Zeroizing;
+
+const TAG_LEN: usize = 16;
+
+/// An HPKE base mode envelope (type 8): `alg`, the recipient `kid`, the
+/// encapsulated key `enc` and the AEAD `ciphertext`. `alg` names the suite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Envelope {
+	kid: [u8; 32],
+	enc: [u8; ENC_LEN],
+	ciphertext: Vec<u8>,
+}
+
+fn alg() -> Value<'static> {
+	Value::int(Suite::MlKem1024P384Hpke.alg())
+}
+
+fn info(kid: &[u8; 32], ctx: EncryptContext) -> Vec<u8> {
+	Value::record(
+		ObjectType::EnvelopeInfo,
+		[alg(), Value::Bytes(kid), context::record(ctx.label())],
+	)
+	.encode()
+}
+
+impl Envelope {
+	pub(crate) fn seal(
+		key: &CoseKey,
+		kid: &KemKeyId,
+		ctx: EncryptContext,
+		aad: &[u8],
+		plaintext: &[u8],
+	) -> Result<Self, Error> {
+		let kid = kid.key_id().digest();
+		let (enc, ciphertext) =
+			hpke::seal(key, &info(kid, ctx), aad, plaintext)?;
+		Ok(Self { kid: *kid, enc, ciphertext })
+	}
+
+	pub(crate) fn open(
+		&self,
+		key: &DecapsulationKey,
+		kid: &KemKeyId,
+		ctx: EncryptContext,
+		aad: &[u8],
+	) -> Result<Zeroizing<Vec<u8>>, Error> {
+		if kid.key_id().digest() != &self.kid {
+			return Err(Error::Decryption);
+		}
+		key.open(&self.enc, &info(&self.kid, ctx), aad, &self.ciphertext)
+	}
+
+	/// Parse an envelope.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::Cbor`] for input that is not strict deterministic
+	/// CBOR, [`Error::Schema`] or [`Error::UnknownType`] for a map that is
+	/// not an envelope, and [`Error::Envelope`] for an unsupported `alg`, a `kid`
+	/// that is not 32 bytes, an `enc` of the wrong length or a
+	/// `ciphertext` shorter than the suite's authentication tag.
+	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
+		let value = cbor::decode(bytes)?;
+		let [alg_value, kid, enc, ciphertext] =
+			value.as_record(ObjectType::Envelope)?;
+		let ciphertext = ciphertext.as_bytes().ok_or(Error::Envelope)?;
+		if *alg_value != alg() || ciphertext.len() < TAG_LEN {
+			return Err(Error::Envelope);
+		}
+		Ok(Self {
+			kid: kid.as_byte_array().ok_or(Error::Envelope)?,
+			enc: enc.as_byte_array().ok_or(Error::Envelope)?,
+			ciphertext: ciphertext.to_vec(),
+		})
+	}
+
+	/// The envelope in deterministic CBOR.
+	#[must_use]
+	pub fn to_cbor(&self) -> Vec<u8> {
+		Value::record(
+			ObjectType::Envelope,
+			[
+				alg(),
+				Value::Bytes(&self.kid),
+				Value::Bytes(&self.enc),
+				Value::Bytes(&self.ciphertext),
+			],
+		)
+		.encode()
+	}
+}
