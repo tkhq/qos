@@ -24,22 +24,23 @@ fn text(value: &Value) -> &str {
 fn check_pcr_commitment<K: ManifestCommitmentKind>(
 	d: &Value,
 	manifest_hash: &[u8],
-	key_ids: &[u8],
+	public_key: &[u8],
 ) {
 	assert_eq!(text(&d["domain"]), K::DOMAIN);
-	let commitment = manifest_pcr_commitment::<K>(manifest_hash, key_ids);
+	let commitment =
+		manifest_pcr_commitment::<K>(manifest_hash, public_key).unwrap();
 	assert_eq!(
 		Sha384::digest(text(&d["input"]).as_bytes())[..],
 		commitment[..]
 	);
 	assert_eq!(commitment[..], hex(&d["commitment"]));
-	let pcr =
-		expected_manifest_commitment_pcr::<K>(manifest_hash, key_ids).unwrap();
+	let pcr = expected_manifest_commitment_pcr::<K>(manifest_hash, public_key)
+		.unwrap();
 	assert_eq!(pcr[..], hex(&d["pcr"]));
 }
 
 #[test]
-fn the_spec_pcr_commitments_reproduce_for_both_domains() {
+fn the_spec_pcr_commitments_reproduce_for_both_domains_after_the_p256_key() {
 	let v = &vectors()["pcr_commitment"];
 	let key_ids = hex(&v["ephemeral_key_ids"]);
 	assert_eq!(key_ids.len(), 90);
@@ -48,6 +49,12 @@ fn the_spec_pcr_commitments_reproduce_for_both_domains() {
 		key_ids
 	);
 	let manifest_hash = hex(&v["manifest_hash"]);
-	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &key_ids);
-	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &key_ids);
+	let p256 = hex(&vectors()["p256_key_id"]["public_key"]);
+	assert_eq!(p256.len(), 130);
+	assert!(
+		manifest_pcr_commitment::<SetupV2>(&manifest_hash, &key_ids).is_err()
+	);
+	let public_key = [p256, key_ids].concat();
+	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &public_key);
+	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &public_key);
 }
