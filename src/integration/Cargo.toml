@@ -39,6 +39,7 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs"] }
 tokio-rustls = { workspace = true }
 
 [dev-dependencies]
+qos_key_set = { path = "../qos_key_set" }
 rand = { workspace = true, features = ["thread_rng"] }
 ureq = { workspace = true, features = ["json"] }
 qos_core_legacy = { package = "qos_core", version = "0.7", default-features = false }
