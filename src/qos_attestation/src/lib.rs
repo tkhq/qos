@@ -18,7 +18,7 @@
 //! that cache instance rather than retrying access.
 //!
 //! A boot proof's manifest bytes are public: they include pivot args and,
-//! for v2 manifests, the pivot environment. Never put secrets there.
+//! for v2 and v3 manifests, the pivot environment. Never put secrets there.
 
 mod error;
 pub mod inputs;

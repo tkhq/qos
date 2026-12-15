@@ -27,6 +27,7 @@ pub struct Proxy {
 
 impl Proxy {
 	/// Create a new `Proxy` from the given `Stream`, with empty `tcp_connection`
+	#[must_use]
 	pub fn new(sock_stream: PermittedStream) -> Self {
 		Self { tcp_connection: None, sock_stream }
 	}

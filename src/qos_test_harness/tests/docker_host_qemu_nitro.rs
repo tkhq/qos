@@ -35,7 +35,8 @@ async fn signed_echo_ingress() {
 		}])
 		.build()
 		.unwrap();
-	let quorum_public_key = qos_hex::encode(&manifest.namespace().quorum_key);
+	let quorum_public_key =
+		qos_hex::encode(&manifest.namespace().unwrap().quorum_key);
 	let mut runner = prepared.runner;
 	let app = runner
 		.start_app(StartAppSpec {
@@ -110,7 +111,8 @@ async fn signed_echo_egress_get_url() {
 		.dns(DnsConfig { resolvers: vec!["1.1.1.1".parse().unwrap()] })
 		.build()
 		.unwrap();
-	let quorum_public_key = qos_hex::encode(&manifest.namespace().quorum_key);
+	let quorum_public_key =
+		qos_hex::encode(&manifest.namespace().unwrap().quorum_key);
 	let mut runner = prepared.runner;
 	let app = runner
 		.start_app(StartAppSpec {

@@ -28,16 +28,23 @@ provisioning document, or **live** for a post-provision app document.
    COSE `Sig_structure` defined below.
 
 5. **Recompute the manifest hash.** Hash the manifest only, never its envelope:
-   V2 uses SHA-256 over [QOS canonical JSON](../src/qos_json/SPEC.md); V1/V0 use
+   V3 and V2 use SHA-256 over [QOS canonical JSON](../src/qos_json/SPEC.md). V1/V0 use
    SHA-256 over Borsh. Verify `user_data == manifest_hash` as raw bytes.
 
 6. **Verify measured PCRs.** Require PCR0, PCR1, PCR2, and PCR3 to equal
    `manifest.enclave.pcr0..pcr3` byte-for-byte. Require every PCR index 0 through
    31 to be present.
 
-7. **Validate the ephemeral key.** Require `public_key` to encode
-   `encrypt_public || sign_public`: two uncompressed SEC1 P-256 points (65 bytes
-   each, 130 bytes total). Use this exact 130-byte value in the next step.
+7. **Validate the ephemeral keys.** The first 130 bytes of `public_key` encode
+   two uncompressed SEC1 P-256 points, encryption first and signing second.
+   Choose the expected format from the [manifest transports](./boot_standard.md#transports).
+
+   - For P-256 only, require exactly 130 bytes. Use those bytes for `ephemeralPublicKey` in the v1 commitment.
+   - If either v3 transport uses `hpkeMlKem1024EphMlDsa87`, decode the remaining
+     bytes as [`EphemeralKeyIds`](../src/qos_key_set/SPEC.md#5-one-time-encryption-targets).
+     Check that the P-256 ID matches the prefix. Use the encoded ID record for
+     `ephemeralPublicKey` in the v2 commitment. Before accepting a signed target,
+     check the supplied auth key against the second ID.
 
 8. **Verify the manifest commitment PCR.** Reconstruct the expected commitment
    from `manifest_hash` and `public_key` as defined below. Verify it equals PCR16
@@ -55,12 +62,12 @@ provisioning document, or **live** for a post-provision app document.
 | Manifest hash | SHA-256, 32 bytes |
 | PCR digest and length | SHA-384, 48 bytes |
 | Attestable PCR indexes | 0 through 31 |
-| Setup commitment | PCR16, domain `qos-setup-manifest-pcr-commitment-v1` |
-| Live commitment | PCR17, domain `qos-live-manifest-pcr-commitment-v1` |
+| Setup commitment | PCR16, domain `qos-setup-manifest-pcr-commitment-v1` or `qos-setup-manifest-pcr-commitment-v2` |
+| Live commitment | PCR17, domain `qos-live-manifest-pcr-commitment-v1` or `qos-live-manifest-pcr-commitment-v2` |
 | Manifest-only commitment | PCR18, domain `qos-manifest-pcr-commitment-v1` |
 | Commitment PCR initial value | 48 zero bytes |
 | Commitment hex | Lowercase, no `0x` prefix |
-| Ephemeral public key | `encrypt_public || sign_public`, 65 + 65 bytes |
+| P-256 public key | `encrypt_public || sign_public`, 65 + 65 bytes |
 | Root-G1 SHA-256 fingerprint | `641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b` (DER certificate) |
 
 Download Root-G1 from
@@ -102,13 +109,9 @@ commitment  = SHA384(preimage)
 expectedPcr = SHA384((0x00 * 48) || commitment)
 ```
 
-Compare `expectedPcr` with PCR16 (setup) or PCR17 (live). The reference
-implementation is
-[`expected_manifest_commitment_pcr`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L178-L186);
-its encoding and output vectors are in
-[`manifest_pcr_commitment_preimage_uses_qos_json`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L691-L702)
-and
-[`manifest_commitment_pcr_test_vectors`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L716-L764).
+Compare `expectedPcr` with PCR16 (setup) or PCR17 (live). See the
+[commitment implementation](../src/qos_nsm/src/nitro/mod.rs) and
+[v2 test vectors](../src/integration/tests/key_commitment.rs).
 
 ### Manifest-only commitment PCR
 
@@ -126,7 +129,7 @@ PCR18 applies the same two hashes to this canonical JSON:
 - Hash the schema-specific canonical manifest, not received JSON bytes or the
   manifest envelope.
 - Do not confuse the 32-byte SHA-256 manifest hash with 48-byte SHA-384 PCRs.
-- Hash the entire 130-byte public key, not only its encryption or signing half.
+- Use the commitment version selected by the manifest, including for mixed transports.
 - Preserve the two commitment hash layers:
   `SHA384(zeros48 || SHA384(preimage))`.
 - Do not mix setup PCR16/domain with live PCR17/domain.

@@ -82,11 +82,13 @@ impl KeyId {
 	/// The text form, as `ml-dsa-87:ZpCJ…`.
 	#[must_use]
 	pub fn to_text(&self) -> String {
-		format!(
-			"{}:{}",
-			self.suite.text_name(),
-			base64url::encode(&self.digest)
-		)
+		format!("{}:{}", self.suite.text_name(), self.digest_text())
+	}
+
+	/// The digest as unpadded base64url.
+	#[must_use]
+	pub fn digest_text(&self) -> String {
+		base64url::encode(&self.digest)
 	}
 
 	/// Parse the text form.

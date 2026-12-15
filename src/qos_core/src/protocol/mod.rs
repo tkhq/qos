@@ -34,8 +34,37 @@ pub trait QosHash: BorshSerialize {
 	}
 }
 
-// Blanket implement QosHash for any type that implements BorshSerialize.
-impl<T: BorshSerialize> QosHash for T {}
+// Only types whose Borsh encoding cannot fail get the legacy hash. The
+// versioned manifest types refuse to Borsh encode a v2 or v3 manifest, so they
+// hash with `manifest_hash` instead.
+macro_rules! impl_qos_hash {
+	($($ty:ty),* $(,)?) => {
+		$(impl QosHash for $ty {})*
+	};
+}
+
+impl_qos_hash!(
+	services::boot::Approval,
+	services::boot::BridgeConfig,
+	services::boot::Manifest,
+	services::boot::ManifestEnvelope,
+	services::boot::ManifestEnvelopeV0,
+	services::boot::ManifestSet,
+	services::boot::ManifestV0,
+	services::boot::MemberPubKey,
+	services::boot::Namespace,
+	services::boot::NitroConfig,
+	services::boot::PatchSet,
+	services::boot::PivotConfig,
+	services::boot::PivotConfigV0,
+	services::boot::QuorumMember,
+	services::boot::RestartPolicy,
+	services::boot::ShareSet,
+	services::genesis::GenesisMemberOutput,
+	services::genesis::GenesisOutput,
+	services::genesis::GenesisSet,
+	services::genesis::RecoveredPermutation,
+);
 
 /// Helper type to keep `ProtocolState` shared using `Arc<Mutex<ProtocolState>>`
 type SharedProtocolState = Arc<RwLock<ProtocolState>>;
