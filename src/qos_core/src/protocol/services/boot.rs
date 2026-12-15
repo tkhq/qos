@@ -39,10 +39,10 @@ pub use manifest::v2::{
 	DnsConfig, ManifestEnvelopeV2, ManifestV2, PivotConfigV2,
 };
 pub use manifest::v3::{
-	AnyKeyId, ApprovalV3, EnvValue, EnvVar, EnvVars, KeyTableEntry,
-	ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
-	ManifestVersionV3, NamespaceV3, PivotConfigV3, ShareApprovalV3,
-	ShareSetMemberV3, ShareSetV3, Transport,
+	AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, EnvValue, EnvVar, EnvVars,
+	KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3,
+	ManifestV3, ManifestVersionV3, NamespaceV3, PivotConfigV3, ShareApprovalV3,
+	ShareSetMemberV3, ShareSetV3, Transport, WorkloadName, WorkloadsV3,
 };
 pub use manifest::{
 	ManifestBuilder, ManifestBuilderError, ManifestVersion, VersionedManifest,
@@ -951,7 +951,7 @@ fn check_bridge_support(
 	client_bridges: bool,
 ) -> Result<(), ProtocolError> {
 	let bridges = match manifest_envelope {
-		VersionedManifestEnvelope::V3(e) => &e.manifest.pivot.bridge_config,
+		VersionedManifestEnvelope::V3(e) => &e.manifest.bridge_config,
 		VersionedManifestEnvelope::V2(e) => &e.manifest.pivot.bridge_config,
 		VersionedManifestEnvelope::V1(e) => &e.manifest.pivot.bridge_config,
 		VersionedManifestEnvelope::V0(_) => return Ok(()),
@@ -1358,14 +1358,16 @@ mod test {
 				nonce: 1,
 				quorum_key: AnyKeyId::P256(quorum_key),
 			},
-			pivot: PivotConfigV3 {
-				hash: sha_256(pivot),
-				restart: RestartPolicy::Never,
-				bridge_config: vec![],
-				debug_mode: false,
-				args: vec![],
-				env: None,
-			},
+			workloads: WorkloadsV3::single_pivot(
+				WorkloadName::pivot(),
+				PivotConfigV3 {
+					hash: sha_256(pivot),
+					restart: RestartPolicy::Never,
+					args: vec![],
+					env: None,
+				},
+			),
+			bridge_config: vec![],
 			manifest_set: ManifestSetV3 {
 				threshold: 1,
 				members: vec![member.clone()],
@@ -1379,7 +1381,11 @@ mod test {
 			},
 			share_post_transport,
 			key_forward_transport,
-			enclave: get_manifest().0.enclave,
+			enclave: EnclaveV3::new(
+				EnclaveMode::Attested,
+				stable_manifest_v0().enclave,
+			)
+			.unwrap(),
 			dns: None,
 		};
 		let signature = operator
@@ -1399,6 +1405,15 @@ mod test {
 			manifest,
 			share_set_approvals: vec![],
 		}
+	}
+
+	#[test]
+	fn v3_client_bridges_pass_with_egress() {
+		let mut envelope =
+			v3_envelope(b"pivot", (Transport::P256 {}, Transport::P256 {}));
+		envelope.manifest.bridge_config =
+			vec![BridgeConfig::Client { port: 443, host: None }];
+		assert_eq!(check_bridge_support(&envelope.into(), true), Ok(()));
 	}
 
 	#[test]

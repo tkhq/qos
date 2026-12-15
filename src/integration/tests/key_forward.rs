@@ -21,7 +21,9 @@ use integration::{
 use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::{ProtocolMsg, ProtocolMsgEncoding},
-	services::boot::{AnyKeyId, Transport, VersionedManifestEnvelope},
+	services::boot::{
+		AnyKeyId, Transport, VersionedManifestEnvelope, WorkloadsV3,
+	},
 };
 use qos_key_set::{
 	EphemeralKeys, QuorumKeyId, base64url,
@@ -234,7 +236,24 @@ async fn ml_kem_key_forward_provisions_the_new_enclave() {
 			Transport::MlKem1024P384 {},
 		)
 		.await;
+		let mut renamed = v3_manifest(
+			quorum_key,
+			2,
+			(2..=3)
+				.map(|byte| AnyKeyId::MlDsa87(operator(byte).auth_key().id()))
+				.collect(),
+			Transport::MlKem1024P384 {},
+			Transport::MlKem1024P384 {},
+		);
+		renamed.workloads = WorkloadsV3::single_pivot(
+			"renamed".to_owned().try_into().unwrap(),
+			renamed.workloads.pivot().clone(),
+		);
 		for (case, envelope) in [
+			(
+				"renamed",
+				VersionedManifestEnvelope::V3(approve(renamed, QUORUM_SEED)),
+			),
 			(
 				"same-manifest",
 				envelope(

@@ -15,8 +15,8 @@ use qos_core::protocol::{
 	services::{
 		boot::{
 			AnyKeyId, Approval, ApprovalV3, AttestedTargetError, BridgeConfig,
-			DnsConfig, EphemeralKinds, KeyTableEntry, Manifest as ManifestV1,
-			ManifestBuilder, ManifestBuilderError,
+			DnsConfig, EnclaveMode, EnclaveV3, EphemeralKinds, KeyTableEntry,
+			Manifest as ManifestV1, ManifestBuilder, ManifestBuilderError,
 			ManifestEnvelope as ManifestEnvelopeV1, ManifestEnvelopeV0,
 			ManifestEnvelopeV2, ManifestEnvelopeV3, ManifestSet,
 			ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersion,
@@ -24,7 +24,8 @@ use qos_core::protocol::{
 			NitroConfig, PatchSet, PivotConfig as PivotConfigV1, PivotConfigV3,
 			QuorumMember, RestartPolicy, ShareSet, ShareSetMemberV3,
 			ShareSetV3, Transport, VersionedManifest,
-			VersionedManifestEnvelope, encrypt_to_attested_target,
+			VersionedManifestEnvelope, WorkloadName, WorkloadsV3,
+			encrypt_to_attested_target,
 		},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
@@ -1299,6 +1300,13 @@ where
 		}
 	}
 
+	if let Some(name) = manifest.workload_name()
+		&& !prompter.prompt_is_yes(&format!(
+			"Is this the correct workload name: {name}? (y/n)"
+		)) {
+		return false;
+	}
+
 	// Check pivot restart policy
 	{
 		let prompt = format!(
@@ -1321,21 +1329,32 @@ where
 		}
 	}
 
-	// Check pivot debug mode
 	{
-		let prompt = format!(
-			"Is this the correct pivot debug mode: {}? (y/n)",
-			manifest.debug_mode()
-		);
+		let prompt = if let VersionedManifest::V3(v3) = manifest {
+			let mode = match v3.enclave.mode() {
+				EnclaveMode::Attested => "attested",
+				EnclaveMode::Debug => "debug",
+			};
+			format!("Is this the correct enclave mode: {mode}? (y/n)")
+		} else {
+			format!(
+				"Is this the correct pivot debug mode: {}? (y/n)",
+				manifest.debug_mode()
+			)
+		};
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
 		}
 	}
 
-	// Check pivot bridge configuration
 	{
+		let scope = if matches!(manifest, VersionedManifest::V3(_)) {
+			"enclave"
+		} else {
+			"pivot"
+		};
 		let prompt = format!(
-			"Is this the correct pivot bridge configuration:\n{:?}?\n(y/n)",
+			"Is this the correct {scope} bridge configuration:\n{:?}?\n(y/n)",
 			manifest.bridge_config()
 		);
 		if !prompter.prompt_is_yes(&prompt) {
@@ -2319,19 +2338,29 @@ pub(crate) fn generate_manifest_v3<P: AsRef<Path>>(
 			nonce: args.nonce,
 			quorum_key: local.quorum_key,
 		},
-		pivot: PivotConfigV3 {
-			hash: local.pivot_hash,
-			restart: args.restart_policy,
-			bridge_config: args.bridge_config,
-			debug_mode: args.debug_mode,
-			args: args.pivot_args,
-			env: None,
-		},
+		workloads: WorkloadsV3::single_pivot(
+			WorkloadName::pivot(),
+			PivotConfigV3 {
+				hash: local.pivot_hash,
+				restart: args.restart_policy,
+				args: args.pivot_args,
+				env: None,
+			},
+		),
+		bridge_config: args.bridge_config,
 		manifest_set: local.manifest_set,
 		share_set: local.share_set,
 		share_post_transport,
 		key_forward_transport,
-		enclave: local.enclave,
+		enclave: EnclaveV3::new(
+			if args.debug_mode {
+				EnclaveMode::Debug
+			} else {
+				EnclaveMode::Attested
+			},
+			local.enclave,
+		)
+		.map_err(|error| Error::Deserialize(error.to_owned()))?,
 		dns: args.dns_resolvers.map(|resolvers| DnsConfig { resolvers }),
 	};
 
@@ -2378,8 +2407,8 @@ pub(crate) fn approve_manifest_v3<P: AsRef<Path>>(
 		(manifest.namespace.quorum_key != local.quorum_key, "quorum key"),
 		(manifest.manifest_set != local.manifest_set, "manifest set"),
 		(manifest.share_set != local.share_set, "share set"),
-		(manifest.enclave != local.enclave, "enclave config"),
-		(manifest.pivot.hash != local.pivot_hash, "pivot hash"),
+		(manifest.enclave.nitro_config() != &local.enclave, "enclave config"),
+		(manifest.workloads.pivot().hash != local.pivot_hash, "pivot hash"),
 		(!manifest.manifest_set.members.contains(&member), "approver"),
 	];
 	for (_, what) in mismatches.iter().filter(|(mismatch, _)| *mismatch) {
@@ -2523,7 +2552,7 @@ pub(crate) fn post_share_to_target<P: AsRef<Path>>(
 			kinds,
 			&attestation_doc,
 			&pcr3_preimage,
-			&manifest.enclave,
+			manifest.enclave.nitro_config(),
 			&manifest_hash,
 		)?;
 	}

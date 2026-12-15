@@ -549,7 +549,7 @@ impl std::fmt::Display for ProtocolError {
 			),
 			Self::PivotEnvNotSupported => write!(
 				f,
-				"v3 manifest pivot env is not supported; remove pivot.env"
+				"v3 manifest pivot env is not supported; remove the pivot workload's env"
 			),
 			Self::EgressNotSupported => write!(
 				f,

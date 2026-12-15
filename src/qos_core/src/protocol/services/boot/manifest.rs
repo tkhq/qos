@@ -19,7 +19,7 @@ pub mod v3;
 
 pub use builder::{ManifestBuilder, ManifestBuilderError};
 pub use v2::{DnsConfig, ManifestEnvelopeV2, ManifestV2};
-use v3::{ManifestEnvelopeV3, ManifestV3, Transport};
+use v3::{EnclaveMode, ManifestEnvelopeV3, ManifestV3, Transport};
 
 /// Schema version used by versioned manifest tooling.
 #[derive(
@@ -192,7 +192,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn enclave(&self) -> &NitroConfig {
 		match self {
-			Self::V3(manifest) => &manifest.enclave,
+			Self::V3(manifest) => manifest.enclave.nitro_config(),
 			Self::V2(manifest) => &manifest.enclave,
 			Self::V1(manifest) => &manifest.enclave,
 			Self::V0(manifest) => &manifest.enclave,
@@ -221,11 +221,20 @@ impl VersionedManifest {
 		}
 	}
 
+	/// The signed workload name, absent before V3.
+	#[must_use]
+	pub fn workload_name(&self) -> Option<&str> {
+		match self {
+			Self::V3(manifest) => Some(manifest.workloads.name()),
+			_ => None,
+		}
+	}
+
 	/// Return the expected pivot binary hash.
 	#[must_use]
 	pub fn pivot_hash(&self) -> &Hash256 {
 		match self {
-			Self::V3(manifest) => &manifest.pivot.hash,
+			Self::V3(manifest) => &manifest.workloads.pivot().hash,
 			Self::V2(manifest) => &manifest.pivot.hash,
 			Self::V1(manifest) => &manifest.pivot.hash,
 			Self::V0(manifest) => &manifest.pivot.hash,
@@ -236,7 +245,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn restart(&self) -> RestartPolicy {
 		match self {
-			Self::V3(manifest) => manifest.pivot.restart,
+			Self::V3(manifest) => manifest.workloads.pivot().restart,
 			Self::V2(manifest) => manifest.pivot.restart,
 			Self::V1(manifest) => manifest.pivot.restart,
 			Self::V0(manifest) => manifest.pivot.restart,
@@ -247,7 +256,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn args(&self) -> &[String] {
 		match self {
-			Self::V3(manifest) => &manifest.pivot.args,
+			Self::V3(manifest) => &manifest.workloads.pivot().args,
 			Self::V2(manifest) => &manifest.pivot.args,
 			Self::V1(manifest) => &manifest.pivot.args,
 			Self::V0(manifest) => &manifest.pivot.args,
@@ -258,7 +267,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn bridge_config(&self) -> &[BridgeConfig] {
 		match self {
-			Self::V3(manifest) => &manifest.pivot.bridge_config,
+			Self::V3(manifest) => &manifest.bridge_config,
 			Self::V2(manifest) => &manifest.pivot.bridge_config,
 			Self::V1(manifest) => &manifest.pivot.bridge_config,
 			Self::V0(_) => &[],
@@ -269,7 +278,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn debug_mode(&self) -> bool {
 		match self {
-			Self::V3(manifest) => manifest.pivot.debug_mode,
+			Self::V3(manifest) => manifest.enclave.mode() == EnclaveMode::Debug,
 			Self::V2(manifest) => manifest.pivot.debug_mode,
 			Self::V1(manifest) => manifest.pivot.debug_mode,
 			Self::V0(_) => false,
@@ -499,7 +508,7 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn pivot_hash(&self) -> &Hash256 {
 		match self {
-			Self::V3(envelope) => &envelope.manifest.pivot.hash,
+			Self::V3(envelope) => &envelope.manifest.workloads.pivot().hash,
 			Self::V2(envelope) => &envelope.manifest.pivot.hash,
 			Self::V1(envelope) => &envelope.manifest.pivot.hash,
 			Self::V0(envelope) => &envelope.manifest.pivot.hash,
@@ -510,7 +519,7 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn enclave(&self) -> &NitroConfig {
 		match self {
-			Self::V3(e) => &e.manifest.enclave,
+			Self::V3(e) => e.manifest.enclave.nitro_config(),
 			Self::V2(e) => &e.manifest.enclave,
 			Self::V1(e) => &e.manifest.enclave,
 			Self::V0(e) => &e.manifest.enclave,

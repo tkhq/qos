@@ -14,10 +14,11 @@ use qos_core::{
 		ProtocolPhase,
 		msg::ProtocolMsg,
 		services::boot::{
-			AnyKeyId, ApprovalV3, EphemeralKinds, KeyTableEntry,
-			ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
-			ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
-			RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
+			AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, EphemeralKinds,
+			KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3,
+			ManifestSetV3, ManifestV3, ManifestVersionV3, NamespaceV3,
+			NitroConfig, PivotConfigV3, RestartPolicy, ShareSetMemberV3,
+			ShareSetV3, Transport, WorkloadName, WorkloadsV3,
 			encrypt_to_attested_target,
 		},
 		services::provision::share_post_auth_record,
@@ -126,14 +127,16 @@ pub fn v3_manifest(
 	ManifestV3 {
 		version: ManifestVersionV3::V3,
 		namespace: NamespaceV3 { name: "pq".to_string(), nonce, quorum_key },
-		pivot: PivotConfigV3 {
-			hash: qos_crypto::sha_256(PIVOT),
-			restart: RestartPolicy::Always,
-			bridge_config: vec![],
-			debug_mode: false,
-			args: vec![],
-			env: None,
-		},
+		workloads: WorkloadsV3::single_pivot(
+			WorkloadName::pivot(),
+			PivotConfigV3 {
+				hash: qos_crypto::sha_256(PIVOT),
+				restart: RestartPolicy::Always,
+				args: vec![],
+				env: None,
+			},
+		),
+		bridge_config: vec![],
 		manifest_set: ManifestSetV3 { threshold: 1, members: vec![approver()] },
 		share_set: ShareSetV3 {
 			threshold: 2,
@@ -148,7 +151,7 @@ pub fn v3_manifest(
 		},
 		share_post_transport,
 		key_forward_transport,
-		enclave: nitro_config(),
+		enclave: EnclaveV3::new(EnclaveMode::Attested, nitro_config()).unwrap(),
 		dns: None,
 	}
 }

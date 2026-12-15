@@ -1181,6 +1181,13 @@ impl ClientOpts {
 		}
 	}
 
+	fn bridge_config_v3(&self) -> Vec<BridgeConfig> {
+		self.parsed.single(BRIDGE_CONFIG).map_or_else(Vec::new, |json| {
+			boot::ManifestV3::parse_bridges(json)
+				.expect("invalid v3 bridge configuration")
+		})
+	}
+
 	fn bridge_config(&self) -> Vec<BridgeConfig> {
 		if let Some(json_str) = self.parsed.single(BRIDGE_CONFIG) {
 			let result: Vec<BridgeConfig> = serde_json::from_str(json_str)
@@ -1856,7 +1863,11 @@ mod handlers {
 			manifest_set_dir: opts.manifest_set_dir(),
 			patch_set_dir: opts.patch_set_dir(),
 			quorum_key_path: opts.quorum_key_path(),
-			bridge_config: opts.bridge_config(),
+			bridge_config: if opts.use_manifest_version() == 3 {
+				opts.bridge_config_v3()
+			} else {
+				opts.bridge_config()
+			},
 			dns_resolvers: opts.dns_resolvers(),
 			debug_mode: opts.debug_mode(),
 		};

@@ -279,8 +279,27 @@ async fn operators_boot_and_post_shares(
 			"--key-table-path",
 			path(&key_table),
 		];
+		if nonce == "0" {
+			generate.extend([
+				"--debug-mode",
+				"true",
+				"--bridge-config",
+				r#"[{"type":"server","port":3000,"host":"0.0.0.0"}]"#,
+			]);
+		}
 		generate.extend(local_inputs);
 		client_ok(&generate);
+		let json: serde_json::Value =
+			serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+		assert_eq!(json["workloads"]["pivot"]["type"], "pivot");
+		assert_eq!(json["workloads"]["pivot"]["restart"], "always");
+		if nonce == "0" {
+			assert_eq!(json["enclave"]["mode"], "debug");
+			assert_eq!(json["bridgeConfig"][0]["port"], "3000");
+		} else {
+			assert_eq!(json["enclave"]["mode"], "attested");
+			assert!(json.get("bridgeConfig").is_none());
+		}
 
 		for operator in ["op1", "op2"] {
 			let seed = tmp.join(format!("{operator}.seed"));
@@ -334,7 +353,9 @@ async fn operators_boot_and_post_shares(
 		&std::fs::read(&manifest).unwrap(),
 	)
 	.unwrap()
-	.enclave;
+	.enclave
+	.nitro_config()
+	.clone();
 	let nsm = [
 		enclave_config.pcr0,
 		enclave_config.pcr1,
@@ -718,20 +739,21 @@ fn operator_reviews_the_manifest(tmp: &Path, local_inputs: &[&str]) {
 	];
 	approve.extend(local_inputs);
 
-	let refused = client_with_stdin(&approve, "y\ny\ny\ny\ny\nn\n");
+	let refused = client_with_stdin(&approve, "y\ny\ny\ny\ny\ny\nn\n");
 	assert_eq!(refused.status.code(), Some(1), "{refused:?}");
 	let stdout = String::from_utf8_lossy(&refused.stdout);
-	assert!(stdout.contains("pivot debug mode: false"), "{stdout}");
+	assert!(stdout.contains("enclave mode: attested"), "{stdout}");
 	assert!(!stdout.contains("bridge configuration"), "{stdout}");
 	assert_eq!(std::fs::read_dir(&approvals).unwrap().count(), 0);
 
-	let accepted = client_with_stdin(&approve, &"y\n".repeat(10));
+	let accepted = client_with_stdin(&approve, &"y\n".repeat(11));
 	assert!(accepted.status.success(), "{accepted:?}");
 	let stdout = String::from_utf8_lossy(&accepted.stdout);
 	for shown in [
 		"manifest schema version: v3",
-		"pivot debug mode: false",
-		"pivot bridge configuration:\n[]",
+		"enclave mode: attested",
+		"workload name: pivot",
+		"enclave bridge configuration:\n[]",
 		"DNS configuration: absent",
 		"share post transport",
 		"key forward transport",

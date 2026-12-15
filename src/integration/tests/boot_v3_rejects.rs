@@ -9,7 +9,7 @@ use qos_core::protocol::{
 	msg::ProtocolMsg,
 	services::boot::{
 		AnyKeyId, BridgeConfig, EnvValue, EnvVar, EnvVars, ManifestV3,
-		ShareApprovalV3, Transport,
+		ShareApprovalV3, Transport, WorkloadName, WorkloadsV3,
 	},
 };
 use qos_nsm::mock::MockNsm;
@@ -61,19 +61,23 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 		too_few_distinct_slots.share_set.members[1].key_id;
 
 	let mut pivot_env = manifest(Transport::MlKem1024P384 {});
-	pivot_env.pivot.env = Some(EnvVars {
+	let mut pivot = pivot_env.workloads.pivot().clone();
+	pivot.env = Some(EnvVars {
 		vars: vec![EnvVar {
 			name: "FOO".to_string(),
 			value: EnvValue::Plain { value: "bar".to_string() },
 		}],
 	});
 
+	pivot_env.workloads =
+		WorkloadsV3::single_pivot(WorkloadName::pivot(), pivot);
+
 	let mut client_bridge = manifest(Transport::MlKem1024P384 {});
-	client_bridge.pivot.bridge_config =
+	client_bridge.bridge_config =
 		vec![BridgeConfig::Client { port: 443, host: None }];
 
 	let mut server_bridge = manifest(Transport::MlKem1024P384 {});
-	server_bridge.pivot.bridge_config = vec![BridgeConfig::Server {
+	server_bridge.bridge_config = vec![BridgeConfig::Server {
 		port: u16::MAX - 1,
 		host: "0.0.0.0".to_string(),
 	}];

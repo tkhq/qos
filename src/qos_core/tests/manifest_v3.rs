@@ -4,10 +4,12 @@
 use qos_core::protocol::{
 	ProtocolError,
 	services::boot::{
-		AnyKeyId, ApprovalV3, KeyTableEntry, ManifestEnvelopeV3,
-		ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
-		NamespaceV3, NitroConfig, PivotConfigV3, RestartPolicy,
-		ShareSetMemberV3, ShareSetV3, Transport, VersionedManifestEnvelope,
+		AnyKeyId, ApprovalV3, BridgeConfig, EnclaveMode, EnclaveV3,
+		KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3,
+		ManifestV3, ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
+		RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
+		VersionedManifest, VersionedManifestEnvelope, WorkloadName,
+		WorkloadsV3,
 	},
 };
 use qos_key_set::{
@@ -55,14 +57,16 @@ impl Fixture {
 				nonce: 1,
 				quorum_key: AnyKeyId::MlDsa87(self.quorum.quorum_key().id()),
 			},
-			pivot: PivotConfigV3 {
-				hash: [7; 32],
-				restart: RestartPolicy::Never,
-				bridge_config: vec![],
-				debug_mode: false,
-				args: vec![],
-				env: None,
-			},
+			workloads: WorkloadsV3::single_pivot(
+				WorkloadName::pivot(),
+				PivotConfigV3 {
+					hash: [7; 32],
+					restart: RestartPolicy::Never,
+					args: vec![],
+					env: None,
+				},
+			),
+			bridge_config: vec![],
 			manifest_set: ManifestSetV3 {
 				threshold: 2,
 				members: ["a", "b", "c"]
@@ -91,14 +95,18 @@ impl Fixture {
 			},
 			share_post_transport: Transport::P256 {},
 			key_forward_transport: Transport::MlKem1024P384 {},
-			enclave: NitroConfig {
-				pcr0: vec![0; 48],
-				pcr1: vec![1; 48],
-				pcr2: vec![2; 48],
-				pcr3: vec![3; 48],
-				aws_root_certificate: vec![4; 8],
-				qos_commit: "abc".into(),
-			},
+			enclave: EnclaveV3::new(
+				EnclaveMode::Attested,
+				NitroConfig {
+					pcr0: vec![0; 48],
+					pcr1: vec![1; 48],
+					pcr2: vec![2; 48],
+					pcr3: vec![3; 48],
+					aws_root_certificate: vec![4; 8],
+					qos_commit: "abc".into(),
+				},
+			)
+			.unwrap(),
 			dns: None,
 		}
 	}
@@ -158,6 +166,100 @@ fn through_json(envelope: &ManifestEnvelopeV3) -> ManifestEnvelopeV3 {
 }
 
 #[test]
+fn documented_workload_manifest_is_canonical() {
+	let example = include_str!("../../../docs/boot_standard.md")
+		.split_once("## Manifest v3 workloads")
+		.unwrap()
+		.1
+		.split_once("```json\n")
+		.unwrap()
+		.1
+		.lines()
+		.next()
+		.unwrap();
+	let manifest: ManifestV3 = serde_json::from_str(example).unwrap();
+	assert_eq!(qos_json::to_vec(&manifest).unwrap(), example.as_bytes());
+	assert_eq!(manifest.workloads.name(), "pivot");
+	assert_eq!(manifest.enclave.mode(), EnclaveMode::Attested);
+	assert_eq!(manifest.bridge_config.len(), 1);
+	assert_eq!(manifest.dns.unwrap().resolvers.len(), 1);
+}
+
+#[test]
+fn workload_names_are_validated_and_signed() {
+	let mut envelope = fixture().envelope(&[0, 1]);
+	let hash = envelope.manifest.manifest_hash();
+	let mut json = serde_json::to_value(&envelope).unwrap();
+	let pivot = json["manifest"]["workloads"]["pivot"].clone();
+	for name in ["", "-a", "a-", "a_b", "A", "é", &"x".repeat(64)] {
+		json["manifest"]["workloads"] = json!({(name): pivot});
+		assert!(decode(&json).is_err(), "{name}");
+	}
+	for name in ["1", "a-b", &"x".repeat(63)] {
+		json["manifest"]["workloads"] = json!({(name): pivot});
+		assert!(decode(&json).is_ok(), "{name}");
+	}
+	envelope.manifest.workloads = WorkloadsV3::single_pivot(
+		"new-name".to_owned().try_into().unwrap(),
+		envelope.manifest.workloads.pivot().clone(),
+	);
+	assert_ne!(envelope.manifest.manifest_hash(), hash);
+	assert_eq!(
+		envelope.check_approvals(),
+		Err(ProtocolError::InvalidManifestApprovalSignature)
+	);
+}
+
+#[test]
+fn v3_debug_mode_follows_enclave_mode() {
+	let mut manifest = fixture().manifest();
+	let nitro = manifest.enclave.nitro_config().clone();
+	for (mode, debug) in
+		[(EnclaveMode::Attested, false), (EnclaveMode::Debug, true)]
+	{
+		manifest.enclave = EnclaveV3::new(mode, nitro.clone()).unwrap();
+		let versioned = VersionedManifest::V3(manifest.clone());
+		assert_eq!(versioned.debug_mode(), debug);
+	}
+}
+
+#[test]
+fn nitro_pcrs_are_exact_lowercase_sha384_hex() {
+	let manifest = fixture().manifest();
+	let mut short = manifest.enclave.nitro_config().clone();
+	short.pcr0.truncate(47);
+	assert!(EnclaveV3::new(EnclaveMode::Debug, short).is_err());
+	for field in ["pcr0", "pcr1", "pcr2", "pcr3"] {
+		for invalid in
+			["A".repeat(96), "0".repeat(94), "0".repeat(98), "g".repeat(96)]
+		{
+			let mut value = serde_json::to_value(&manifest).unwrap();
+			value["enclave"][field] = json!(invalid);
+			assert!(
+				serde_json::from_value::<ManifestV3>(value).is_err(),
+				"{field}"
+			);
+		}
+	}
+}
+
+#[test]
+fn v3_bridges_are_strict_and_empty_lists_are_omitted() {
+	let mut json = serde_json::to_value(fixture().manifest()).unwrap();
+	assert!(json.get("bridgeConfig").is_none());
+	json["bridgeConfig"] = json!([]);
+	let empty: ManifestV3 = serde_json::from_value(json).unwrap();
+	assert!(serde_json::to_value(empty).unwrap().get("bridgeConfig").is_none());
+
+	let bridges = r#"[{"type":"client","port":443},{"type":"server","port":"443","host":"0.0.0.0"}]"#;
+	assert_eq!(ManifestV3::parse_bridges(bridges).unwrap().len(), 2);
+	let extra =
+		r#"[{"type":"server","port":443,"host":"0.0.0.0","extra":true}]"#;
+	assert!(ManifestV3::parse_bridges(extra).is_err());
+	assert!(serde_json::from_str::<Vec<BridgeConfig>>(extra).is_ok());
+}
+
+#[test]
 fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 	let f = fixture();
 	let sent = f.envelope(&[0, 2]);
@@ -178,7 +280,7 @@ fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 	assert_eq!(manifest["namespace"]["type"], "namespace");
 	assert_eq!(manifest["manifestSet"]["type"], "thresholdSet");
 	assert_eq!(manifest["shareSet"]["members"][0]["type"], "operator");
-	assert_eq!(manifest["pivot"]["type"], "pivot");
+	assert_eq!(manifest["workloads"]["pivot"]["type"], "pivot");
 	assert_eq!(manifest["enclave"]["type"], "nitro");
 	assert_eq!(manifest["enclave"]["pcr1"], qos_hex::encode(&[1; 48]));
 	assert_eq!(
@@ -189,7 +291,10 @@ fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 		manifest["keyForwardTransport"],
 		json!({"type": "hpkeMlKem1024EphMlDsa87"})
 	);
-	assert_eq!(manifest["pivot"]["hash"], qos_hex::encode(&[7; 32]));
+	assert_eq!(
+		manifest["workloads"]["pivot"]["hash"],
+		qos_hex::encode(&[7; 32])
+	);
 	let quorum_key_id = &manifest["namespace"]["quorumKeyId"];
 	assert_eq!(quorum_key_id["type"], "mlDsa87KeyId");
 	assert!(!quorum_key_id["id"].as_str().unwrap().contains(':'));
@@ -262,15 +367,14 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 			},
 			"sharePostTransport": {"type": "hpkeP256EphP256"},
 			"keyForwardTransport": {"type": "hpkeMlKem1024EphMlDsa87"},
-			"pivot": {
+			"workloads": {"pivot": {
 				"type": "pivot",
 				"hash": qos_hex::encode(&[7; 32]),
-				"restart": "Never",
-				"bridgeConfig": [],
-				"debugMode": false,
+				"restart": "never",
 				"args": [],
-			},
+			}},
 			"enclave": {
+				"mode": "attested",
 				"type": "nitro",
 				"pcr0": qos_hex::encode(&[0; 48]),
 				"pcr1": qos_hex::encode(&[1; 48]),
@@ -308,6 +412,52 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 }
 
 #[test]
+fn invalid_v3_layout_is_rejected_before_boot() {
+	let valid = serde_json::to_value(fixture().envelope(&[0, 1])).unwrap();
+	let edit = |change: &dyn Fn(&mut Value)| {
+		let mut json = valid.clone();
+		change(&mut json);
+		json
+	};
+	for bad in [
+		edit(&|j| j["manifest"]["pivot"] = json!({})),
+		edit(&|j| j["manifest"]["volumes"] = json!({})),
+		edit(&|j| j["manifest"]["workloads"] = json!({})),
+		edit(&|j| {
+			j["manifest"]["workloads"]["second"] =
+				valid["manifest"]["workloads"]["pivot"].clone();
+		}),
+		edit(&|j| {
+			j["manifest"]["enclave"].as_object_mut().unwrap().remove("mode");
+		}),
+		edit(&|j| j["manifest"]["enclave"]["mode"] = json!("unknown")),
+		edit(&|j| j["manifest"]["workloads"]["pivot"]["name"] = json!("pivot")),
+		edit(&|j| {
+			j["manifest"]["workloads"]["pivot"]["restart"] = json!("Never");
+		}),
+		edit(&|j| {
+			j["manifest"]["workloads"]["pivot"]["bridgeConfig"] = json!([]);
+		}),
+		edit(&|j| {
+			j["manifest"]["workloads"]["pivot"]["debugMode"] = json!(false);
+		}),
+		edit(&|j| {
+			j["manifest"]["bridgeConfig"] = json!([
+				{"type":"server","port":"443","host":"0.0.0.0"},
+				{"type":"server","port":443,"host":"127.0.0.1"}
+			]);
+		}),
+		edit(&|j| {
+			j["manifest"]["bridgeConfig"] = json!([
+				{"type":"client","port":"443","extra":true}
+			]);
+		}),
+	] {
+		assert!(decode(&bad).is_err(), "decoded {bad}");
+	}
+}
+
+#[test]
 fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_rejected()
  {
 	let f = fixture();
@@ -320,7 +470,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 	};
 	let env = |vars: Value| {
 		edit(&|json| {
-			json["manifest"]["pivot"]["env"] =
+			json["manifest"]["workloads"]["pivot"]["env"] =
 				json!({"type": "envVars", "vars": vars});
 		})
 	};
@@ -336,7 +486,9 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 			);
 		}),
 		edit(&|json| json["manifest"]["dns"] = json!({"resolvers": []})),
-		edit(&|json| json["manifest"]["pivot"]["type"] = json!("namespace")),
+		edit(&|json| {
+			json["manifest"]["workloads"]["pivot"]["type"] = json!("namespace");
+		}),
 		edit(&|json| {
 			json["manifest"]["sharePostTransport"] =
 				json!({"type": "hpkeX25519"});
@@ -373,6 +525,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 
 	let text = serde_json::to_string(&valid).unwrap();
 	for repeated in [
+		text.replacen(r#""pivot":{"#, r#""p\u0069vot":{},"pivot":{"#, 1),
 		text.replacen(
 			r#""type":"manifestEnvelope""#,
 			r#""type":"manifestEnvelope","type":"manifestEnvelope""#,
