@@ -14,8 +14,12 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
+borsh = { workspace = true }
+serde = { workspace = true }
 qos_core = { workspace = true, default-features = false }
 qos_crypto = { workspace = true }
+qos_hex = { workspace = true }
+qos_json = { workspace = true }
 qos_nsm = { workspace = true, default-features = false }
 qos_p256 = { workspace = true }
 aws-nitro-enclaves-nsm-api = { workspace = true }
@@ -34,3 +38,5 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "test-util", "ti
 [features]
 # Attestation cache with background refresh
 cache = ["dep:tokio"]
+# Allow test apps to select a synthetic Nitro root in their trust policy.
+test-support = []
