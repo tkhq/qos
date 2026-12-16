@@ -407,8 +407,6 @@ fn boot_old_enclave(
 					"--alias",
 					user,
 					"--unsafe-skip-attestation",
-					"--unsafe-eph-path-override",
-					OLD_EPH_PATH,
 					"--unsafe-auto-confirm",
 				])
 				.spawn()

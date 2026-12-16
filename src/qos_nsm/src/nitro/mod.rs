@@ -11,6 +11,7 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
+use qos_key_set::{EphemeralKeyId, TypedKeyId};
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -58,6 +59,9 @@ pub const ATTESTABLE_PCR_COUNT: u16 = 32;
 
 /// SHA384 PCR byte length.
 pub const PCR_SHA384_LEN: usize = 48;
+
+/// Length of the two uncompressed P-256 points in an attested key.
+pub const P256_PUBLIC_LEN: usize = 130;
 
 /// Release-pinned initial value for QOS manifest commitment PCRs.
 pub const MANIFEST_COMMITMENT_INITIAL_PCR: [u8; PCR_SHA384_LEN] =
@@ -305,11 +309,49 @@ pub fn verify_attestation_doc_manifest_commitment<K: ManifestCommitmentKind>(
 		.public_key
 		.as_ref()
 		.ok_or(AttestError::MissingPubKey)?;
-	let expected = expected_manifest_commitment_pcr::<K>(
-		manifest_hash,
-		public_key.as_ref(),
-	)?;
-	verify_attestation_doc_pcr(attestation_doc, K::PCR_INDEX, &expected)
+	let verify = |index, expected: [u8; PCR_SHA384_LEN]| {
+		verify_attestation_doc_pcr(attestation_doc, index, &expected)
+	};
+	let committed = match K::PCR_INDEX {
+		SetupAuth::PCR_INDEX if public_key.len() < P256_PUBLIC_LEN => {
+			EphemeralKeyId::from_cbor(public_key)
+				.map_err(|_| AttestError::InvalidPubKey)?;
+			verify(Setup::PCR_INDEX, MANIFEST_COMMITMENT_INITIAL_PCR)?;
+			public_key.as_ref()
+		}
+		SetupAuth::PCR_INDEX | LiveAuth::PCR_INDEX => {
+			let (p256, auth_id) = public_key
+				.split_at_checked(P256_PUBLIC_LEN)
+				.ok_or(AttestError::InvalidPubKey)?;
+			qos_p256::P256Public::from_bytes(p256)
+				.map_err(|_| AttestError::InvalidPubKey)?;
+			EphemeralKeyId::from_cbor(auth_id)
+				.map_err(|_| AttestError::InvalidPubKey)?;
+			if K::PCR_INDEX == SetupAuth::PCR_INDEX {
+				verify(
+					Setup::PCR_INDEX,
+					expected_manifest_commitment_pcr::<Setup>(
+						manifest_hash,
+						p256,
+					)?,
+				)?;
+			} else {
+				verify(
+					Live::PCR_INDEX,
+					expected_manifest_commitment_pcr::<Live>(
+						manifest_hash,
+						p256,
+					)?,
+				)?;
+			}
+			auth_id
+		}
+		_ => public_key.as_ref(),
+	};
+	verify(
+		K::PCR_INDEX,
+		expected_manifest_commitment_pcr::<K>(manifest_hash, committed)?,
+	)
 }
 
 /// Verify the manifest-only PCR18 commitment.

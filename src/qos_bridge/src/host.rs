@@ -107,7 +107,10 @@ impl BridgeServer {
 	// run the transparent host egress as separate binary, non-blocking
 	#[cfg(feature = "egress")]
 	fn run_egress_host_bridge(&self) {
-		let vsock = self.socket_placeholder.vsock();
+		let Ok(vsock) = self.socket_placeholder.vsock() else {
+			eprintln!("egress host bridge needs a VSOCK socket");
+			return;
+		};
 		let cid = vsock.cid();
 		let flags = qos_core::io::vsock_svm_flags(vsock); // ensure we copy the flags as set
 		let vsock_to_host = flags == qos_core::io::VMADDR_FLAG_TO_HOST;
@@ -157,6 +160,11 @@ impl BridgeServer {
 		};
 		let host_addr = SocketAddr::new(host_ip.into(), host_port);
 
-		HostBridge::new(app_pool, host_addr).tcp_to_vsock();
+		match HostBridge::new(app_pool, host_addr) {
+			Ok(bridge) => bridge.tcp_to_vsock(),
+			Err(err) => eprintln!(
+				"unable to bridge {host_addr}: {err:?}, tcp to vsock bridge will not start"
+			),
+		}
 	}
 }

@@ -477,8 +477,6 @@ async fn qos_bridge_works() {
 				"--alias",
 				user,
 				"--unsafe-skip-attestation",
-				"--unsafe-eph-path-override",
-				eph_path.to_str().unwrap(),
 			])
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())

@@ -404,8 +404,6 @@ async fn standard_boot_e2e() {
 				"--alias",
 				user,
 				"--unsafe-skip-attestation",
-				"--unsafe-eph-path-override",
-				eph_path.to_str().unwrap(),
 			])
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())

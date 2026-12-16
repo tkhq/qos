@@ -29,11 +29,20 @@ impl CoseKey {
 	/// Returns an error if the record is malformed, the public key is invalid
 	/// or unsupported, or its key ID does not match `pinned`.
 	pub fn parse(record: &[u8], pinned: &KeyId) -> Result<Self, Error> {
-		let key = Self::from_record(&cbor::decode(record)?)?;
+		let key = Self::from_cbor(record)?;
 		if key.key_id() != *pinned {
 			return Err(Error::KeyId);
 		}
 		Ok(key)
+	}
+
+	/// Parse a public key without establishing trust in its identity.
+	///
+	/// # Errors
+	///
+	/// Rejects malformed records and invalid or unsupported keys.
+	pub fn from_cbor(record: &[u8]) -> Result<Self, Error> {
+		Self::from_record(&cbor::decode(record)?)
 	}
 
 	pub(crate) fn from_record(record: &Value<'_>) -> Result<Self, Error> {

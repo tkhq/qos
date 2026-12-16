@@ -19,7 +19,7 @@ pivot app only after the manifest, pivot binary, and quorum key are present.
 flowchart TB
     subgraph Enclave["QOS enclave"]
         Reaper["reaper"]
-        Files["files<br/>/qos.ephemeral.key<br/>/qos.quorum.key"]
+        Files["files<br/>/qos.ephemeral.key<br/>/qos.ephemeral-auth.key<br/>/qos.quorum.key"]
         Pivot["pivot app"]
 
         Reaper -->|"write"| Files
@@ -28,10 +28,10 @@ flowchart TB
     end
 
     subgraph Evidence["verifier evidence"]
-        SetupEvidence["setup evidence<br/>attestation doc<br/>manifest<br/>setup pubkey<br/>PCR16"]
-        LiveEvidence["live evidence<br/>attestation doc<br/>manifest<br/>live pubkey<br/>PCR17"]
+        SetupEvidence["setup evidence<br/>attestation doc<br/>manifest<br/>setup auth ID<br/>PCR19"]
+        LiveEvidence["live evidence<br/>attestation doc<br/>manifest<br/>live keys<br/>PCR17 and PCR20"]
         AppEvidence["app evidence<br/>app payload<br/>live key sig"]
-        AppVerification["app verification<br/>app key matches<br/>PCR17 pubkey"]
+        AppVerification["app verification<br/>app key matches<br/>PCR17 public key"]
 
         LiveEvidence --> AppVerification
         AppEvidence --> AppVerification
@@ -51,21 +51,13 @@ finished provisioning key material.
 | File | Contents | App-author use |
 | --- | --- | --- |
 | `/qos.manifest` | The approved QOS manifest envelope. | Inspect the namespace, nonce, pivot configuration, quorum public key, quorum sets, and enclave PCR configuration. |
-| `/qos.ephemeral.key` | The current enclave Ephemeral Key. | Sign enclave results, create App Proofs, and decrypt data encrypted to this specific enclave. |
+| `/qos.ephemeral.key` | The live P-256 key. | Sign enclave results, create App Proofs, and decrypt data encrypted to this specific enclave. |
+| `/qos.ephemeral-auth.key` | The v3 live ML-DSA-87 seed. | Derive the live auth key committed in PCR20. |
 | `/qos.quorum.key` | The namespace Quorum Key. | Encrypt long-lived state and, when exact enclave attribution is not required, sign long-lived data. |
 
-During standard boot and key forwarding, QOS creates both a setup Ephemeral Key
-and a live Ephemeral Key. PCR16 commits the setup key and manifest hash for
-provisioning and key-forwarding. PCR17 commits the live key and manifest hash
-for app-level attestations. PCR18 commits only the manifest hash. QOS locks the full attestable PCR
-range before publishing the boot files that allow the pivot app to start.
-
-The setup key is written to `/qos.ephemeral.key` during boot and remains the
-current Ephemeral Key while QOS processes provisioning or key injection. After
-the Quorum Key is reconstructed or injected, QOS rotates `/qos.ephemeral.key` to
-the precommitted live key before starting the pivot app. That keeps
-application-level uses of the Ephemeral Key separate from setup-time key
-transport.
+QOS commits to separate setup and live keys before locking the PCRs.
+Setup keys stay in memory. After reconstruction or injection, QOS drops
+them and writes the live keys before publishing the Quorum Key.
 
 ## Quorum Key
 
@@ -81,23 +73,11 @@ instances, restarts, horizontal scaling, and application upgrades. Common uses:
 
 ## Ephemeral Key
 
-The Ephemeral Key is specific to an enclave instance. QOS uses two
-stage-specific Ephemeral Keys:
+PCR17 binds the live P-256 public key to the manifest. PCR20 binds the
+live ML-DSA-87 key ID. Setup commitments in PCR16 and PCR19 never authorize
+App Proofs.
 
-- the setup key, verified with PCR16, for provisioning and key-forwarding;
-- the live key, verified with PCR17, for app proofs and other post-provision
-  uses.
-
-The attestation document carries the selected key in `public_key` and the
-manifest hash in `user_data`. Verifiers check PCR0 through PCR3 from the
-manifest, require the release-pinned PCR range to be present, and recompute
-PCR16 or PCR17 for the attestation stage they are verifying.
-
-Most App Proof consumers only need the live/app check: verify the live
-attestation against PCR17 and require the App Proof signature key to match the
-attested live public key. PCR16 is for setup-time provisioning and key
-forwarding; it is only needed by verifiers that also want to tie an App Proof
-back to the setup/QK-delivery event.
+For App Proofs, verify the signature with the live P-256 key bound by PCR17.
 
 Use the Ephemeral Key when the output needs to be tied to a specific attested
 enclave and the code/configuration identified by its manifest. Common uses:

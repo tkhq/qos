@@ -8,6 +8,8 @@ the AWS Nitro Enclaves Root-G1 certificate.
 Choose the expected attestation kind before starting: **setup** for a boot or
 provisioning document, or **live** for a post-provision app document.
 
+This guide assumes the [v3 hybrid transport settings](boot_standard.md#manifest-v3-workloads).
+
 ## Checklist
 
 1. **Decode COSE_Sign1.** Accept an untagged four-item COSE_Sign1 array or CBOR
@@ -28,20 +30,23 @@ provisioning document, or **live** for a post-provision app document.
    COSE `Sig_structure` defined below.
 
 5. **Recompute the manifest hash.** Hash the manifest only, never its envelope:
-   V2 uses SHA-256 over [QOS canonical JSON](../src/qos_json/SPEC.md); V1/V0 use
-   SHA-256 over Borsh. Verify `user_data == manifest_hash` as raw bytes.
+   SHA-256 over [QOS canonical JSON](../src/qos_json/SPEC.md).
+   Verify `user_data == manifest_hash` as raw bytes.
 
 6. **Verify measured PCRs.** Require PCR0, PCR1, PCR2, and PCR3 to equal
    `manifest.enclave.pcr0..pcr3` byte-for-byte. Require every PCR index 0 through
    31 to be present.
 
-7. **Validate the ephemeral key.** Require `public_key` to encode
-   `encrypt_public || sign_public`: two uncompressed SEC1 P-256 points (65 bytes
-   each, 130 bytes total). Use this exact 130-byte value in the next step.
+7. **Validate the ephemeral keys.** At setup, `public_key` contains only
+   the CBOR-encoded [`EphemeralKeyId`](../src/qos_key_set/SPEC.md#2-public-keys-and-key-ids).
+   A live document prefixes that record with the 130-byte P-256 public key
+   (uncompressed encryption point followed by signing point). Require the
+   ID to match the supplied ML-DSA-87 auth key.
 
-8. **Verify the manifest commitment PCR.** Reconstruct the expected commitment
-   from `manifest_hash` and `public_key` as defined below. Verify it equals PCR16
-   for setup documents or PCR17 for live documents.
+8. **Verify key commitments.** At setup require PCR16 to be zero and check
+   the manifest hash and encoded ID record against PCR19. For live keys,
+   check the P-256 prefix against PCR17 and the ID record against PCR20,
+   each with the same manifest hash.
 
 9. **Verify the manifest-only commitment.** Reconstruct PCR18 from
    `manifest_hash` as below; this does not replace step 8's key binding.
@@ -58,9 +63,11 @@ provisioning document, or **live** for a post-provision app document.
 | Setup commitment | PCR16, domain `qos-setup-manifest-pcr-commitment-v1` |
 | Live commitment | PCR17, domain `qos-live-manifest-pcr-commitment-v1` |
 | Manifest-only commitment | PCR18, domain `qos-manifest-pcr-commitment-v1` |
+| Setup auth ID | PCR19, domain `qos-setup-auth-key-pcr-commitment-v1` |
+| Live auth ID | PCR20, domain `qos-live-auth-key-pcr-commitment-v1` |
 | Commitment PCR initial value | 48 zero bytes |
 | Commitment hex | Lowercase, no `0x` prefix |
-| Ephemeral public key | `encrypt_public || sign_public`, 65 + 65 bytes |
+| `ephemeralPublicKey` | Lowercase hex of the key or ID record from step 8 |
 | Root-G1 SHA-256 fingerprint | `641a0321a3e244efe456463195d606317ed7cdcc3c1756e09893f3c68f79bb5b` (DER certificate) |
 
 Download Root-G1 from
@@ -102,13 +109,8 @@ commitment  = SHA384(preimage)
 expectedPcr = SHA384((0x00 * 48) || commitment)
 ```
 
-Compare `expectedPcr` with PCR16 (setup) or PCR17 (live). The reference
-implementation is
-[`expected_manifest_commitment_pcr`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L178-L186);
-its encoding and output vectors are in
-[`manifest_pcr_commitment_preimage_uses_qos_json`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L691-L702)
-and
-[`manifest_commitment_pcr_test_vectors`](https://github.com/tkhq/qos/blob/1cf9b652a4616fc081948328e2b9ad57675c1395/src/qos_nsm/src/nitro/mod.rs#L716-L764).
+Compare each `expectedPcr` with its register from step 8. See the
+[commitment test vectors](../src/qos_nsm/tests/auth_commitment.rs).
 
 ### Manifest-only commitment PCR
 
@@ -126,10 +128,10 @@ PCR18 applies the same two hashes to this canonical JSON:
 - Hash the schema-specific canonical manifest, not received JSON bytes or the
   manifest envelope.
 - Do not confuse the 32-byte SHA-256 manifest hash with 48-byte SHA-384 PCRs.
-- Hash the entire 130-byte public key, not only its encryption or signing half.
+- Hash the P-256 prefix and CBOR record separately, each in its own preimage.
 - Preserve the two commitment hash layers:
   `SHA384(zeros48 || SHA384(preimage))`.
-- Do not mix setup PCR16/domain with live PCR17/domain.
+- Keep setup (PCR16 and PCR19) separate from live (PCR17 and PCR20).
 - Treat COSE signatures as raw `r || s`; many APIs expect DER instead.
 
 ## Reference
