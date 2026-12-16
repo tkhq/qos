@@ -169,8 +169,8 @@ pub enum ProtocolMsg {
 
 	/// Request an attestation document that includes references to the
 	/// manifest (in `user_data`) and current ephemeral key (`public_key`).
-	/// Setup attestations are verified against PCR16; live/app attestations
-	/// are verified against PCR17.
+	/// P-256 keys use PCR16 during setup and PCR17 when live.
+	/// ML-DSA keys use PCR19 during setup and PCR20 when live.
 	LiveAttestationDocRequest,
 	/// Response to live attestation document request.
 	LiveAttestationDocResponse {
@@ -212,8 +212,12 @@ pub enum ProtocolMsg {
 		/// attestation document.
 		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
-		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_hex::serde")]
+		/// Legacy sender signature, omitted for v3.
+		#[serde(
+			default,
+			skip_serializing_if = "Vec::is_empty",
+			with = "qos_hex::serde"
+		)]
 		signature: Vec<u8>,
 	},
 
@@ -223,8 +227,12 @@ pub enum ProtocolMsg {
 		/// request is being sent to.
 		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
-		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_hex::serde")]
+		/// Legacy sender signature, omitted for v3.
+		#[serde(
+			default,
+			skip_serializing_if = "Vec::is_empty",
+			with = "qos_hex::serde"
+		)]
 		signature: Vec<u8>,
 	},
 	/// Successful response to [`Self::InjectKeyRequest`].
@@ -274,8 +282,7 @@ pub enum ProtocolMsg {
 	/// Response to [`Self::ShareTargetRequest`].
 	ShareTargetResponse {
 		/// [`NsmResponse::Attestation`] carrying the setup attestation
-		/// document, whose `public_key` ends with the CBOR ephemeral key ids
-		/// record.
+		/// document, whose `public_key` ends with the CBOR auth key ID.
 		nsm_response: NsmResponse,
 		/// The setup ephemeral auth key that signed the target, as base64url of
 		/// a CBOR COSE key record.

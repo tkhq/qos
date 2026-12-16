@@ -67,8 +67,6 @@ async fn dev_boot_e2e() {
 			"never",
 			"--pivot-args",
 			"[--msg,vapers-only]",
-			"--unsafe-eph-path-override",
-			eph_path.to_str().unwrap(),
 		])
 		.spawn()
 		.unwrap()

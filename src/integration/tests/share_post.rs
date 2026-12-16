@@ -53,7 +53,7 @@ fn envelope(
 }
 
 fn ml_dsa_quorum_key_id() -> AnyKeyId<QuorumKeyId> {
-	AnyKeyId::MlDsa87(ml_dsa_quorum_key(QUORUM_SEED).quorum_key().id())
+	AnyKeyId::MlDsa87(ml_dsa_quorum_key(QUORUM_SEED).id())
 }
 
 /// A mock enclave behind `qos_host`, booted with a v3 manifest.

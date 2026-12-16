@@ -1,9 +1,9 @@
 //! Cross-check the key-set wire format and Nitro commitment domains.
 
-use qos_key_set::EphemeralKeyIds;
+use qos_key_set::{EphemeralKeyId, TypedKeyId};
 use qos_nsm::nitro::{
-	LiveV2, ManifestCommitmentKind, SetupV2, expected_manifest_commitment_pcr,
-	manifest_pcr_commitment,
+	LiveAuth, ManifestCommitmentKind, SetupAuth,
+	expected_manifest_commitment_pcr, manifest_pcr_commitment,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha384};
@@ -27,8 +27,7 @@ fn check_pcr_commitment<K: ManifestCommitmentKind>(
 	public_key: &[u8],
 ) {
 	assert_eq!(text(&d["domain"]), K::DOMAIN);
-	let commitment =
-		manifest_pcr_commitment::<K>(manifest_hash, public_key).unwrap();
+	let commitment = manifest_pcr_commitment::<K>(manifest_hash, public_key);
 	assert_eq!(
 		Sha384::digest(text(&d["input"]).as_bytes())[..],
 		commitment[..]
@@ -40,21 +39,13 @@ fn check_pcr_commitment<K: ManifestCommitmentKind>(
 }
 
 #[test]
-fn the_spec_pcr_commitments_reproduce_for_both_domains_after_the_p256_key() {
+fn the_spec_pcr_commitments_reproduce_for_both_auth_domains() {
 	let v = &vectors()["pcr_commitment"];
-	let key_ids = hex(&v["ephemeral_key_ids"]);
-	assert_eq!(key_ids.len(), 90);
-	assert_eq!(
-		EphemeralKeyIds::from_cbor(&key_ids).unwrap().to_cbor(),
-		key_ids
-	);
+	let key_id = hex(&v["ephemeral_key_id"]);
+	assert_eq!(SetupAuth::PCR_INDEX, 19);
+	assert_eq!(LiveAuth::PCR_INDEX, 20);
+	assert_eq!(EphemeralKeyId::from_cbor(&key_id).unwrap().to_cbor(), key_id);
 	let manifest_hash = hex(&v["manifest_hash"]);
-	let p256 = hex(&vectors()["p256_key_id"]["public_key"]);
-	assert_eq!(p256.len(), 130);
-	assert!(
-		manifest_pcr_commitment::<SetupV2>(&manifest_hash, &key_ids).is_err()
-	);
-	let public_key = [p256, key_ids].concat();
-	check_pcr_commitment::<SetupV2>(&v["setup"], &manifest_hash, &public_key);
-	check_pcr_commitment::<LiveV2>(&v["live"], &manifest_hash, &public_key);
+	check_pcr_commitment::<SetupAuth>(&v["setup"], &manifest_hash, &key_id);
+	check_pcr_commitment::<LiveAuth>(&v["live"], &manifest_hash, &key_id);
 }

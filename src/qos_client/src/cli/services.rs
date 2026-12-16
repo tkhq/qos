@@ -1763,7 +1763,9 @@ pub(crate) fn boot_standard<P: AsRef<Path>>(
 			.public_key
 			.ok_or(Error::AttestationDocMissingField)?;
 		let (p256_key, _) = kinds.split_public_key(&public_key);
-		P256Public::from_bytes(p256_key)?;
+		if kinds != EphemeralKinds::Hybrid {
+			P256Public::from_bytes(p256_key)?;
+		}
 	}
 
 	Ok(())
@@ -2852,7 +2854,9 @@ pub(crate) fn get_ephemeral_key_hex<P: AsRef<Path>>(
 		extract_attestation_doc(bytes.as_ref(), true, None, None)?;
 	let public_key =
 		attestation_doc.public_key.ok_or(Error::AttestationDocMissingField)?;
-	let (p256, _) = EphemeralKinds { auth: true }.split_public_key(&public_key);
+	let p256 = public_key
+		.get(..qos_nsm::nitro::P256_PUBLIC_LEN)
+		.ok_or(Error::AttestationDocMissingField)?;
 	P256Public::from_bytes(p256)?.to_hex_file(ephemeral_key_path)?;
 	Ok(())
 }

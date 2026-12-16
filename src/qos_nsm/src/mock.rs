@@ -96,6 +96,8 @@ impl Default for MockNsmState {
 			nitro::SETUP_MANIFEST_COMMITMENT_PCR_INDEX,
 			nitro::LIVE_MANIFEST_COMMITMENT_PCR_INDEX,
 			nitro::MANIFEST_ONLY_COMMITMENT_PCR_INDEX,
+			<nitro::SetupAuth as nitro::ManifestCommitmentKind>::PCR_INDEX,
+			<nitro::LiveAuth as nitro::ManifestCommitmentKind>::PCR_INDEX,
 		] {
 			pcrs.insert(index, nitro::MANIFEST_COMMITMENT_INITIAL_PCR.to_vec());
 		}

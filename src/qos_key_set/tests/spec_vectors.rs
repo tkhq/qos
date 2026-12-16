@@ -4,9 +4,9 @@ mod common;
 
 use common::{SEED_HEX, quorum};
 use qos_key_set::{
-	CoseKey, EphemeralKeyId, EphemeralKeys, Error, KeyId, QuorumKeyId,
+	CoseKey, EphemeralKeyId, EphemeralKeys, Error, KeyId, OperatorKeyId,
 	Signature, SignedTarget, TypedKeyId, VerifyingKey, base64url,
-	domain::{KEY_FORWARD, KEY_FORWARD_AUTH, SHARE_POST},
+	domain::{KEY_FORWARD, MANIFEST_APPROVAL, SHARE_POST},
 	legacy::P256KeyId,
 	seed::{EphemeralSeed, QuorumSeed},
 };
@@ -37,7 +37,7 @@ fn public_keys_and_ids_match_the_spec() {
 	let keys = &VECTORS["signing_keys"];
 
 	let quorum = quorum();
-	let record = quorum.quorum_key().to_cbor();
+	let record = quorum.to_cbor();
 	assert_eq!(record, hex(&keys["quorum"]["public_key_record"]));
 
 	let seed = format!("eph-seed-v1:{SEED_HEX}");
@@ -68,12 +68,17 @@ fn public_keys_and_ids_match_the_spec() {
 #[test]
 fn signature_records_match_the_spec() {
 	let v = &VECTORS["signature"];
-	assert_eq!(text(&v["context"]), KEY_FORWARD_AUTH.label());
+	assert_eq!(text(&v["context"]), MANIFEST_APPROVAL.label());
 	let msg = text(&v["message"]).as_bytes();
 	let record = hex(&v["signature_record"]);
 	let sig = Signature::from_cbor(&record).unwrap();
 	assert_eq!(sig.to_cbor(), record);
-	quorum().quorum_key().verify(KEY_FORWARD_AUTH, msg, &sig).unwrap();
+	let operator = &VECTORS["signing_keys"]["operator"];
+	let id = OperatorKeyId::from_cbor(&hex(&operator["key_id"])).unwrap();
+	VerifyingKey::from_pinned(&id, &hex(&operator["public_key_record"]))
+		.unwrap()
+		.verify(MANIFEST_APPROVAL, msg, &sig)
+		.unwrap();
 
 	for reject in VECTORS["signature_parse_rejects"].as_array().unwrap() {
 		assert!(
@@ -85,16 +90,16 @@ fn signature_records_match_the_spec() {
 }
 
 #[test]
-fn a_target_signature_does_not_verify_as_a_key_forward_auth_signature() {
+fn a_target_signature_does_not_verify_as_a_manifest_approval() {
 	let case = &VECTORS["signature_wrong_context"];
-	assert_eq!(case["context"], KEY_FORWARD_AUTH.label());
+	assert_eq!(case["context"], MANIFEST_APPROVAL.label());
 	let sig = Signature::from_cbor(&hex(&case["signature_record"])).unwrap();
 
 	let auth = auth_key();
-	let id = QuorumKeyId::try_from(*auth.id().key_id()).unwrap();
+	let id = OperatorKeyId::try_from(*auth.id().key_id()).unwrap();
 	let key = VerifyingKey::from_pinned(&id, &auth.to_cbor()).unwrap();
 	assert_eq!(
-		key.verify(KEY_FORWARD_AUTH, &hex(&case["message"]), &sig),
+		key.verify(MANIFEST_APPROVAL, &hex(&case["message"]), &sig),
 		Err(Error::Signature)
 	);
 }

@@ -1,7 +1,7 @@
 //! Quorum Key provisioning logic and types.
 use qos_key_set::{
 	Envelope, EphemeralKeys, OneTimeDecryptionKey, OperatorKeyId, QuorumKeyId,
-	QuorumKeys, Signature, SignedTarget, VerifyingKey, base64url,
+	Signature, SignedTarget, VerifyingKey, base64url,
 	domain::{SHARE_APPROVAL, SHARE_POST},
 	legacy::P256KeyId,
 	seed::QuorumSeed,
@@ -65,7 +65,6 @@ fn encoded_share_post_auth_record(
 /// [`MAX_OPEN_TARGETS`] are open at once. A target opens one envelope and
 /// expires [`TARGET_LIFETIME_MS`] after it is issued.
 pub(crate) struct ShareTargets {
-	auth: EphemeralKeys,
 	quorum_key: AnyKeyId<QuorumKeyId>,
 	threshold: usize,
 	manifest_hash: [u8; 32],
@@ -88,13 +87,9 @@ struct OpenTarget {
 
 impl ShareTargets {
 	/// The targets for the share set of `manifest`, whose hash is
-	/// `manifest_hash`, signed by the setup auth key `auth`.
+	/// `manifest_hash`.
 	#[must_use]
-	pub(crate) fn new(
-		manifest: &ManifestV3,
-		manifest_hash: [u8; 32],
-		auth: EphemeralKeys,
-	) -> Self {
+	pub(crate) fn new(manifest: &ManifestV3, manifest_hash: [u8; 32]) -> Self {
 		let slots = manifest
 			.share_set
 			.members
@@ -102,7 +97,6 @@ impl ShareTargets {
 			.map(|m| (m.clone(), Slot::Unissued))
 			.collect();
 		Self {
-			auth,
 			quorum_key: manifest.namespace.quorum_key,
 			threshold: manifest.share_set.threshold as usize,
 			manifest_hash,
@@ -143,6 +137,7 @@ impl ShareTargets {
 	/// share already opened.
 	fn issue(
 		&mut self,
+		auth: &EphemeralKeys,
 		member: &AnyKeyId<OperatorKeyId>,
 		now_ms: u64,
 	) -> Result<String, ProtocolError> {
@@ -152,8 +147,7 @@ impl ShareTargets {
 			Slot::Open(open) => return Ok(open.encoded.clone()),
 			Slot::Unissued => {}
 		}
-		let (key, signed) = self
-			.auth
+		let (key, signed) = auth
 			.new_target(SHARE_POST, &self.manifest_hash)
 			.map_err(|_| ProtocolError::KeySetCrypto)?;
 		let target = base64url::encode(&signed.to_cbor());
@@ -383,7 +377,7 @@ pub(in crate::protocol) fn provision(
 		envelope
 	})?;
 
-	let ephemeral_key = state.handles.get_ephemeral_key()?;
+	let ephemeral_key = state.setup_p256()?;
 
 	let share = ephemeral_key
 		.decrypt(encrypted_share)
@@ -420,8 +414,7 @@ fn provision_v3(
 	}
 
 	let share = state
-		.handles
-		.get_ephemeral_key()?
+		.setup_p256()?
 		.decrypt(encrypted_share)
 		.map_err(|_| ProtocolError::DecryptionFailed)?;
 	record_share_approval(
@@ -451,7 +444,7 @@ pub(in crate::protocol) fn share_target(
 	if state.share_targets.is_none() {
 		return Err(ProtocolError::NoShareTargets);
 	}
-	let (nsm_response, ..) = attestation::live_attestation_doc(state)?;
+	let (nsm_response, ..) = attestation::current_attestation_doc(state)?;
 	let now_ms = match &nsm_response {
 		NsmResponse::Attestation { document } => {
 			unsafe_attestation_doc_from_der(document)?.timestamp
@@ -464,8 +457,13 @@ pub(in crate::protocol) fn share_target(
 	};
 	let targets =
 		state.share_targets.as_mut().ok_or(ProtocolError::NoShareTargets)?;
-	let target = targets.issue(&member, now_ms)?;
-	Ok((nsm_response, encode_auth_key(targets.auth.auth_key()), target))
+	let auth = state
+		.setup_keys
+		.as_ref()
+		.and_then(|keys| keys.auth())
+		.ok_or(ProtocolError::MissingEphemeralKey)?;
+	let target = targets.issue(auth, &member, now_ms)?;
+	Ok((nsm_response, encode_auth_key(auth.auth_key()), target))
 }
 
 /// Open the share `member` posted to their target and record its approval in
@@ -524,16 +522,6 @@ fn add_share(
 	Ok(true)
 }
 
-/// The ML-DSA-87 quorum key of the seed `pair` was derived from.
-pub(super) fn quorum_keys(
-	pair: &P256Pair,
-) -> Result<QuorumKeys, ProtocolError> {
-	let hex = Zeroizing::new(qos_hex::encode(&pair.to_master_seed()[..]));
-	QuorumSeed::from_file_contents(&hex)
-		.and_then(QuorumKeys::from_seed)
-		.map_err(|_| ProtocolError::KeySetCrypto)
-}
-
 /// Whether the seed of `pair` derives `quorum_key`, compared as a key id
 /// of the same type.
 pub(super) fn derives_quorum_key(
@@ -544,7 +532,14 @@ pub(super) fn derives_quorum_key(
 		AnyKeyId::P256(id) => {
 			P256KeyId::from_public_key(&pair.public_key()) == id
 		}
-		AnyKeyId::MlDsa87(id) => quorum_keys(pair)?.quorum_key().id() == id,
+		AnyKeyId::MlDsa87(id) => {
+			let hex =
+				Zeroizing::new(qos_hex::encode(&pair.to_master_seed()[..]));
+			let key = QuorumSeed::from_file_contents(&hex)
+				.and_then(QuorumSeed::verifying_key)
+				.map_err(|_| ProtocolError::KeySetCrypto)?;
+			key.id() == id
+		}
 	})
 }
 
@@ -568,11 +563,11 @@ pub(super) fn put_quorum_key(
 	state: &mut ProtocolState,
 	pair: &P256Pair,
 ) -> Result<(), ProtocolError> {
-	// Rotate the ephemeral key so it's safe for apps to use it independently
-	// of boot-related operations, which use the pre-boot ephemeral key as
-	// an encryption target (boot standard flow encrypts quorum key shares to it.)
-	let live_ephemeral_keys = state.take_pending_live_ephemeral_keys()?;
-	state.handles.rotate_ephemeral_keys(&live_ephemeral_keys)?;
+	let live = state.take_pending_live_ephemeral_keys()?;
+	state.setup_keys = None;
+	state.share_targets = None;
+	state.key_forward_target = None;
+	state.handles.put_ephemeral_keys(&live)?;
 
 	// Write the quorum key to the file system.
 	// Note: it's important to do this _last_, because the enclave will
@@ -626,10 +621,10 @@ mod test {
 			manifest_file.display().to_string(),
 			"pivot".to_string(),
 		);
-		// 1) Create and write eph key
+		// 1) Generate independent setup and live keys
 		let eph_pair = P256Pair::generate().unwrap();
 		let live_eph_pair = P256Pair::generate().unwrap();
-		handles.put_ephemeral_key(&eph_pair).unwrap();
+
 		// 2) Create and write manifest with threshold and quorum key
 		let quorum_pair = P256Pair::generate().unwrap();
 		let threshold = 3usize;
@@ -703,6 +698,8 @@ mod test {
 		// 3) Create state with eph key and manifest
 		let mut state =
 			ProtocolState::new(Box::new(MockNsm::new()), handles, None);
+		state.setup_keys =
+			Some(super::super::boot::SetupKeys::P256(eph_pair.clone()));
 		state.set_pending_live_ephemeral_key(live_eph_pair.clone());
 		state.transition(ProtocolPhase::WaitingForQuorumShards).unwrap();
 
@@ -752,7 +749,7 @@ mod test {
 			);
 		}
 
-		let boot_eph_key = std::fs::read(&*eph_file).unwrap();
+		assert!(!Path::new(&*eph_file).exists());
 
 		// 6) For shard K, call provision, make sure returns true and writes
 		// quorum key as a ready only file
@@ -766,9 +763,9 @@ mod test {
 		// Make sure the EK is persisted
 		assert!(Path::new(&*eph_file).exists());
 
-		// Make sure the EK rotation happened, post-boot
+		// Only the precommitted live key reaches disk.
 		let new_eph_key = std::fs::read(&*eph_file).unwrap();
-		assert_ne!(new_eph_key, boot_eph_key);
+		assert!(state.setup_keys.is_none());
 		assert_eq!(new_eph_key, live_eph_pair.to_master_seed_hex().as_slice());
 
 		// The share set approvals were recorded in the manifest envelope

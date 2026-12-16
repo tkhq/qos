@@ -3,8 +3,6 @@
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 export CARGO_TARGET_DIR := $(ROOT)/target
 
-LOCAL_EPH_PATH := ./local-enclave/qos.ephemeral.key
-
 .PHONY: local-enclave
 local-enclave:
 	@# Remove the directory where we set up the local enclave file system
@@ -23,20 +21,12 @@ local-enclave:
 
 .PHONY: sample-app-dangerous-dev-boot
 local-dangerous-dev-boot:
-	@# This is a bit confusing: the mock attestation doc contains the mock eph secret
-	@# because it is hardcoded. However, when attempting to decrypt quorum shares
-	@# the enclave will look in the local file system for the key, not the
-	@# attestation doc; so we need to point to the key on the local
-	@# file system and use that for encrypting the key shares. In other words,
-	@# the local enclave will write the eph secret to LOCAL_EPH_PATH and we are
-	@# telling the client to look at that same file and use that key for encryption.
 	cargo run --bin qos_client \
 		-- \
 		dangerous-dev-boot \
 		--host-ip 127.0.0.1 \
 		--host-port 3000 \
 		--restart-policy never \
-		--unsafe-eph-path-override $(LOCAL_EPH_PATH) \
 		--pivot-path $(CARGO_TARGET_DIR)/debug/sample_app
 
 .PHONY: vm-enclave

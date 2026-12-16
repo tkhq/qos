@@ -71,7 +71,7 @@ impl<'a> KeyTable<'a> {
 #[cfg(test)]
 mod tests {
 	use qos_key_set::{
-		EphemeralKeys, Error, OperatorKeys, QuorumKeys, VerifyingKey,
+		EphemeralKeys, Error, OperatorKeys, QuorumKeyId, VerifyingKey,
 		seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 	};
 	use serde_json::{Value, json};
@@ -81,8 +81,9 @@ mod tests {
 	const SEED_HEX: &str =
 		"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
-	fn quorum() -> QuorumKeys {
-		QuorumKeys::from_seed(QuorumSeed::from_file_contents(SEED_HEX).unwrap())
+	fn quorum() -> VerifyingKey<QuorumKeyId> {
+		QuorumSeed::from_file_contents(SEED_HEX)
+			.and_then(QuorumSeed::verifying_key)
 			.unwrap()
 	}
 
@@ -116,10 +117,10 @@ mod tests {
 				.unwrap(),
 		)
 		.unwrap();
-		let quorum_id = quorum.quorum_key().id();
+		let quorum_id = quorum.id();
 		let auth_id = auth.auth_key().id();
 		let mut entries = [
-			cose_entry(quorum.quorum_key().to_cbor(), *quorum_id.key_id()),
+			cose_entry(quorum.to_cbor(), *quorum_id.key_id()),
 			cose_entry(auth.auth_key().to_cbor(), *auth_id.key_id()),
 		];
 		entries.sort_by_key(|entry| match entry {
@@ -129,10 +130,7 @@ mod tests {
 		let ids = [*quorum_id.key_id(), *auth_id.key_id()];
 		let table = KeyTable::new(&entries, &ids, &quorum_id).unwrap();
 		let key = table.key(quorum_id.key_id()).unwrap();
-		assert_eq!(
-			&VerifyingKey::from_pinned(&quorum_id, key).unwrap(),
-			quorum.quorum_key()
-		);
+		assert_eq!(VerifyingKey::from_pinned(&quorum_id, key).unwrap(), quorum);
 		assert_eq!(
 			&VerifyingKey::from_pinned(
 				&auth_id,
@@ -204,14 +202,14 @@ mod tests {
 				.unwrap()
 		);
 		let quorum = quorum();
-		let ml_dsa = quorum.quorum_key().id();
+		let ml_dsa = quorum.id();
 		assert_eq!(
-			&VerifyingKey::from_pinned(
+			VerifyingKey::from_pinned(
 				&ml_dsa,
 				table.key(ml_dsa.key_id()).unwrap()
 			)
 			.unwrap(),
-			quorum.quorum_key()
+			quorum
 		);
 		let e = &entries[0];
 		for entry in [

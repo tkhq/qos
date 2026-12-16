@@ -23,7 +23,9 @@ use qos_core::protocol::{
 		Approval, ManifestV3, QuorumMember, VersionedManifestEnvelope,
 	},
 };
-use qos_key_set::{EphemeralKeyIds, EphemeralKeys, seed::EphemeralSeed};
+use qos_key_set::{
+	EphemeralKeyId, EphemeralKeys, TypedKeyId, seed::EphemeralSeed,
+};
 use qos_nsm::{
 	mock::{MOCK_ROOT_CERT_DER, MOCK_SECONDS_SINCE_EPOCH, MockNsm},
 	nitro::unsafe_attestation_doc_from_der,
@@ -413,11 +415,10 @@ async fn operators_boot_and_post_shares(
 	boot.extend(host);
 	boot.extend(mock_trust);
 	client_ok(&boot);
-	get_ephemeral_key_hex_takes_the_p256_key(
-		tmp,
-		&host,
-		&enclave.ephemeral_file,
-		share_post_transport == ML_KEM || key_forward_transport == ML_KEM,
+	assert!(!enclave.ephemeral_file.exists());
+	assert!(
+		!qos_core::handles::ephemeral_auth_seed_path(&enclave.ephemeral_file)
+			.exists()
 	);
 
 	if share_post_transport == P256 {
@@ -432,6 +433,7 @@ async fn operators_boot_and_post_shares(
 			std::fs::read_to_string(&enclave.quorum_file).unwrap(),
 			qos_hex::encode(&QUORUM_SEED)
 		);
+		verify_live_keys(tmp, &host, &enclave.ephemeral_file);
 		share_holders_approvals_are_recorded(&enclave, &share_set);
 		return;
 	}
@@ -486,6 +488,7 @@ async fn operators_boot_and_post_shares(
 		std::fs::read_to_string(&enclave.quorum_file).unwrap(),
 		qos_hex::encode(&QUORUM_SEED)
 	);
+	verify_live_keys(tmp, &host, &enclave.ephemeral_file);
 	share_holders_approvals_are_recorded(&enclave, &share_set);
 }
 
@@ -763,15 +766,7 @@ fn operator_reviews_the_manifest(tmp: &Path, local_inputs: &[&str]) {
 	assert_eq!(std::fs::read_dir(&approvals).unwrap().count(), 1);
 }
 
-/// `get-ephemeral-key-hex` writes the P-256 key that begins the attested
-/// `public_key`, which is the pair at the ephemeral key path, followed by the
-/// id of the auth key beside it when a transport is ML-KEM-1024+P-384.
-fn get_ephemeral_key_hex_takes_the_p256_key(
-	tmp: &Path,
-	host: &[&str; 4],
-	ephemeral_file: &Path,
-	has_auth_key: bool,
-) {
+fn verify_live_keys(tmp: &Path, host: &[&str; 4], ephemeral_file: &Path) {
 	let attestation_doc = tmp.join("ephemeral_key_attestation_doc");
 	let enclave_envelope = tmp.join("ephemeral_key_manifest_envelope");
 	let mut get_doc = vec![
@@ -792,12 +787,9 @@ fn get_ephemeral_key_hex_takes_the_p256_key(
 		"--ephemeral-key-path",
 		path(&ephemeral_key),
 	]);
-	let public_key = unsafe_attestation_doc_from_der(
-		&std::fs::read(&attestation_doc).unwrap(),
-	)
-	.unwrap()
-	.public_key
-	.unwrap();
+	let document = std::fs::read(&attestation_doc).unwrap();
+	let public_key =
+		unsafe_attestation_doc_from_der(&document).unwrap().public_key.unwrap();
 	let written = P256Public::from_hex_file(&ephemeral_key).unwrap().to_bytes();
 	let pair = P256Pair::from_hex_file(ephemeral_file).unwrap();
 	assert_eq!(written, pair.public_key().to_bytes());
@@ -810,15 +802,9 @@ fn get_ephemeral_key_hex_takes_the_p256_key(
 	assert_eq!(info["ephemeralKey"], qos_hex::encode(&written));
 	let auth_key_id = public_key.strip_prefix(written.as_slice()).unwrap();
 	let auth_seed = qos_core::handles::ephemeral_auth_seed_path(ephemeral_file);
-	if has_auth_key {
-		let keys = EphemeralKeys::from_seed(
-			EphemeralSeed::from_file(&auth_seed).unwrap(),
-		)
-		.unwrap();
-		let ids = EphemeralKeyIds::from_cbor(auth_key_id).unwrap();
-		assert_eq!(ids.auth(), &keys.auth_key().id());
-	} else {
-		assert!(auth_key_id.is_empty());
-		assert!(!auth_seed.exists());
-	}
+	let app =
+		EphemeralKeys::from_seed(EphemeralSeed::from_file(auth_seed).unwrap())
+			.unwrap();
+	let id = EphemeralKeyId::from_cbor(auth_key_id).unwrap();
+	assert_eq!(id, app.auth_key().id());
 }

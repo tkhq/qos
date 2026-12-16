@@ -3,9 +3,8 @@
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use borsh::{BorshDeserialize, BorshSerialize};
 use qos_key_set::{
-	Envelope, OneTimeDecryptionKey, Signature, SignedTarget, TypedKeyId as _,
-	base64url,
-	domain::{KEY_FORWARD, KEY_FORWARD_AUTH},
+	Envelope, OneTimeDecryptionKey, SignedTarget, base64url,
+	domain::KEY_FORWARD,
 };
 use qos_nsm::{
 	nitro::{ManifestAttestationInput, attestation_doc_from_der},
@@ -19,27 +18,28 @@ use crate::protocol::{
 	services::{
 		attestation,
 		boot::{
-			AnyKeyId, AttestedTargetError, EphemeralKinds, ManifestEnvelopeV3,
+			AttestedTargetError, EphemeralKinds, ManifestEnvelopeV3,
 			ManifestV3, Transport, VersionedManifest,
 			VersionedManifestEnvelope, encode_auth_key,
 			encrypt_to_attested_target, manifest::canonical_json_hash,
 			put_manifest_and_pivot,
 		},
-		provision::{
-			TARGET_LIFETIME_MS, derives_quorum_key, put_quorum_key, quorum_keys,
-		},
+		provision::{TARGET_LIFETIME_MS, derives_quorum_key, put_quorum_key},
 	},
 };
 
-/// An encrypted quorum key along with a signature over the encrypted payload
-/// from the sender.
+/// A forwarded seed. Only legacy manifests require a sender signature.
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize)]
 pub struct EncryptedQuorumKey {
 	/// The encrypted payload: a quorum key
 	#[serde(with = "qos_hex::serde")]
 	pub encrypted_quorum_key: Vec<u8>,
-	/// Signature over the encrypted quorum key
-	#[serde(with = "qos_hex::serde")]
+	/// Legacy sender signature, omitted for v3.
+	#[serde(
+		default,
+		skip_serializing_if = "Vec::is_empty",
+		with = "qos_hex::serde"
+	)]
 	pub signature: Vec<u8>,
 }
 
@@ -50,12 +50,11 @@ pub(in crate::protocol) fn inject_key(
 	let manifest_envelope = state.handles.get_manifest_envelope()?;
 	let namespace = match &manifest_envelope {
 		VersionedManifestEnvelope::V3(envelope) => {
-			let pair = open_key_forward(
-				state,
-				envelope,
-				&encrypted_quorum_key,
-				&signature,
-			)?;
+			if !signature.is_empty() {
+				return Err(ProtocolError::InvalidMsg);
+			}
+			let pair =
+				open_key_forward(state, envelope, &encrypted_quorum_key)?;
 			return put_quorum_key(state, &pair);
 		}
 		VersionedManifestEnvelope::V2(envelope) => &envelope.manifest.namespace,
@@ -89,8 +88,7 @@ fn decrypt_p256(
 	state: &ProtocolState,
 	encrypted_quorum_key: &[u8],
 ) -> Result<SecretBytes<MASTER_SEED_LEN>, ProtocolError> {
-	let bytes =
-		state.handles.get_ephemeral_key()?.decrypt(encrypted_quorum_key)?;
+	let bytes = state.setup_p256()?.decrypt(encrypted_quorum_key)?;
 	master_seed(&bytes)
 }
 
@@ -101,50 +99,13 @@ fn master_seed(
 		.map_err(|_| ProtocolError::EncryptedQuorumKeyInvalidLen)
 }
 
-/// Verify a v3 key forward against the key table entry of
-/// `namespace.quorum_key`, open it with the key its `key_forward_transport`
-/// selects, and check that the seed derives that quorum key.
+/// Accept a v3 seed only when it derives the pinned quorum key ID.
 fn open_key_forward(
 	state: &mut ProtocolState,
 	envelope: &ManifestEnvelopeV3,
 	encrypted_quorum_key: &[u8],
-	signature: &[u8],
 ) -> Result<P256Pair, ProtocolError> {
 	let quorum_key = envelope.manifest.namespace.quorum_key;
-	let table = envelope.key_table()?;
-	match quorum_key {
-		AnyKeyId::MlDsa87(id) => {
-			let signature = Signature::from_cbor(signature).map_err(|_| {
-				ProtocolError::InvalidEncryptedQuorumKeySignature
-			})?;
-			table
-				.key(id.key_id())
-				.ok_or(qos_key_set::Error::KeyId)
-				.and_then(|key| {
-					qos_key_set::VerifyingKey::from_pinned(&id, key)
-				})
-				.and_then(|key| {
-					key.verify(
-						KEY_FORWARD_AUTH,
-						encrypted_quorum_key,
-						&signature,
-					)
-				})
-				.map_err(|_| {
-					ProtocolError::InvalidEncryptedQuorumKeySignature
-				})?;
-		}
-		AnyKeyId::P256(id) => {
-			let public = table
-				.key(id.key_id())
-				.and_then(|key| P256Public::from_bytes(key).ok())
-				.ok_or(ProtocolError::InvalidKeyTable)?;
-			public.verify(encrypted_quorum_key, signature).map_err(|_| {
-				ProtocolError::InvalidEncryptedQuorumKeySignature
-			})?;
-		}
-	}
-
 	let quorum_master_seed = match envelope.manifest.key_forward_transport {
 		Transport::P256 {} => decrypt_p256(state, encrypted_quorum_key)?,
 		Transport::MlKem1024P384 {} => {
@@ -181,10 +142,10 @@ pub(in crate::protocol) fn boot_key_forward(
 	pivot: &[u8],
 ) -> Result<BootKeyForward, ProtocolError> {
 	let manifest_envelope = manifest_envelope.into();
-	let (nsm_response, auth, manifest_hash) =
+	let (nsm_response, manifest_hash) =
 		put_manifest_and_pivot(state, &manifest_envelope, pivot)?;
-	let ephemeral_auth_key =
-		auth.as_ref().map(|keys| encode_auth_key(keys.auth_key()));
+	let auth = state.setup_keys.as_ref().and_then(|keys| keys.auth());
+	let ephemeral_auth_key = auth.map(|keys| encode_auth_key(keys.auth_key()));
 	let target = if manifest_envelope.transports().1
 		== (Transport::MlKem1024P384 {})
 		&& let Some(auth) = auth
@@ -234,7 +195,7 @@ pub(in crate::protocol) fn retry_boot_key_forward(
 		return Err(ProtocolError::KeyForwardBootMismatch);
 	}
 	let (nsm_response, ephemeral_auth_key, _) =
-		attestation::live_attestation_doc(state)?;
+		attestation::current_attestation_doc(state)?;
 	let auth_key_and_target = ephemeral_auth_key.map(|auth_key| {
 		let target = state
 			.key_forward_target
@@ -277,12 +238,8 @@ fn export_key_internal(
 ) -> Result<EncryptedQuorumKey, ProtocolError> {
 	let new_manifest_envelope = new_manifest_envelope.into();
 	let old_manifest_envelope = state.handles.get_manifest_envelope()?;
-	let v3_quorum_key = match &new_manifest_envelope {
-		VersionedManifestEnvelope::V3(envelope) => {
-			Some(envelope.manifest.namespace.quorum_key)
-		}
-		_ => None,
-	};
+	let legacy =
+		!matches!(new_manifest_envelope, VersionedManifestEnvelope::V3(_));
 	let (new_manifest_hash, kinds, key_forward) = validate_manifest(
 		new_manifest_envelope,
 		old_manifest_envelope,
@@ -296,9 +253,6 @@ fn export_key_internal(
 	let (p256_key, auth_key_id) = kinds.split_public_key(eph_key_bytes);
 
 	let quorum_key = state.handles.get_quorum_key()?;
-	// 10. Encrypt the Quorum Key to the New Node's P-256 Ephemeral Key or, for an
-	// ML-KEM-1024+P-384 key forward, to its attested one-time target, and sign
-	// the ciphertext with the Quorum Key.
 	let encrypted_quorum_key = match key_forward {
 		Transport::P256 {} => {
 			let eph_key = P256Public::from_bytes(p256_key)
@@ -337,14 +291,10 @@ fn export_key_internal(
 			.to_cbor()
 		}
 	};
-	let signature = match v3_quorum_key {
-		Some(AnyKeyId::MlDsa87(_)) => quorum_keys(&quorum_key)?
-			.sign(KEY_FORWARD_AUTH, &encrypted_quorum_key)
-			.map_err(|_| ProtocolError::KeySetCrypto)?
-			.to_cbor(),
-		Some(AnyKeyId::P256(_)) | None => {
-			quorum_key.sign(&encrypted_quorum_key)?
-		}
+	let signature = if legacy {
+		quorum_key.sign(&encrypted_quorum_key)?
+	} else {
+		Vec::new()
 	};
 
 	Ok(EncryptedQuorumKey { encrypted_quorum_key, signature })
@@ -407,7 +357,7 @@ fn validate_manifest(
 
 	// 7. Verify the setup attestation against the New Manifest: the manifest
 	// hash in `user_data`, PCR0 to PCR3, every release-pinned PCR, and the
-	// PCR16 setup commitment. K Manifest Set approvals vouch that PCR0 to PCR2
+	// setup commitments required by the transports. K Manifest Set approvals vouch that PCR0 to PCR2
 	// are a wanted QOS version.
 	let expected = ManifestAttestationInput {
 		manifest_hash: &new_manifest_hash,
@@ -767,7 +717,7 @@ mod test {
 				)
 			);
 
-			handles.get_ephemeral_key().unwrap();
+			assert!(handles.get_ephemeral_key().is_err());
 		}
 
 		#[test]
@@ -1664,7 +1614,7 @@ mod test {
 
 	mod inject_key {
 
-		use std::{fs, path::Path};
+		use std::path::Path;
 
 		use super::*;
 
@@ -1675,7 +1625,7 @@ mod test {
 
 			let ephemeral_file =
 				PathWrapper::from("inject_key_works.eph.secret");
-			eph_pair.to_hex_file(&*ephemeral_file).unwrap();
+
 			let manifest_file = PathWrapper::from("inject_key_works.manifest");
 			let quorum_file =
 				PathWrapper::from("inject_key_works.quorum.secret");
@@ -1699,6 +1649,9 @@ mod test {
 			);
 			let mut protocol_state =
 				ProtocolState::new(Box::new(MockNsm::new()), handles, None);
+			protocol_state.setup_keys = Some(
+				crate::protocol::services::boot::SetupKeys::P256(eph_pair),
+			);
 			let live_eph_pair = P256Pair::generate().unwrap();
 			protocol_state
 				.set_pending_live_ephemeral_key(live_eph_pair.clone());
@@ -1706,7 +1659,7 @@ mod test {
 				.transition(ProtocolPhase::WaitingForForwardedKey)
 				.unwrap();
 
-			let boot_eph_key = fs::read(&*ephemeral_file).unwrap();
+			assert!(!ephemeral_file.exists());
 
 			assert_eq!(
 				inject_key(
@@ -1722,9 +1675,9 @@ mod test {
 			// Make sure the EK is persisted
 			assert!(Path::new(&*ephemeral_file).exists());
 
-			// Make sure the EK still exists, and ensure rotation happened post injection
+			// Only the precommitted live key reaches disk.
 			let new_eph_key = std::fs::read(&*ephemeral_file).unwrap();
-			assert_ne!(new_eph_key, boot_eph_key);
+			assert!(protocol_state.setup_keys.is_none());
 			assert_eq!(
 				new_eph_key,
 				live_eph_pair.to_master_seed_hex().as_slice()
@@ -1738,7 +1691,7 @@ mod test {
 
 			let ephemeral_file =
 				PathWrapper::from("inject_rejects_bad_signature.eph.secret");
-			eph_pair.to_hex_file(&*ephemeral_file).unwrap();
+
 			let manifest_file =
 				PathWrapper::from("inject_rejects_bad_signature.manifest");
 			let quorum_file =
@@ -1764,6 +1717,9 @@ mod test {
 			);
 			let mut protocol_state =
 				ProtocolState::new(Box::new(MockNsm::new()), handles, None);
+			protocol_state.setup_keys = Some(
+				crate::protocol::services::boot::SetupKeys::P256(eph_pair),
+			);
 
 			assert_eq!(
 				inject_key(
@@ -1790,7 +1746,7 @@ mod test {
 			let ephemeral_file = PathWrapper::from(
 				"inject_key_rejects_wrong_quorum_key.eph.secret",
 			);
-			eph_pair.to_hex_file(&*ephemeral_file).unwrap();
+
 			let manifest_file = PathWrapper::from(
 				"inject_key_rejects_wrong_quorum_key.manifest",
 			);
@@ -1818,6 +1774,9 @@ mod test {
 			);
 			let mut protocol_state =
 				ProtocolState::new(Box::new(MockNsm::new()), handles, None);
+			protocol_state.setup_keys = Some(
+				crate::protocol::services::boot::SetupKeys::P256(eph_pair),
+			);
 
 			assert_eq!(
 				inject_key(
@@ -1844,7 +1803,7 @@ mod test {
 			let ephemeral_file = PathWrapper::from(
 				"inject_key_rejects_invalid_quorum_key.eph.secret",
 			);
-			eph_pair.to_hex_file(&*ephemeral_file).unwrap();
+
 			let manifest_file = PathWrapper::from(
 				"inject_key_rejects_invalid_quorum_key.manifest",
 			);
@@ -1873,6 +1832,9 @@ mod test {
 			);
 			let mut protocol_state =
 				ProtocolState::new(Box::new(MockNsm::new()), handles, None);
+			protocol_state.setup_keys = Some(
+				crate::protocol::services::boot::SetupKeys::P256(eph_pair),
+			);
 
 			assert_eq!(
 				inject_key(

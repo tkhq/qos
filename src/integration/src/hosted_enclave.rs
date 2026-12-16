@@ -14,12 +14,11 @@ use qos_core::{
 		ProtocolPhase,
 		msg::ProtocolMsg,
 		services::boot::{
-			AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, EphemeralKinds,
-			KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3,
-			ManifestSetV3, ManifestV3, ManifestVersionV3, NamespaceV3,
-			NitroConfig, PivotConfigV3, RestartPolicy, ShareSetMemberV3,
-			ShareSetV3, Transport, WorkloadName, WorkloadsV3,
-			encrypt_to_attested_target,
+			AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, KeyTableEntry,
+			ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
+			ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
+			RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
+			WorkloadName, WorkloadsV3, encrypt_to_attested_target,
 		},
 		services::provision::share_post_auth_record,
 	},
@@ -27,8 +26,8 @@ use qos_core::{
 };
 use qos_host::host::HostServer;
 use qos_key_set::{
-	OperatorKeyId, OperatorKeys, QuorumKeyId, QuorumKeys, SignedTarget,
-	TypedKeyId, base64url,
+	OperatorKeyId, OperatorKeys, QuorumKeyId, SignedTarget, TypedKeyId,
+	VerifyingKey, base64url,
 	domain::{MANIFEST_APPROVAL, SHARE_APPROVAL, SHARE_POST},
 	legacy::P256KeyId,
 	seed::{OperatorSeed, QuorumSeed},
@@ -70,16 +69,15 @@ pub fn operator(byte: u8) -> OperatorKeys {
 		.unwrap()
 }
 
-/// The ML-DSA-87 quorum keys derived from `seed`.
+/// The ML-DSA-87 quorum verification key derived from `seed`.
 ///
 /// # Panics
 /// Never, the seed is always well formed.
 #[must_use]
-pub fn ml_dsa_quorum_key(seed: [u8; 32]) -> QuorumKeys {
-	QuorumKeys::from_seed(
-		QuorumSeed::from_file_contents(&qos_hex::encode(&seed)).unwrap(),
-	)
-	.unwrap()
+pub fn ml_dsa_quorum_key(seed: [u8; 32]) -> VerifyingKey<QuorumKeyId> {
+	QuorumSeed::from_file_contents(&qos_hex::encode(&seed))
+		.and_then(QuorumSeed::verifying_key)
+		.unwrap()
 }
 
 /// The id of the P-256 quorum key derived from `seed`.
@@ -175,9 +173,9 @@ pub fn approve(
 		.collect();
 	key_table.push(match manifest.namespace.quorum_key {
 		AnyKeyId::MlDsa87(id) => {
-			let keys = ml_dsa_quorum_key(quorum_seed);
-			assert_eq!(keys.quorum_key().id(), id);
-			KeyTableEntry::from(keys.quorum_key())
+			let key = ml_dsa_quorum_key(quorum_seed);
+			assert_eq!(key.id(), id);
+			KeyTableEntry::from(&key)
 		}
 		AnyKeyId::P256(id) => {
 			let pair = qos_p256::P256Pair::from_master_seed(&Zeroizing::new(
@@ -326,7 +324,9 @@ impl HostedEnclave {
 				.unwrap();
 		let public_key = document.public_key.unwrap();
 		let envelope = encrypt_to_attested_target(
-			EphemeralKinds { auth: true }.split_public_key(&public_key).1,
+			public_key
+				.get(qos_nsm::nitro::P256_PUBLIC_LEN..)
+				.unwrap_or(&public_key),
 			&document.user_data.unwrap(),
 			&base64url::decode(&ephemeral_auth_key).unwrap(),
 			&target,

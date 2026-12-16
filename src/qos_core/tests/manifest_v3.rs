@@ -13,7 +13,7 @@ use qos_core::protocol::{
 	},
 };
 use qos_key_set::{
-	OperatorKeys, QuorumKeys, TypedKeyId, base64url,
+	OperatorKeys, QuorumKeyId, TypedKeyId, VerifyingKey, base64url,
 	domain::MANIFEST_APPROVAL,
 	legacy::P256KeyId,
 	seed::{OperatorSeed, QuorumSeed},
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 struct Fixture {
 	operators: Vec<OperatorKeys>,
-	quorum: QuorumKeys,
+	quorum: VerifyingKey<QuorumKeyId>,
 	p256_member: qos_p256::P256Public,
 	p256_id: P256KeyId,
 }
@@ -37,10 +37,9 @@ fn fixture() -> Fixture {
 			.unwrap()
 		})
 		.collect();
-	let quorum = QuorumKeys::from_seed(
-		QuorumSeed::from_file_contents(&qos_hex::encode(&[9; 32])).unwrap(),
-	)
-	.unwrap();
+	let quorum = QuorumSeed::from_file_contents(&qos_hex::encode(&[9; 32]))
+		.and_then(QuorumSeed::verifying_key)
+		.unwrap();
 	let p256_member = qos_p256::P256Pair::generate().unwrap().public_key();
 	let p256_id = P256KeyId::from_public_key(&p256_member);
 	Fixture { operators, quorum, p256_member, p256_id }
@@ -55,7 +54,7 @@ impl Fixture {
 			namespace: NamespaceV3 {
 				name: "pq".into(),
 				nonce: 1,
-				quorum_key: AnyKeyId::MlDsa87(self.quorum.quorum_key().id()),
+				quorum_key: AnyKeyId::MlDsa87(self.quorum.id()),
 			},
 			workloads: WorkloadsV3::single_pivot(
 				WorkloadName::pivot(),
@@ -117,7 +116,7 @@ impl Fixture {
 			.iter()
 			.map(|&i| KeyTableEntry::from(self.operators[i].auth_key()))
 			.collect();
-		keys.push(KeyTableEntry::from(self.quorum.quorum_key()));
+		keys.push(KeyTableEntry::from(&self.quorum));
 		keys.sort_by_key(|entry| entry.id().digest_text());
 		keys
 	}
@@ -352,7 +351,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 				"nonce": 1,
 				"quorumKeyId": {
 					"type": "mlDsa87KeyId",
-					"id": f.quorum.quorum_key().id().key_id().digest_text(),
+					"id": f.quorum.id().key_id().digest_text(),
 				},
 			},
 			"manifestSet": {

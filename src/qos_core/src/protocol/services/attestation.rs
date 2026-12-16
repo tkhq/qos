@@ -9,25 +9,32 @@ use qos_nsm::{
 use crate::protocol::{
 	ProtocolError, ProtocolState,
 	services::boot::{
-		EphemeralKinds, VersionedManifestEnvelope, encode_auth_key,
-		ephemeral_commitment,
+		VersionedManifestEnvelope, encode_auth_key, ephemeral_commitment,
 	},
 };
 
-pub(in crate::protocol) fn live_attestation_doc(
+pub(in crate::protocol) fn current_attestation_doc(
 	state: &mut ProtocolState,
 ) -> Result<
 	(NsmResponse, Option<String>, VersionedManifestEnvelope),
 	ProtocolError,
 > {
 	let manifest_envelope = state.handles.get_manifest_envelope()?;
-	let kinds = EphemeralKinds::of(&manifest_envelope);
-	let p256 = state.handles.get_ephemeral_key()?.public_key();
-	let auth_keys =
-		kinds.auth.then(|| state.handles.get_ephemeral_keys()).transpose()?;
-	let auth = auth_keys.as_ref().map(qos_key_set::EphemeralKeys::auth_key);
-	let ephemeral_public_key = ephemeral_commitment(&p256, auth);
-	let ephemeral_auth_key = auth.map(encode_auth_key);
+	let (ephemeral_public_key, ephemeral_auth_key) =
+		if let Some(setup) = &state.setup_keys {
+			(
+				setup.commitment(),
+				setup.auth().map(|keys| encode_auth_key(keys.auth_key())),
+			)
+		} else {
+			let p256 = state.handles.get_ephemeral_key()?.public_key();
+			let keys =
+				matches!(manifest_envelope, VersionedManifestEnvelope::V3(_))
+					.then(|| state.handles.get_ephemeral_keys())
+					.transpose()?;
+			let auth = keys.as_ref().map(qos_key_set::EphemeralKeys::auth_key);
+			(ephemeral_commitment(Some(&p256), auth), auth.map(encode_auth_key))
+		};
 
 	let nsm_response = get_post_boot_attestation_doc(
 		&*state.attestor,
@@ -51,14 +58,13 @@ pub(super) fn get_post_boot_attestation_doc(
 	attestor.nsm_process_request(request)
 }
 
-pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank<
-	S: ManifestCommitmentKind,
-	L: ManifestCommitmentKind,
->(
+pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 	attestor: &dyn NsmProvider,
 	manifest_hash: &[u8],
 	setup_ephemeral_public_key: &[u8],
 	live_ephemeral_public_key: &[u8],
+	setup_auth_id: Option<&[u8]>,
+	live_auth_id: Option<&[u8]>,
 ) -> Result<(), ProtocolError> {
 	let (max_pcrs, locked_pcrs, digest) = describe_nsm(attestor)?;
 	if digest != NsmDigest::SHA384 {
@@ -73,24 +79,52 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank<
 		)));
 	}
 
-	let expected_setup_pcr = {
-		let commitment = nitro::manifest_pcr_commitment::<S>(
+	let expected_setup_pcr = if setup_ephemeral_public_key.is_empty() {
+		Ok(nitro::MANIFEST_COMMITMENT_INITIAL_PCR)
+	} else {
+		let commitment = nitro::manifest_pcr_commitment::<nitro::Setup>(
 			manifest_hash,
 			setup_ephemeral_public_key,
-		)?;
+		);
 
 		extend_commitment_pcr(attestor, max_pcrs, &locked_pcrs, &commitment)
 	}?;
 
 	let expected_live_pcr = {
-		let commitment = nitro::manifest_pcr_commitment::<L>(
+		let commitment = nitro::manifest_pcr_commitment::<nitro::Live>(
 			manifest_hash,
 			live_ephemeral_public_key,
-		)?;
+		);
 
 		extend_commitment_pcr(attestor, max_pcrs, &locked_pcrs, &commitment)
 	}?;
 
+	let setup_auth = setup_auth_id
+		.map(|id| {
+			extend_commitment_pcr(
+				attestor,
+				max_pcrs,
+				&locked_pcrs,
+				&nitro::manifest_pcr_commitment::<nitro::SetupAuth>(
+					manifest_hash,
+					id,
+				),
+			)
+		})
+		.transpose()?;
+	let live_auth = live_auth_id
+		.map(|id| {
+			extend_commitment_pcr(
+				attestor,
+				max_pcrs,
+				&locked_pcrs,
+				&nitro::manifest_pcr_commitment::<nitro::LiveAuth>(
+					manifest_hash,
+					id,
+				),
+			)
+		})
+		.transpose()?;
 	let manifest_only_commitment =
 		nitro::manifest_only_pcr_commitment(manifest_hash);
 	let expected_manifest_only_pcr = extend_commitment_pcr(
@@ -115,8 +149,17 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank<
 	}
 	require_all_pcrs_locked(max_pcrs, &post_lock_locked_pcrs)?;
 
-	verify_locked_commitment_pcr::<S>(attestor, &expected_setup_pcr)?;
-	verify_locked_commitment_pcr::<L>(attestor, &expected_live_pcr)?;
+	verify_locked_commitment_pcr::<nitro::Setup>(
+		attestor,
+		&expected_setup_pcr,
+	)?;
+	verify_locked_commitment_pcr::<nitro::Live>(attestor, &expected_live_pcr)?;
+	if let Some(setup) = setup_auth {
+		verify_locked_commitment_pcr::<nitro::SetupAuth>(attestor, &setup)?;
+	}
+	if let Some(live) = live_auth {
+		verify_locked_commitment_pcr::<nitro::LiveAuth>(attestor, &live)?;
+	}
 	verify_locked_commitment_pcr::<nitro::ManifestOnly>(
 		attestor,
 		&expected_manifest_only_pcr,
@@ -276,11 +319,13 @@ mod tests {
 		let setup_ephemeral_public_key = [2u8; 65];
 		let live_ephemeral_public_key = [3u8; 65];
 
-		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
+		lock_manifest_commitment_pcr_bank(
 			&attestor,
 			&manifest_hash,
 			&setup_ephemeral_public_key,
 			&live_ephemeral_public_key,
+			None,
+			None,
 		)
 		.unwrap();
 
@@ -328,20 +373,24 @@ mod tests {
 		let manifest_hash = [1u8; 32];
 
 		let first = MockNsm::new();
-		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
+		lock_manifest_commitment_pcr_bank(
 			&first,
 			&manifest_hash,
 			&[2u8; 65],
 			&[3u8; 65],
+			None,
+			None,
 		)
 		.unwrap();
 
 		let second = MockNsm::new();
-		lock_manifest_commitment_pcr_bank::<nitro::Setup, nitro::Live>(
+		lock_manifest_commitment_pcr_bank(
 			&second,
 			&manifest_hash,
 			&[4u8; 65],
 			&[5u8; 65],
+			None,
+			None,
 		)
 		.unwrap();
 

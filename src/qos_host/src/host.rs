@@ -27,9 +27,8 @@ use qos_core::{
 	client::{ClientError, SocketClient},
 	io::SocketAddress,
 	protocol::{
-		ProtocolError, ProtocolPhase,
-		msg::ProtocolMsg,
-		services::boot::{EphemeralKinds, VersionedManifestEnvelope},
+		ProtocolError, ProtocolPhase, msg::ProtocolMsg,
+		services::boot::VersionedManifestEnvelope,
 	},
 };
 use qos_nsm::types::NsmResponse;
@@ -284,7 +283,7 @@ async fn get_eph_key_from_attestation_doc(
 	let attestation_doc =
 		qos_nsm::nitro::unsafe_attestation_doc_from_der(&document).ok()?;
 	let public_key = attestation_doc.public_key?;
-	let (p256, _) = EphemeralKinds { auth: true }.split_public_key(&public_key);
+	let p256 = public_key.get(..qos_nsm::nitro::P256_PUBLIC_LEN)?;
 	Some(qos_hex::encode(p256))
 }
 

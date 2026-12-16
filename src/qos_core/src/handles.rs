@@ -11,7 +11,7 @@ use qos_p256::P256Pair;
 
 use crate::protocol::{
 	ProtocolError,
-	services::boot::{EphemeralBootKeys, VersionedManifestEnvelope},
+	services::boot::{LiveKeys, VersionedManifestEnvelope},
 };
 
 /// Handle for accessing the quorum key.
@@ -125,45 +125,13 @@ impl Handles {
 		)
 	}
 
-	/// Rotate the ephemeral key to a new key pair. This happens post-boot, to protect key material encrypted to it.
-	/// QOS apps can then use this new ephemeral key without worrying about implications for boot flows.
-	///
-	/// # Errors
-	///
-	/// Errors if the Ephemeral key isn't present already, or if the delete fails, or if the new write fails.
-	pub fn rotate_ephemeral_key(
-		&self,
-		new_pair: &P256Pair,
-	) -> Result<(), ProtocolError> {
-		let path = Path::new(&self.ephemeral.ephemeral_key_path);
-		if !path.exists() {
-			Err(ProtocolError::CannotRotateNonExistentEphemeralKey)?;
-		}
-
-		Self::replace_read_only(path, &new_pair.to_master_seed_hex())
-	}
-
-	fn replace_read_only<P: AsRef<Path>>(
-		path: P,
-		buf: &[u8],
-	) -> Result<(), ProtocolError> {
-		fs::remove_file(&path).map_err(|e| {
-			ProtocolError::CannotDeleteEphemeralKey(e.to_string())
-		})?;
-		Self::write_as_read_only(
-			path,
-			buf,
-			ProtocolError::FailedToPutEphemeralKey,
-		)
-	}
-
 	fn ephemeral_seed_path(&self) -> PathBuf {
 		ephemeral_auth_seed_path(Path::new(&self.ephemeral.ephemeral_key_path))
 	}
 
 	pub(crate) fn put_ephemeral_keys(
 		&self,
-		keys: &EphemeralBootKeys,
+		keys: &LiveKeys,
 	) -> Result<(), ProtocolError> {
 		self.put_ephemeral_key(&keys.p256)?;
 		if let Some((seed_file, _)) = &keys.auth {
@@ -171,21 +139,6 @@ impl Handles {
 				self.ephemeral_seed_path(),
 				seed_file.as_bytes(),
 				ProtocolError::FailedToPutEphemeralKey,
-			)?;
-		}
-		Ok(())
-	}
-
-	/// Replace the ephemeral keys a boot made with the live keys.
-	pub(crate) fn rotate_ephemeral_keys(
-		&self,
-		keys: &EphemeralBootKeys,
-	) -> Result<(), ProtocolError> {
-		self.rotate_ephemeral_key(&keys.p256)?;
-		if let Some((seed_file, _)) = &keys.auth {
-			Self::replace_read_only(
-				self.ephemeral_seed_path(),
-				seed_file.as_bytes(),
 			)?;
 		}
 		Ok(())

@@ -26,9 +26,8 @@ use qos_core::protocol::{
 	},
 };
 use qos_key_set::{
-	EphemeralKeys, QuorumKeyId, base64url,
-	domain::{EncryptionDomain, KEY_FORWARD, SHARE_POST},
-	seed::EphemeralSeed,
+	EphemeralKeyId, EphemeralKeys, QuorumKeyId, TypedKeyId, base64url,
+	domain::KEY_FORWARD, seed::EphemeralSeed,
 };
 use qos_nsm::{
 	mock::{MockClock, MockNsm},
@@ -44,27 +43,9 @@ fn other_auth_key() -> EphemeralKeys {
 		.unwrap()
 }
 
-fn export_to_signed_target(
-	old_enclave: &Enclave,
-	new_enclave: &Enclave,
-	envelope: &VersionedManifestEnvelope,
-	signer: fn(&Enclave) -> EphemeralKeys,
-	domain: EncryptionDomain,
-	binding: &[u8; 32],
-) -> ProtocolMsg {
-	let mut forward = new_enclave.boot_key_forward(envelope);
-	// The boot writes the auth seed that `Enclave::auth_key` reads.
-	let (_, target) = signer(new_enclave).new_target(domain, binding).unwrap();
-	forward.target = Some(base64url::encode(&target.to_cbor()));
-	old_enclave.export(envelope, forward)
-}
-
 fn quorum_key_ids() -> [(&'static str, AnyKeyId<QuorumKeyId>); 2] {
 	[
-		(
-			"ml-dsa-87",
-			AnyKeyId::MlDsa87(ml_dsa_quorum_key(QUORUM_SEED).quorum_key().id()),
-		),
+		("ml-dsa-87", AnyKeyId::MlDsa87(ml_dsa_quorum_key(QUORUM_SEED).id())),
 		("p256", p256_quorum_key_id(QUORUM_SEED)),
 	]
 }
@@ -176,21 +157,12 @@ impl Enclave {
 		else {
 			panic!("unexpected boot key forward response");
 		};
+		assert!(!self.ephemeral_file.exists());
+		assert!(
+			!qos_core::handles::ephemeral_auth_seed_path(&self.ephemeral_file)
+				.exists()
+		);
 		Forward { document, auth_key: ephemeral_auth_key, target }
-	}
-
-	/// The setup auth key the boot wrote, to sign targets the node never
-	/// issued.
-	fn auth_key(&self) -> EphemeralKeys {
-		EphemeralKeys::from_seed(
-			EphemeralSeed::from_file(
-				qos_core::handles::ephemeral_auth_seed_path(
-					&self.ephemeral_file,
-				),
-			)
-			.unwrap(),
-		)
-		.unwrap()
 	}
 
 	fn export(
@@ -215,6 +187,8 @@ impl Enclave {
 	}
 
 	fn inject(&self, exported: ProtocolMsg) -> ProtocolMsg {
+		let wire = exported.to_json_wire().unwrap();
+		assert!(!std::str::from_utf8(&wire).unwrap().contains("signature"));
 		let ProtocolMsg::ExportKeyResponse { encrypted_quorum_key, signature } =
 			exported
 		else {
@@ -365,7 +339,7 @@ async fn a_retried_boot_key_forward_returns_no_target_once_it_expires() {
 async fn key_forward_rejects_invalid_targets_and_envelopes() {
 	type Case =
 		fn(&Enclave, &Enclave, &VersionedManifestEnvelope) -> ProtocolMsg;
-	let cases: [(&str, Case, ProtocolError); 7] = [
+	let cases: [(&str, Case, ProtocolError); 5] = [
 		(
 			"wrong-attested-id",
 			|old_enclave, new_enclave, envelope| {
@@ -379,44 +353,14 @@ async fn key_forward_rejects_invalid_targets_and_envelopes() {
 		(
 			"bad-target-signature",
 			|old_enclave, new_enclave, envelope| {
-				export_to_signed_target(
-					old_enclave,
-					new_enclave,
-					envelope,
-					|_| other_auth_key(),
-					KEY_FORWARD,
-					&envelope.manifest_hash(),
-				)
+				let mut forward = new_enclave.boot_key_forward(envelope);
+				let (_, target) = other_auth_key()
+					.new_target(KEY_FORWARD, &envelope.manifest_hash())
+					.unwrap();
+				forward.target = Some(base64url::encode(&target.to_cbor()));
+				old_enclave.export(envelope, forward)
 			},
 			ProtocolError::InvalidKeyForwardTargetSignature,
-		),
-		(
-			"wrong-context",
-			|old_enclave, new_enclave, envelope| {
-				export_to_signed_target(
-					old_enclave,
-					new_enclave,
-					envelope,
-					Enclave::auth_key,
-					SHARE_POST,
-					&envelope.manifest_hash(),
-				)
-			},
-			ProtocolError::KeyForwardTargetMismatch,
-		),
-		(
-			"wrong-manifest-hash",
-			|old_enclave, new_enclave, envelope| {
-				export_to_signed_target(
-					old_enclave,
-					new_enclave,
-					envelope,
-					Enclave::auth_key,
-					KEY_FORWARD,
-					&[0; 32],
-				)
-			},
-			ProtocolError::KeyForwardTargetMismatch,
 		),
 		(
 			"mismatched-transport",
@@ -450,7 +394,7 @@ async fn key_forward_rejects_invalid_targets_and_envelopes() {
 					signature,
 				})
 			},
-			ProtocolError::InvalidEncryptedQuorumKeySignature,
+			ProtocolError::DecryptionFailed,
 		),
 		(
 			"reused-target",
@@ -495,71 +439,63 @@ async fn key_forward_rejects_invalid_targets_and_envelopes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_p256_quorum_key_forward_is_verified_before_the_quorum_key_is_written()
- {
-	type Tamper = fn(&mut Vec<u8>, &mut Vec<u8>);
-	let cases: [(&str, Tamper, ProtocolError); 2] = [
-		(
-			"tampered-envelope",
-			|encrypted_quorum_key, _| {
-				let last = encrypted_quorum_key.len() - 3;
-				encrypted_quorum_key[last] ^= 1;
-			},
-			ProtocolError::InvalidEncryptedQuorumKeySignature,
-		),
-		(
-			"other-p256-key",
-			|encrypted_quorum_key, signature| {
-				let other = qos_p256::P256Pair::generate().unwrap();
-				*signature = other.sign(encrypted_quorum_key).unwrap();
-			},
-			ProtocolError::InvalidEncryptedQuorumKeySignature,
-		),
-	];
-
-	let quorum_key = p256_quorum_key_id(QUORUM_SEED);
-	for ((name, tamper, error), (transport_name, transport)) in
-		cases.into_iter().flat_map(|case| {
-			[
-				("ml-kem", Transport::MlKem1024P384 {}),
-				("p256", Transport::P256 {}),
-			]
-			.map(|transport| (case.clone(), transport))
-		}) {
-		let name = format!("{name}-{transport_name}");
-		let old_enclave = Enclave::provisioned(
-			&format!("p256-verify-original-{name}"),
+async fn new_enclave_refuses_a_seed_that_does_not_derive_the_pinned_key() {
+	for (name, quorum_key) in quorum_key_ids() {
+		let new_enclave = Enclave::start(&format!("wrong-seed-{name}")).await;
+		let manifest = envelope(
 			quorum_key,
-			transport,
+			1,
+			Transport::MlKem1024P384 {},
+			Transport::MlKem1024P384 {},
+		);
+		let forward = new_enclave.boot_key_forward(&manifest);
+		let target = qos_key_set::SignedTarget::from_cbor(
+			&base64url::decode(&forward.target.unwrap()).unwrap(),
 		)
-		.await;
-		let envelope =
-			envelope(quorum_key, 1, Transport::MlKem1024P384 {}, transport);
-		let new_enclave = Enclave::start(&format!("p256-verify-{name}")).await;
-		let forward = new_enclave.boot_key_forward(&envelope);
-		let ProtocolMsg::ExportKeyResponse {
-			mut encrypted_quorum_key,
-			mut signature,
-		} = old_enclave.export(&envelope, forward)
-		else {
-			panic!("unexpected export key response");
-		};
-		tamper(&mut encrypted_quorum_key, &mut signature);
+		.unwrap();
+		let doc =
+			qos_nsm::nitro::unsafe_attestation_doc_from_der(&forward.document)
+				.unwrap();
+		let auth_id =
+			EphemeralKeyId::from_cbor(&doc.public_key.unwrap()).unwrap();
+		let key = qos_key_set::VerifyingKey::from_pinned(
+			&auth_id,
+			&base64url::decode(&forward.auth_key).unwrap(),
+		)
+		.unwrap();
+		let target = target
+			.verify(&key, KEY_FORWARD, &manifest.manifest_hash())
+			.unwrap();
+		let encrypted_quorum_key = target.encrypt(&[42; 32]).unwrap().to_cbor();
+		let response = new_enclave.send(&ProtocolMsg::InjectKeyRequest {
+			encrypted_quorum_key,
+			signature: vec![],
+		});
 		assert_eq!(
-			new_enclave.inject(ProtocolMsg::ExportKeyResponse {
-				encrypted_quorum_key,
-				signature,
-			}),
-			ProtocolMsg::ProtocolErrorResponse(error),
-			"{name}"
+			response,
+			ProtocolMsg::ProtocolErrorResponse(ProtocolError::WrongQuorumKey)
 		);
-		assert!(!new_enclave.quorum_file.exists(), "{name}");
-		assert_eq!(
-			new_enclave.phase(),
-			ProtocolPhase::UnrecoverableError,
-			"{name}"
-		);
+		assert!(!new_enclave.quorum_file.exists());
+		assert_eq!(new_enclave.phase(), ProtocolPhase::UnrecoverableError);
 	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn v3_p256_forward_delivers_the_pinned_seed_without_a_signature() {
+	let id = p256_quorum_key_id(QUORUM_SEED);
+	let old = Enclave::provisioned("p256-old", id, Transport::P256 {}).await;
+	let new = Enclave::start("p256-new").await;
+	let manifest =
+		envelope(id, 1, Transport::MlKem1024P384 {}, Transport::P256 {});
+	let forward = new.boot_key_forward(&manifest);
+	assert_eq!(
+		new.inject(old.export(&manifest, forward)),
+		ProtocolMsg::InjectKeyResponse
+	);
+	assert_eq!(
+		std::fs::read_to_string(&new.quorum_file).unwrap(),
+		qos_hex::encode(&QUORUM_SEED)
+	);
 }
 
 /// Answer one request on a local port with `response`, as a host would, and

@@ -6,13 +6,13 @@ mod common;
 use common::{SEED_HEX, quorum};
 use qos_key_set::Error::SeedFile;
 use qos_key_set::{
-	Envelope, EphemeralKeyId, EphemeralKeyIds, EphemeralKeys, Error, KeyId,
+	Envelope, EphemeralKeyId, EphemeralKeys, Error, KeyId,
 	OneTimeDecryptionKey, OneTimeTargetKeyId, OperatorKeyId, OperatorKeys,
-	QuorumKeyId, QuorumKeys, Signature, SignedTarget, TypedKeyId,
-	VerifiedTarget, VerifyingKey, base64url,
+	QuorumKeyId, Signature, SignedTarget, TypedKeyId, VerifiedTarget,
+	VerifyingKey, base64url,
 	domain::{
-		EncryptionDomain, KEY_FORWARD, KEY_FORWARD_AUTH, MANIFEST_APPROVAL,
-		SHARE_APPROVAL, SHARE_POST,
+		EncryptionDomain, KEY_FORWARD, MANIFEST_APPROVAL, SHARE_APPROVAL,
+		SHARE_POST,
 	},
 	legacy,
 	seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
@@ -55,15 +55,15 @@ fn flip(bytes: &[u8], i: usize) -> Vec<u8> {
 
 #[test]
 fn signatures_verify_only_for_their_key_domain_and_message() {
-	let quorum = quorum();
-	let sig = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap();
-	let hedged = quorum.sign(KEY_FORWARD_AUTH, b"message").unwrap();
+	let signer = operator(1);
+	let sig = signer.sign(MANIFEST_APPROVAL, b"message").unwrap();
+	let hedged = signer.sign(MANIFEST_APPROVAL, b"message").unwrap();
 	assert_ne!(hedged, sig);
 
-	let key = quorum.quorum_key();
-	key.verify(KEY_FORWARD_AUTH, b"message", &hedged).unwrap();
+	let key = signer.auth_key();
+	key.verify(MANIFEST_APPROVAL, b"message", &hedged).unwrap();
 	assert_eq!(
-		key.verify(KEY_FORWARD_AUTH, b"other", &sig),
+		key.verify(MANIFEST_APPROVAL, b"other", &sig),
 		Err(Error::Signature)
 	);
 
@@ -75,11 +75,10 @@ fn signatures_verify_only_for_their_key_domain_and_message() {
 	assert_eq!(&record[15..47], key.id().key_id().digest());
 	for (field, at) in [("kid", 15), ("signature", record.len() - 1)] {
 		let changed = Signature::from_cbor(&flip(&record, at)).unwrap();
-		let result = key.verify(KEY_FORWARD_AUTH, b"message", &changed);
+		let result = key.verify(MANIFEST_APPROVAL, b"message", &changed);
 		assert_eq!(result, Err(Error::Signature), "{field}");
 	}
 
-	let signer = operator(1);
 	let other = operator(2);
 
 	for (domain, wrong) in [
@@ -169,7 +168,7 @@ fn pinned_keys_load_only_against_their_own_id() {
 		*op.auth_key()
 	);
 
-	let other = quorum().quorum_key().to_cbor();
+	let other = quorum().to_cbor();
 	let quorum_id = QuorumKeyId::try_from(*id.key_id()).unwrap();
 	assert_eq!(
 		VerifyingKey::from_pinned(&quorum_id, &other),
@@ -183,7 +182,7 @@ fn pinned_keys_load_only_against_their_own_id() {
 
 #[test]
 fn key_ids_accept_only_suites_allowed_for_the_role() {
-	let signing = *quorum().quorum_key().id().key_id();
+	let signing = *quorum().id().key_id();
 	let target_id = *verified_target(SHARE_POST).1.id().key_id();
 	let legacy = *p256_id().key_id();
 
@@ -238,74 +237,21 @@ fn p256_id() -> legacy::P256KeyId {
 }
 
 #[test]
-fn ephemeral_key_ids_require_the_legacy_id_then_the_auth_id() {
+fn ephemeral_key_id_round_trips_and_rejects_other_suites() {
 	let auth = ephemeral(SEED_HEX).auth_key().id();
-	let legacy = p256_id();
-	let ids = EphemeralKeyIds::new(legacy, auth);
-	let parsed = EphemeralKeyIds::from_cbor(&ids.to_cbor()).unwrap();
-
-	assert_eq!(parsed, ids);
-	assert_eq!(parsed.p256(), &legacy);
-	assert_eq!(parsed.auth(), &auth);
-
-	let p256 = legacy.to_cbor();
-	let auth = auth.to_cbor();
-	let list = |items: &[&[u8]]| {
-		let len = u8::try_from(items.len()).unwrap();
-		let mut out = vec![0xa2, 0, 10, 1, 0x80 + len];
-		out.extend(items.concat());
-		out
-	};
-
-	assert_eq!(list(&[&p256, &auth]), ids.to_cbor());
-	for bad in [
-		list(&[]),
-		list(&[&p256]),
-		list(&[&auth]),
-		list(&[&auth, &p256]),
-		list(&[&p256, &auth, &auth]),
-	] {
-		assert_eq!(EphemeralKeyIds::from_cbor(&bad), Err(Error::KeyId));
+	assert_eq!(EphemeralKeyId::from_cbor(&auth.to_cbor()), Ok(auth));
+	let target = verified_target(SHARE_POST).1.id();
+	for other in [p256_id().to_cbor(), target.to_cbor()] {
+		assert_eq!(EphemeralKeyId::from_cbor(&other), Err(Error::KeyId));
 	}
 }
 
 #[test]
-fn new_enclave_verifies_the_forwarded_seed_with_only_the_pinned_quorum_key() {
+fn new_enclave_decrypts_the_forwarded_seed() {
 	let (new_enclave_decryption_key, new_enclave_target) =
 		verified_target(KEY_FORWARD);
 	let encrypted_quorum_seed =
 		new_enclave_target.encrypt(b"quorum seed").unwrap().to_cbor();
-
-	let old_enclave_quorum_keys = quorum();
-	let signature = old_enclave_quorum_keys
-		.sign(KEY_FORWARD_AUTH, &encrypted_quorum_seed)
-		.unwrap()
-		.to_cbor();
-	let pinned_quorum_id = QuorumKeyId::from_cbor(
-		&old_enclave_quorum_keys.quorum_key().id().to_cbor(),
-	)
-	.unwrap();
-	let quorum_key_record = old_enclave_quorum_keys.quorum_key().to_cbor();
-	drop(old_enclave_quorum_keys);
-
-	let quorum_verifying_key =
-		VerifyingKey::from_pinned(&pinned_quorum_id, &quorum_key_record)
-			.unwrap();
-	let signature = Signature::from_cbor(&signature).unwrap();
-	quorum_verifying_key
-		.verify(KEY_FORWARD_AUTH, &encrypted_quorum_seed, &signature)
-		.unwrap();
-
-	let other_encrypted_seed =
-		new_enclave_target.encrypt(b"quorum seed").unwrap().to_cbor();
-	assert_eq!(
-		quorum_verifying_key.verify(
-			KEY_FORWARD_AUTH,
-			&other_encrypted_seed,
-			&signature
-		),
-		Err(Error::Signature)
-	);
 
 	let encrypted_quorum_seed =
 		Envelope::from_cbor(&encrypted_quorum_seed).unwrap();
@@ -322,7 +268,7 @@ fn seed_files_load_only_as_their_own_kind() {
 	fs::create_dir(&dir).unwrap();
 	let path = dir.join("seed");
 
-	let quorum_id = quorum().quorum_key().id();
+	let quorum_id = quorum().id();
 	let eph_id = ephemeral(SEED_HEX).auth_key().id();
 	let op_seed = format!("op-seed-v1:{SEED_HEX}");
 	let op = OperatorSeed::from_file_contents(&op_seed).unwrap();
@@ -336,13 +282,13 @@ fn seed_files_load_only_as_their_own_kind() {
 		fs::write(&path, format!("{prefix}{SEED_HEX}\n")).unwrap();
 
 		let quorum =
-			QuorumSeed::from_file(&path).and_then(QuorumKeys::from_seed);
+			QuorumSeed::from_file(&path).and_then(QuorumSeed::verifying_key);
 		let eph =
 			EphemeralSeed::from_file(&path).and_then(EphemeralKeys::from_seed);
 		let op =
 			OperatorSeed::from_file(&path).and_then(OperatorKeys::from_seed);
 
-		assert_eq!(quorum.map(|k| k.quorum_key().id()), expected_quorum);
+		assert_eq!(quorum.map(|k| k.id()), expected_quorum);
 		assert_eq!(eph.map(|k| k.auth_key().id()), expected_eph);
 		assert_eq!(op.map(|k| k.auth_key().id()), expected_op);
 	}

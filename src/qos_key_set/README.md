@@ -5,16 +5,16 @@ for QOS. Each key type exposes the operations allowed for its role.
 
 ## Sign and verify
 
-Load a role-specific seed with `from_file` or `from_file_contents`, then
-pass it to the corresponding key type's `from_seed` constructor.
+Load a role-specific seed with `from_file` or `from_file_contents`.
+For operator and ephemeral keys, pass the seed to `from_seed`.
 
-- `QuorumKeys` signs key-forward envelopes with `KEY_FORWARD_AUTH`.
+- `QuorumSeed::verifying_key()` derives the public key used to check a forwarded seed.
 - `OperatorKeys` signs approvals with `MANIFEST_APPROVAL` or `SHARE_APPROVAL`.
   Enable the `client` feature to sign as an operator.
 - `EphemeralKeys` signs one-time encryption targets for the current boot.
 
 Load the public key with `VerifyingKey::from_pinned(&id, &record)` using a
-trusted `QuorumKeyId` or `OperatorKeyId`. Call `VerifyingKey::verify` with the
+trusted `OperatorKeyId`. Call `VerifyingKey::verify` with the
 expected domain, message and signature. For legacy P-256 quorum keys, use
 `legacy::quorum_key_p256`.
 
@@ -27,11 +27,9 @@ expected domain, message and signature. For legacy P-256 quorum keys, use
    using the key ID from a verified attestation. It calls `SignedTarget::verify`
    with that key and the domain and binding it expects.
 3. The sender calls `VerifiedTarget::encrypt` to produce an `Envelope`.
-4. For share posting, send the envelope. For key forwarding, also send a
-   quorum signature over the encoded envelope. The receiver verifies it with
-   the pinned quorum key and `KEY_FORWARD_AUTH` before decrypting.
-5. The receiver calls `OneTimeDecryptionKey::decrypt`. Each attempt consumes
-   the key, even if decryption fails.
+4. The receiver calls `OneTimeDecryptionKey::decrypt`. Each attempt consumes
+   the key, even if decryption fails. Check a forwarded seed against the
+   pinned quorum key ID before installing it.
 
 ## QOS object registry
 

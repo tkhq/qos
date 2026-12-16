@@ -3,7 +3,7 @@ use super::{
 	error::ProtocolError,
 	msg::ProtocolMsg,
 	services::{
-		boot::EphemeralBootKeys,
+		boot::{LiveKeys, SetupKeys},
 		key::KeyForwardTarget,
 		provision::{SecretBuilder, ShareTargets},
 	},
@@ -217,9 +217,10 @@ pub(crate) struct ProtocolState {
 	pub provisioner: SecretBuilder,
 	pub attestor: Box<dyn NsmProvider>,
 	pub handles: Handles,
+	pub(crate) setup_keys: Option<SetupKeys>,
 	pub share_targets: Option<ShareTargets>,
 	pub key_forward_target: Option<KeyForwardTarget>,
-	pending_live_ephemeral_keys: Option<EphemeralBootKeys>,
+	pending_live_ephemeral_keys: Option<LiveKeys>,
 	/// Whether a manifest may ask for a client bridge: the enclave has egress
 	/// support and its control socket is VSOCK.
 	pub client_bridges: bool,
@@ -246,6 +247,7 @@ impl ProtocolState {
 		Self {
 			attestor,
 			provisioner,
+			setup_keys: None,
 			share_targets: None,
 			key_forward_target: None,
 			pending_live_ephemeral_keys: None,
@@ -271,10 +273,16 @@ impl ProtocolState {
 		Ok(())
 	}
 
-	pub(crate) fn set_pending_live_ephemeral_keys(
-		&mut self,
-		keys: EphemeralBootKeys,
-	) {
+	pub(crate) fn setup_p256(
+		&self,
+	) -> Result<&qos_p256::P256Pair, ProtocolError> {
+		self.setup_keys
+			.as_ref()
+			.and_then(SetupKeys::p256)
+			.ok_or(ProtocolError::MissingEphemeralKey)
+	}
+
+	pub(crate) fn set_pending_live_ephemeral_keys(&mut self, keys: LiveKeys) {
 		self.pending_live_ephemeral_keys = Some(keys);
 	}
 
@@ -283,7 +291,7 @@ impl ProtocolState {
 		&mut self,
 		key: qos_p256::P256Pair,
 	) {
-		self.set_pending_live_ephemeral_keys(EphemeralBootKeys {
+		self.set_pending_live_ephemeral_keys(LiveKeys {
 			p256: key,
 			auth: None,
 		});
@@ -291,7 +299,7 @@ impl ProtocolState {
 
 	pub(crate) fn take_pending_live_ephemeral_keys(
 		&mut self,
-	) -> Result<EphemeralBootKeys, ProtocolError> {
+	) -> Result<LiveKeys, ProtocolError> {
 		self.pending_live_ephemeral_keys
 			.take()
 			.ok_or(ProtocolError::MissingLiveEphemeralKey)
@@ -436,6 +444,8 @@ impl ProtocolState {
 			ProtocolPhase::UnrecoverableError
 				| ProtocolPhase::QuorumKeyProvisioned
 		) {
+			self.setup_keys = None;
+			self.pending_live_ephemeral_keys = None;
 			self.share_targets = None;
 			self.key_forward_target = None;
 		}
@@ -624,7 +634,7 @@ mod handlers {
 		state: &mut ProtocolState,
 	) -> ProtocolRouteResponse {
 		if let ProtocolMsg::LiveAttestationDocRequest = req {
-			let result = attestation::live_attestation_doc(state)
+			let result = attestation::current_attestation_doc(state)
 				.map(|(nsm_response, ephemeral_auth_key, manifest_envelope)| {
 					let manifest_envelope = Some(Box::new(manifest_envelope));
 					match ephemeral_auth_key {
