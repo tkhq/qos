@@ -100,8 +100,9 @@ pub enum KeyTableEntry {
 			deserialize_with = "key_id_node::deserialize"
 		)]
 		id: KeyId,
-		/// The `qos_p256` public key bytes.
-		#[serde(with = "base64url")]
+		/// The `qos_p256` public key bytes, in hex like the legacy
+		/// `namespace.quorumKey`.
+		#[serde(with = "qos_hex::serde")]
 		key: Vec<u8>,
 	},
 }

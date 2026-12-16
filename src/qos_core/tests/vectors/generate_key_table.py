@@ -15,7 +15,8 @@ def cj(value):
 
 def table_entry(kind, node, key_id, key):
     digest = key_id.split(":", 1)[1]
-    return {"id": {"id": digest, "type": node}, "key": b64u(key), "type": kind}
+    encoded = key.hex() if kind == "p256LegacyKey" else b64u(key)
+    return {"id": {"id": digest, "type": node}, "key": encoded, "type": kind}
 
 
 vectors = json.loads((Path(__file__).resolve().parents[3] / "qos_key_set/vectors.json").read_text())
@@ -51,8 +52,7 @@ def changed(old, **members):
 def reject(reason, t, reject_ids=ids, quorum=p256_text):
     return {"reason": reason, "table": t if isinstance(t, str) else cj(t), "ids": reject_ids, "quorum_key_id": quorum}
 
-b64_padded = base64.urlsafe_b64encode(p256_pub).decode()
-assert b64_padded.endswith("=")
+assert base64.urlsafe_b64encode(quorum_record).decode().endswith("=")
 dup_member = table.replace('"type":"coseKey"}', '"type":"coseKey","type":"coseKey"}', 1)
 assert dup_member != table
 kem_entry = table_entry("coseKey", "mlKem1024P384KeyId", kem_text, kem_record)
@@ -64,13 +64,14 @@ key_table_rejects = [
     reject("duplicate entry", sorted(entries + [e_quorum], key=lambda e: e["id"]["id"].encode())),
     reject("id node with an extra member", changed(e_quorum, id=dict(e_quorum["id"], x=1))),
     reject("bare string id", changed(e_quorum, id=e_quorum["id"]["id"])),
-    reject("key with base64url padding", changed(e_p256, key=b64_padded)),
+    reject("key with base64url padding", changed(e_quorum, key=base64.urlsafe_b64encode(quorum_record).decode())),
+    reject("p256LegacyKey key in base64url instead of hex", changed(e_p256, key=b64u(p256_pub))),
     reject("key is not a strict key record (trailing byte)", changed(e_quorum, key=b64u(quorum_record + b"\x00"))),
     reject("coseKey entry with a p256KeyId", replaced(e_p256, p256_as_cose)),
     reject("coseKey entry with an mlKem1024P384KeyId", sorted(entries + [kem_entry], key=lambda e: e["id"]["id"].encode()),
            ids + [kem_text]),
     reject("p256LegacyKey entry for an id that is not the quorum key id", entries, quorum=quorum_text),
-    reject("p256LegacyKey key not 130 bytes", changed(e_p256, key=b64u(p256_pub[:-1]))),
+    reject("p256LegacyKey key not 130 bytes", changed(e_p256, key=p256_pub[:-1].hex())),
     reject("id node differs from the id computed from the key",
            [e if e not in (e_quorum, e_ephemeral) else dict(e, key=(e_ephemeral if e is e_quorum else e_quorum)["key"]) for e in entries]),
     reject("entry that no manifest id refers to", entries, [p256_text, quorum_text]),
