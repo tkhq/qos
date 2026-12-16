@@ -161,6 +161,19 @@ impl QuorumSeed {
 		Holder::new(self.as_bytes(), Label::QuorumMlDsa87)
 			.map(|holder| holder.public)
 	}
+
+	/// Check that the seed derives the quorum key with the `expected` ID,
+	/// such as a forwarded seed against the ID pinned in the manifest.
+	///
+	/// # Errors
+	///
+	/// Returns [`Error::KeyId`] if the seed derives a different key, or an
+	/// error if key derivation fails.
+	pub fn check_id(&self, expected: &QuorumKeyId) -> Result<(), Error> {
+		let holder: Holder<QuorumKeyId> =
+			Holder::new(self.as_bytes(), Label::QuorumMlDsa87)?;
+		if holder.public.id() == *expected { Ok(()) } else { Err(Error::KeyId) }
+	}
 }
 
 /// The per-boot ephemeral auth key.

@@ -142,15 +142,15 @@
   "ephemeral_key_id": "a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4",
   "setup": {
    "domain": "qos-setup-auth-key-pcr-commitment-v1",
-   "input": "{\"domain\":\"qos-setup-auth-key-pcr-commitment-v1\",\"ephemeralPublicKey\":\"a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4\",\"manifestHash\":\"078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883\"}",
-   "commitment": "6b589e709ddf2324c944c94a7097d180b96149642bc81b8d0d26bda2051b02fb533204c5142c6f27c51fa24b1a892629",
-   "pcr": "f6df1ecddf1d62e27fb987f0f74b2a2828e845d663bfa27079cf8226e77d8ff8ffbdfb1ee08a58a9cc4e188567cfa029"
+   "input": "{\"domain\":\"qos-setup-auth-key-pcr-commitment-v1\",\"ephemeralKeyId\":\"a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4\",\"manifestHash\":\"078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883\"}",
+   "commitment": "fcfb3cbb5019a8f53412181695a983f451017d6d575edb772f5c9b7b652b1d2b327d8572168a1cddb0830b3a4e288407",
+   "pcr": "4a1c0228cba5631737a01a5738f6c5fd7f2e15aab609d06e3bf2e9bfaea5dcbaecb82b71cbaf77b395d87902b585c104"
   },
   "live": {
    "domain": "qos-live-auth-key-pcr-commitment-v1",
-   "input": "{\"domain\":\"qos-live-auth-key-pcr-commitment-v1\",\"ephemeralPublicKey\":\"a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4\",\"manifestHash\":\"078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883\"}",
-   "commitment": "692089c51c8c4cbe549aed84aeff113f2301f0e366dcbb2b71cf484d899595406704c7c408afe2d2cc70942eb7978b4a",
-   "pcr": "374bae1fc9c11ae5f222107f4c8c4a7a4db63466be58d83b50a8f2f01d6507d175d42122393f6830cac94b12726b467d"
+   "input": "{\"domain\":\"qos-live-auth-key-pcr-commitment-v1\",\"ephemeralKeyId\":\"a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4\",\"manifestHash\":\"078ca20d9ba0c9976065dcd1f90289694cb15c89a60db34b4f4f8f39fed06883\"}",
+   "commitment": "800e42b5d4909177c451f2360b7b9f439e2e8b3a34090eb9b138c903918abafffe8087429123de9bd68b1a18abe0390c",
+   "pcr": "47a6815c922b6ea543474cafe16240de887f523fdbaaa8e65a6f52f26f34b5641d9f6606855ffd9fa0c56a35083c0055"
   }
  },
  "seed_files": [

@@ -11,6 +11,7 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
+use qos_key_set::{EphemeralKeyId, TypedKeyId};
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -107,6 +108,18 @@ impl ManifestCommitmentKind for Live {
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
 }
 
+/// A commitment kind that binds the manifest hash to an attested public key.
+pub trait PublicKeyCommitmentKind: ManifestCommitmentKind {}
+
+impl PublicKeyCommitmentKind for Setup {}
+impl PublicKeyCommitmentKind for Live {}
+
+/// A commitment kind that binds the manifest hash to an ephemeral auth key ID.
+pub trait AuthCommitmentKind: ManifestCommitmentKind {}
+
+impl AuthCommitmentKind for SetupAuth {}
+impl AuthCommitmentKind for LiveAuth {}
+
 /// Setup ephemeral auth key ID bound to the manifest hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupAuth;
@@ -165,7 +178,7 @@ struct ManifestPcrCommitmentPreimage<'a> {
 	ephemeral_public_key: &'a [u8],
 }
 
-fn manifest_pcr_commitment_preimage<K: ManifestCommitmentKind>(
+fn manifest_pcr_commitment_preimage<K: PublicKeyCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> Vec<u8> {
@@ -200,19 +213,55 @@ impl<K> Deref for PcrCommitment<K> {
 	}
 }
 
+fn pcr_commitment<K>(preimage: &[u8]) -> PcrCommitment<K> {
+	PcrCommitment { hash: Sha384::digest(preimage).into(), marker: PhantomData }
+}
+
 /// Compute the domain-separated manifest PCR commitment input.
 #[must_use]
-pub fn manifest_pcr_commitment<K: ManifestCommitmentKind>(
+pub fn manifest_pcr_commitment<K: PublicKeyCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> PcrCommitment<K> {
-	let preimage = manifest_pcr_commitment_preimage::<K>(
+	pcr_commitment(&manifest_pcr_commitment_preimage::<K>(
 		manifest_hash,
 		ephemeral_public_key,
-	);
-	let mut hasher = Sha384::new();
-	hasher.update(preimage);
-	PcrCommitment { hash: hasher.finalize().into(), marker: PhantomData }
+	))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthPcrCommitmentPreimage<'a> {
+	domain: &'static str,
+	#[serde(with = "qos_hex::serde")]
+	manifest_hash: &'a [u8],
+	#[serde(with = "qos_hex::serde")]
+	ephemeral_key_id: &'a [u8],
+}
+
+fn auth_pcr_commitment_preimage<K: AuthCommitmentKind>(
+	manifest_hash: &[u8],
+	ephemeral_key_id: &EphemeralKeyId,
+) -> Vec<u8> {
+	qos_json::to_vec(&AuthPcrCommitmentPreimage {
+		domain: K::DOMAIN,
+		manifest_hash,
+		ephemeral_key_id: &ephemeral_key_id.to_cbor(),
+	})
+	.expect("auth PCR commitment preimage only contains strings")
+}
+
+/// Compute the domain-separated commitment of the manifest hash to the
+/// CBOR-encoded ephemeral auth key ID.
+#[must_use]
+pub fn auth_pcr_commitment<K: AuthCommitmentKind>(
+	manifest_hash: &[u8],
+	ephemeral_key_id: &EphemeralKeyId,
+) -> PcrCommitment<K> {
+	pcr_commitment(&auth_pcr_commitment_preimage::<K>(
+		manifest_hash,
+		ephemeral_key_id,
+	))
 }
 
 #[derive(serde::Serialize)]
@@ -236,10 +285,7 @@ fn manifest_only_pcr_commitment_preimage(manifest_hash: &[u8]) -> Vec<u8> {
 pub fn manifest_only_pcr_commitment(
 	manifest_hash: &[u8],
 ) -> PcrCommitment<ManifestOnly> {
-	let preimage = manifest_only_pcr_commitment_preimage(manifest_hash);
-	let mut hasher = Sha384::new();
-	hasher.update(preimage);
-	PcrCommitment { hash: hasher.finalize().into(), marker: PhantomData }
+	pcr_commitment(&manifest_only_pcr_commitment_preimage(manifest_hash))
 }
 
 /// Compute the SHA384 PCR extension value.
@@ -271,12 +317,26 @@ pub fn pcr_extend_sha384(
 ///
 /// Returns [`AttestError::InvalidPcr`] if the pinned initial PCR value is
 /// malformed.
-pub fn expected_manifest_commitment_pcr<K: ManifestCommitmentKind>(
+pub fn expected_manifest_commitment_pcr<K: PublicKeyCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> Result<[u8; PCR_SHA384_LEN], AttestError> {
 	let commitment =
 		manifest_pcr_commitment::<K>(manifest_hash, ephemeral_public_key);
+	pcr_extend_sha384(&MANIFEST_COMMITMENT_INITIAL_PCR, &commitment)
+}
+
+/// Compute the expected auth key commitment PCR value.
+///
+/// # Errors
+///
+/// Returns [`AttestError::InvalidPcr`] if the pinned initial PCR value is
+/// malformed.
+pub fn expected_auth_commitment_pcr<K: AuthCommitmentKind>(
+	manifest_hash: &[u8],
+	ephemeral_key_id: &EphemeralKeyId,
+) -> Result<[u8; PCR_SHA384_LEN], AttestError> {
+	let commitment = auth_pcr_commitment::<K>(manifest_hash, ephemeral_key_id);
 	pcr_extend_sha384(&MANIFEST_COMMITMENT_INITIAL_PCR, &commitment)
 }
 
@@ -296,7 +356,9 @@ pub fn expected_manifest_only_commitment_pcr(
 /// # Errors
 ///
 /// Returns [`AttestError`] if validation fails.
-pub fn verify_attestation_doc_manifest_commitment<K: ManifestCommitmentKind>(
+pub fn verify_attestation_doc_manifest_commitment<
+	K: PublicKeyCommitmentKind,
+>(
 	attestation_doc: &AttestationDoc,
 	manifest_hash: &[u8],
 ) -> Result<(), AttestError> {
@@ -371,7 +433,7 @@ fn verify_attestation_doc_pcr(
 /// # Errors
 ///
 /// Returns [`AttestError`] if validation fails.
-pub fn verify_attestation_doc_against_manifest<K: ManifestCommitmentKind>(
+pub fn verify_attestation_doc_against_manifest<K: PublicKeyCommitmentKind>(
 	attestation_doc: &AttestationDoc,
 	expected: ManifestAttestationInput<'_>,
 ) -> Result<(), AttestError> {
@@ -739,7 +801,7 @@ mod test {
 	// Public domain work: Pride and Prejudice by Jane Austen, taken from https://www.gutenberg.org/files/1342/1342.txt
 	const TEXT: &[u8] = b"It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.";
 
-	fn manifest_commitment_attestation_doc<K: ManifestCommitmentKind>(
+	fn manifest_commitment_attestation_doc<K: PublicKeyCommitmentKind>(
 		manifest_hash: &[u8],
 		public_key: &[u8],
 	) -> AttestationDoc {
@@ -849,6 +911,21 @@ mod test {
 		assert_eq!(
 			String::from_utf8(preimage).unwrap(),
 			r#"{"domain":"qos-setup-manifest-pcr-commitment-v1","ephemeralPublicKey":"0304","manifestHash":"0102"}"#
+		);
+	}
+
+	#[test]
+	fn auth_pcr_commitment_preimage_names_the_key_id() {
+		let id =
+			qos_key_set::EphemeralKeys::generate().unwrap().auth_key().id();
+		let preimage = auth_pcr_commitment_preimage::<SetupAuth>(&[1, 2], &id);
+
+		assert_eq!(
+			String::from_utf8(preimage).unwrap(),
+			format!(
+				r#"{{"domain":"qos-setup-auth-key-pcr-commitment-v1","ephemeralKeyId":"{}","manifestHash":"0102"}}"#,
+				qos_hex::encode(&id.to_cbor())
+			)
 		);
 	}
 

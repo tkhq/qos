@@ -176,7 +176,7 @@ def p256_point(label: bytes) -> bytes:
 
 def pcr_vector(domain, binding, ephemeral_key_id):
     data = canonical_json(
-        {"domain": domain, "ephemeralPublicKey": ephemeral_key_id.hex(), "manifestHash": binding.hex()}
+        {"domain": domain, "ephemeralKeyId": ephemeral_key_id.hex(), "manifestHash": binding.hex()}
     )
     commitment = hashlib.sha384(data.encode()).digest()
     return {

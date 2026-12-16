@@ -247,18 +247,26 @@ fn ephemeral_key_id_round_trips_and_rejects_other_suites() {
 }
 
 #[test]
-fn new_enclave_decrypts_the_forwarded_seed() {
-	let (new_enclave_decryption_key, new_enclave_target) =
-		verified_target(KEY_FORWARD);
-	let encrypted_quorum_seed =
-		new_enclave_target.encrypt(b"quorum seed").unwrap().to_cbor();
+fn new_enclave_accepts_only_a_forwarded_seed_for_the_pinned_quorum_key() {
+	let pinned = quorum().id();
+	for (seed_hex, expected) in
+		[(SEED_HEX.to_owned(), Ok(())), ("01".repeat(32), Err(Error::KeyId))]
+	{
+		let (new_enclave_decryption_key, new_enclave_target) =
+			verified_target(KEY_FORWARD);
+		let encrypted_quorum_seed =
+			new_enclave_target.encrypt(seed_hex.as_bytes()).unwrap().to_cbor();
 
-	let encrypted_quorum_seed =
-		Envelope::from_cbor(&encrypted_quorum_seed).unwrap();
-	assert_eq!(
-		*new_enclave_decryption_key.decrypt(&encrypted_quorum_seed).unwrap(),
-		b"quorum seed"
-	);
+		let encrypted_quorum_seed =
+			Envelope::from_cbor(&encrypted_quorum_seed).unwrap();
+		let plaintext =
+			new_enclave_decryption_key.decrypt(&encrypted_quorum_seed).unwrap();
+		let seed = QuorumSeed::from_file_contents(
+			std::str::from_utf8(&plaintext).unwrap(),
+		)
+		.unwrap();
+		assert_eq!(seed.check_id(&pinned), expected);
+	}
 }
 
 #[test]

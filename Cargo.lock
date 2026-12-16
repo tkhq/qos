@@ -2831,6 +2831,7 @@ dependencies = [
  "p384 0.14.0",
  "qos_hex 0.17.0",
  "qos_json",
+ "qos_key_set",
  "serde",
  "serde_bytes",
  "sha2 0.11.3",

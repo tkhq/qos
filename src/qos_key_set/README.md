@@ -8,7 +8,7 @@ for QOS. Each key type exposes the operations allowed for its role.
 Load a role-specific seed with `from_file` or `from_file_contents`.
 For operator and ephemeral keys, pass the seed to `from_seed`.
 
-- `QuorumSeed::verifying_key()` derives the public key used to check a forwarded seed.
+- `QuorumSeed::check_id()` checks a forwarded seed against the pinned quorum key ID.
 - `OperatorKeys` signs approvals with `MANIFEST_APPROVAL` or `SHARE_APPROVAL`.
   Enable the `client` feature to sign as an operator.
 - `EphemeralKeys` signs one-time encryption targets for the current boot.
@@ -29,8 +29,8 @@ expected domain, message and signature. For legacy P-256 quorum keys, use
 3. The sender calls `VerifiedTarget::encrypt` to produce an `Envelope`.
    Each attempt consumes the verified target, even if encryption fails.
 4. The receiver calls `OneTimeDecryptionKey::decrypt`. Each attempt consumes
-   the key, even if decryption fails. Check a forwarded seed against the
-   pinned quorum key ID before installing it.
+   the key, even if decryption fails. Check a forwarded seed with
+   `QuorumSeed::check_id` and the pinned quorum key ID before installing it.
 
 ## QOS object registry
 
