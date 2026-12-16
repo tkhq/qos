@@ -27,6 +27,7 @@ expected domain, message and signature. For legacy P-256 quorum keys, use
    using the key ID from a verified attestation. It calls `SignedTarget::verify`
    with that key and the domain and binding it expects.
 3. The sender calls `VerifiedTarget::encrypt` to produce an `Envelope`.
+   Each attempt consumes the verified target, even if encryption fails.
 4. The receiver calls `OneTimeDecryptionKey::decrypt`. Each attempt consumes
    the key, even if decryption fails. Check a forwarded seed against the
    pinned quorum key ID before installing it.

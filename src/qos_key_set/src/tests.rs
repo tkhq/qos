@@ -111,6 +111,8 @@ fn qos_envelope_matches_the_spec() {
 	let target = &v["one_time_target_key"];
 	let seed = hex(&target["seed"]);
 	let kid = OneTimeTargetKeyId::from_cbor(&hex(&target["key_id"])).unwrap();
+	let public_key = DecapsulationKey::from_bytes(&seed).unwrap().public_key();
+	assert_eq!(public_key.to_cbor(), hex(&target["public_key_record"]));
 
 	let e = &v["envelope"];
 	assert_eq!(e["context"], SHARE_POST.label());

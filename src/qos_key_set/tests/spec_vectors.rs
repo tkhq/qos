@@ -132,10 +132,6 @@ fn the_spec_signed_target_verifies_only_for_its_domain_and_binding() {
 	let verify = |domain, binding| signed.verify(&auth, domain, binding);
 
 	let key = verify(SHARE_POST, &binding).unwrap();
-	assert_eq!(
-		key.to_cbor(),
-		hex(&v["one_time_target_key"]["public_key_record"])
-	);
 	assert_eq!(key.id().to_cbor(), hex(&v["one_time_target_key"]["key_id"]));
 
 	assert_eq!(text(&t["rejected_context"]), KEY_FORWARD.label());

@@ -104,20 +104,14 @@ impl VerifiedTarget {
 		self.kid
 	}
 
-	/// The key record in deterministic CBOR.
-	#[must_use]
-	pub fn to_cbor(&self) -> Vec<u8> {
-		self.key.to_cbor()
-	}
-
 	/// Encrypt for the verified domain, authenticating the target's binding
-	/// and the signer's key ID.
+	/// and the signer's key ID. Each attempt consumes this verified target.
 	///
 	/// # Errors
 	///
 	/// Returns an error if the plaintext exceeds the suite's size limit or
 	/// encryption fails.
-	pub fn encrypt(&self, plaintext: &[u8]) -> Result<Envelope, Error> {
+	pub fn encrypt(self, plaintext: &[u8]) -> Result<Envelope, Error> {
 		let info = hpke_info(&self.kid, self.domain);
 		let (enc, ciphertext) =
 			hpke::seal(&self.key, &info, &self.aad, plaintext)?;
