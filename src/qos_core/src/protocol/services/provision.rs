@@ -3,7 +3,7 @@ use zeroize::Zeroizing;
 
 use crate::protocol::{
 	ProtocolError, ProtocolState,
-	services::boot::{Approval, VersionedManifestEnvelope},
+	services::boot::{Approval, Manifest, VersionedManifestEnvelope},
 };
 
 type Secret = Zeroizing<Vec<u8>>;
@@ -61,8 +61,7 @@ pub(in crate::protocol) fn provision(
 	approval: Approval,
 	state: &mut ProtocolState,
 ) -> Result<bool, ProtocolError> {
-	let manifest_envelope = state.handles.get_manifest_envelope()?;
-	let manifest = manifest_envelope.manifest();
+	let manifest = state.handles.get_manifest_envelope()?.manifest();
 	let manifest_hash = manifest.manifest_hash();
 
 	// Check that the approval is valid
@@ -152,7 +151,7 @@ mod test {
 			services::{
 				boot::{
 					Approval, Manifest, ManifestEnvelope, ManifestSet,
-					Namespace, NitroConfig, PatchSet, PivotConfig,
+					ManifestV1, Namespace, NitroConfig, PatchSet, PivotConfig,
 					QuorumMember, RestartPolicy, ShareSet,
 				},
 				provision::provision,
@@ -202,7 +201,7 @@ mod test {
 			})
 			.collect();
 
-		let manifest = Manifest {
+		let manifest = ManifestV1 {
 			namespace: Namespace {
 				nonce: 420,
 				name: "vape-space".to_string(),
@@ -510,14 +509,13 @@ mod test {
 				.map(|shard| eph_pair.public_key().encrypt(shard).unwrap())
 				.collect();
 
-		let manifest =
-			state.handles.get_manifest_envelope().unwrap().manifest();
+		let manifest = state.handles.get_manifest_envelope().unwrap();
 		let mut approval = approvals.remove(0);
 		let pair = P256Pair::generate().unwrap();
 
 		// Change the member so that are not recognized as part of the set
 		approval.member.pub_key = pair.public_key().to_bytes();
-		approval.signature = pair.sign(&manifest.qos_hash()).unwrap();
+		approval.signature = pair.sign(&manifest.manifest_hash()).unwrap();
 
 		let share = encrypted_shares.remove(0);
 		assert_eq!(

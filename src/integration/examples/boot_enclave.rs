@@ -13,7 +13,10 @@ use integration::{LOCAL_HOST, PCR3_PRE_IMAGE_PATH, QOS_DIST_DIR};
 use qos_core::protocol::{
 	ProtocolPhase,
 	services::{
-		boot::{Approval, ManifestSet, Namespace, ShareSet, VersionedManifest},
+		boot::{
+			Approval, Manifest, ManifestSet, Namespace, ShareSet,
+			VersionedManifest,
+		},
 		genesis::{GenesisMemberOutput, GenesisOutput},
 	},
 };

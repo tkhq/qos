@@ -14,7 +14,7 @@ use qos_core::protocol::{
 	ProtocolPhase, QosHash,
 	services::{
 		boot::{
-			Approval, Manifest, ManifestSet, Namespace, PivotConfig,
+			Approval, ManifestSet, ManifestV1, Namespace, PivotConfig,
 			RestartPolicy, ShareSet,
 		},
 		genesis::{GenesisMemberOutput, GenesisOutput},
@@ -106,7 +106,7 @@ async fn standard_boot_e2e() {
 	);
 
 	// Check the manifest written to file
-	let manifest: Manifest =
+	let manifest: ManifestV1 =
 		serde_json::from_slice(&fs::read(&cli_manifest_path).unwrap()).unwrap();
 
 	let genesis_output = {

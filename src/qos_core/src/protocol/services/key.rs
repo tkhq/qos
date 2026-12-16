@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::protocol::{
 	ProtocolError, ProtocolState, QosHash,
-	services::boot::{VersionedManifestEnvelope, put_manifest_and_pivot},
+	services::boot::{
+		Manifest, VersionedManifestEnvelope, put_manifest_and_pivot,
+	},
 };
 
 /// An encrypted quorum key along with a signature over the encrypted payload
@@ -27,8 +29,7 @@ pub(in crate::protocol) fn inject_key(
 	state: &mut ProtocolState,
 	EncryptedQuorumKey { encrypted_quorum_key, signature }: EncryptedQuorumKey,
 ) -> Result<(), ProtocolError> {
-	let manifest_envelope = state.handles.get_manifest_envelope()?;
-	let manifest = manifest_envelope.manifest();
+	let manifest = state.handles.get_manifest_envelope()?;
 
 	// 1. Verify the signature over the `encrypted_quorum_key` against the
 	// Quorum Key specified in the New Manifest.
@@ -84,10 +85,9 @@ pub(in crate::protocol) fn boot_key_forward(
 
 pub(in crate::protocol) fn export_key(
 	state: &mut ProtocolState,
-	new_manifest_envelope: impl Into<VersionedManifestEnvelope>,
+	new_manifest_envelope: &VersionedManifestEnvelope,
 	cose_sign1_attestation_document: &[u8],
 ) -> Result<EncryptedQuorumKey, ProtocolError> {
-	let new_manifest_envelope = new_manifest_envelope.into();
 	// 1. Check the basic validity of the attestation doc (cert chain etc).
 	// Ensures that the attestation document is actually from an AWS controlled
 	// NSM module and the document's timestamp was recent.
@@ -96,20 +96,19 @@ pub(in crate::protocol) fn export_key(
 		&*state.attestor,
 	)?;
 
-	export_key_internal(state, &new_manifest_envelope, &attestation_doc)
+	export_key_internal(state, new_manifest_envelope, &attestation_doc)
 }
 
 // Primary logic of `export_key` pulled out so it can be unit tested.
 fn export_key_internal(
 	state: &mut ProtocolState,
-	new_manifest_envelope: impl Into<VersionedManifestEnvelope>,
+	new_manifest_envelope: &VersionedManifestEnvelope,
 	attestation_doc: &AttestationDoc,
 ) -> Result<EncryptedQuorumKey, ProtocolError> {
-	let new_manifest_envelope = new_manifest_envelope.into();
 	let old_manifest_envelope = state.handles.get_manifest_envelope()?;
 	// steps 2 through 9
 	validate_manifest(
-		&new_manifest_envelope,
+		new_manifest_envelope,
 		&old_manifest_envelope,
 		attestation_doc,
 	)?;
@@ -135,22 +134,17 @@ fn export_key_internal(
 
 /// Manifest validation logic. Extracted to make unit testing easier.
 fn validate_manifest(
-	new_manifest_envelope: impl Into<VersionedManifestEnvelope>,
-	old_manifest_envelope: impl Into<VersionedManifestEnvelope>,
+	new_manifest: &VersionedManifestEnvelope,
+	old_manifest: &impl Manifest,
 	attestation_doc: &AttestationDoc,
 ) -> Result<(), ProtocolError> {
-	let new_manifest_envelope = new_manifest_envelope.into();
-	let old_manifest_envelope = old_manifest_envelope.into();
 	// 2. Check the signatures over the New Manifest. Ensures that K Manifest
 	// Set Members approved the New Manifest.
-	new_manifest_envelope.check_approvals()?;
+	new_manifest.check_approvals()?;
 
-	if !new_manifest_envelope.share_set_approvals().is_empty() {
+	if !new_manifest.share_set_approvals().is_empty() {
 		return Err(ProtocolError::BadShareSetApprovals);
 	}
-
-	let new_manifest = new_manifest_envelope.manifest();
-	let old_manifest = old_manifest_envelope.manifest();
 
 	// 3. Check that the Quorum Key of the Local Manifest matches the Quorum Key
 	// of the New Manifest. This ensures the request is for the correct Quorum
@@ -303,9 +297,9 @@ mod test {
 			ProtocolError, ProtocolPhase, ProtocolState, QosHash,
 			services::{
 				boot::{
-					Approval, Manifest, ManifestEnvelope, ManifestSet,
+					Approval, ManifestEnvelope, ManifestSet, ManifestV1,
 					Namespace, NitroConfig, PivotConfig, QuorumMember,
-					RestartPolicy, ShareSet,
+					RestartPolicy, ShareSet, VersionedManifestEnvelope,
 				},
 				key::{EncryptedQuorumKey, inject_key},
 			},
@@ -356,7 +350,7 @@ mod test {
 		let pcr1 = vec![3; 32];
 		let pcr2 = vec![2; 32];
 		let pcr3 = vec![1; 32];
-		let manifest = Manifest {
+		let manifest = ManifestV1 {
 			namespace: Namespace {
 				nonce: 420,
 				name: "mock namespace".to_string(),
@@ -687,6 +681,9 @@ mod test {
 		#[test]
 		fn accepts_matching_manifests() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
+			let manifest_envelope =
+				VersionedManifestEnvelope::V1(manifest_envelope);
+
 			assert!(
 				validate_manifest(
 					&manifest_envelope,
@@ -700,13 +697,13 @@ mod test {
 		#[test]
 		fn accepts_manifest_with_greater_nonce() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.namespace.nonce -= 1;
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			old_manifest.namespace.nonce -= 1;
 
 			assert!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				)
 				.is_ok()
@@ -716,13 +713,13 @@ mod test {
 		#[test]
 		fn rejects_manifest_with_lower_nonce() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.namespace.nonce += 1;
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			old_manifest.namespace.nonce += 1;
 
 			assert!(matches!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				),
 				Err(ProtocolError::LowNonce { .. })
@@ -732,13 +729,13 @@ mod test {
 		#[test]
 		fn rejects_manifest_with_matching_nonce_different_hash() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.enclave.pcr0 = vec![128; 32];
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			old_manifest.enclave.pcr0 = vec![128; 32];
 
 			assert!(matches!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				),
 				Err(ProtocolError::DifferentManifest { .. })
@@ -748,16 +745,15 @@ mod test {
 		#[test]
 		fn rejects_manifest_with_different_quorum_key() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
+			let mut old_manifest = manifest_envelope.manifest.clone();
 			let different_quorum_key =
 				P256Pair::generate().unwrap().public_key().to_bytes();
-			old_manifest_envelope.manifest.namespace.quorum_key =
-				different_quorum_key;
+			old_manifest.namespace.quorum_key = different_quorum_key;
 
 			assert!(matches!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				),
 				Err(ProtocolError::DifferentQuorumKey { .. })
@@ -767,25 +763,23 @@ mod test {
 		#[test]
 		fn does_not_accept_manifest_with_different_manifest_set() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.manifest_set.members.pop();
-			old_manifest_envelope.manifest.namespace.nonce -= 1;
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			let mut changed_threshold = manifest_envelope.manifest.clone();
+			let manifest_envelope =
+				VersionedManifestEnvelope::V1(manifest_envelope);
+			old_manifest.manifest_set.members.pop();
+			old_manifest.namespace.nonce -= 1;
 
 			assert!(matches!(
-				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
-					&att_doc
-				),
+				validate_manifest(&manifest_envelope, &old_manifest, &att_doc),
 				Err(ProtocolError::DifferentManifestSet { .. })
 			));
 
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.manifest_set.threshold = 1;
+			changed_threshold.manifest_set.threshold = 1;
 			assert!(matches!(
 				validate_manifest(
 					&manifest_envelope,
-					&old_manifest_envelope,
+					&changed_threshold,
 					&att_doc
 				),
 				Err(ProtocolError::DifferentManifestSet { .. })
@@ -795,21 +789,16 @@ mod test {
 		#[test]
 		fn accepts_manifest_with_different_ordered_manifest_set_members() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			let last_member =
-				old_manifest_envelope.manifest.manifest_set.members.remove(2);
-			old_manifest_envelope
-				.manifest
-				.manifest_set
-				.members
-				.insert(0, last_member);
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			let last_member = old_manifest.manifest_set.members.remove(2);
+			old_manifest.manifest_set.members.insert(0, last_member);
 
-			old_manifest_envelope.manifest.namespace.nonce -= 1;
+			old_manifest.namespace.nonce -= 1;
 
 			assert!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				)
 				.is_ok(),
@@ -819,14 +808,13 @@ mod test {
 		#[test]
 		fn rejects_manifest_with_different_namespace_name() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.namespace.name =
-				"other namespace".to_string();
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			old_manifest.namespace.name = "other namespace".to_string();
 
 			assert!(matches!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				),
 				Err(ProtocolError::DifferentNamespaceName { .. }),
@@ -836,14 +824,14 @@ mod test {
 		#[test]
 		fn reject_manifest_with_different_pcr3() {
 			let TestArgs { manifest_envelope, att_doc, .. } = get_test_args();
-			let mut old_manifest_envelope = manifest_envelope.clone();
-			old_manifest_envelope.manifest.enclave.pcr3 = vec![128; 32];
-			old_manifest_envelope.manifest.namespace.nonce -= 1;
+			let mut old_manifest = manifest_envelope.manifest.clone();
+			old_manifest.enclave.pcr3 = vec![128; 32];
+			old_manifest.namespace.nonce -= 1;
 
 			assert!(matches!(
 				validate_manifest(
-					&manifest_envelope,
-					&old_manifest_envelope,
+					&manifest_envelope.into(),
+					&old_manifest,
 					&att_doc
 				),
 				Err(ProtocolError::DifferentPcr3 { .. }),
@@ -858,8 +846,8 @@ mod test {
 			new_manifest_envelope.manifest_set_approvals.pop().unwrap();
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::NotEnoughApprovals)
@@ -878,8 +866,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::InvalidManifestApproval(bad_approval))
@@ -909,8 +897,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::NotManifestSetMember)
@@ -949,8 +937,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::QosAttestError(
@@ -988,8 +976,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::QosAttestError(
@@ -1027,8 +1015,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::QosAttestError(
@@ -1066,8 +1054,8 @@ mod test {
 
 			assert_eq!(
 				validate_manifest(
-					&new_manifest_envelope,
-					&manifest_envelope,
+					&new_manifest_envelope.into(),
+					&manifest_envelope.manifest,
 					&att_doc
 				),
 				Err(ProtocolError::QosAttestError(
@@ -1101,8 +1089,8 @@ mod test {
 			// Don't update the manifest hash in the attestation doc
 
 			let err = validate_manifest(
-				&new_manifest_envelope,
-				&manifest_envelope,
+				&new_manifest_envelope.into(),
+				&manifest_envelope.manifest,
 				&att_doc,
 			);
 			// The hash values are dynamically generated, so we check the error format
@@ -1218,7 +1206,8 @@ mod test {
 
 			let mut state = ProtocolState::new(Box::new(nsm), handles, None);
 			let EncryptedQuorumKey { encrypted_quorum_key, signature } =
-				export_key(&mut state, &manifest_envelope, &document).unwrap();
+				export_key(&mut state, &manifest_envelope.into(), &document)
+					.unwrap();
 
 			// quorum key signature over payload is valid
 			assert!(
@@ -1278,7 +1267,7 @@ mod test {
 				None,
 			);
 			let Err(err) =
-				export_key(&mut state, &manifest_envelope, &document)
+				export_key(&mut state, &manifest_envelope.into(), &document)
 			else {
 				panic!("expected export_key to reject the document");
 			};
@@ -1307,7 +1296,7 @@ mod test {
 
 			let mut state = ProtocolState::new(Box::new(nsm), handles, None);
 			let Err(err) =
-				export_key(&mut state, &manifest_envelope, &document)
+				export_key(&mut state, &manifest_envelope.into(), &document)
 			else {
 				panic!("expected export_key to reject the document");
 			};
@@ -1353,7 +1342,7 @@ mod test {
 			let EncryptedQuorumKey { encrypted_quorum_key, signature } =
 				export_key_internal(
 					&mut protocol_state,
-					&manifest_envelope,
+					&manifest_envelope.into(),
 					&att_doc,
 				)
 				.unwrap();

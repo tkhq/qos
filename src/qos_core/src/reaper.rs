@@ -24,7 +24,7 @@ use crate::{
 	protocol::{
 		ProtocolPhase, ProtocolState,
 		processor::ProtocolProcessor,
-		services::boot::{BridgeConfig, RestartPolicy},
+		services::boot::{BridgeConfig, Manifest, RestartPolicy},
 	},
 	server::SocketServer,
 };
@@ -227,27 +227,26 @@ impl Reaper {
 
 		let manifest = handles
 			.get_manifest_envelope()
-			.expect("Checked above that the manifest exists.")
-			.manifest();
-		let args = manifest.args().to_vec();
+			.expect("Checked above that the manifest exists.");
 		let restart = manifest.restart();
-		let host_config = manifest.bridge_config().to_vec();
-		let dns_config = manifest.dns_config().cloned();
+		let debug_mode = manifest.debug_mode();
 
-		if let Some(dns_config) = dns_config {
+		if let Some(dns_config) = manifest.dns_config() {
 			write_resolv_conf(&dns_config.resolvers)
 				.expect("failed to write /etc/resolv.conf");
 		}
 
 		// if the app indicates the need for the VSOCK -> TCP bridge, run it as another task
-		run_bridges(&core_socket, &host_config)
+		run_bridges(&core_socket, manifest.bridge_config())
 			.expect("failed to run ingress/egress bridges");
 
 		let mut pivot = Command::new(handles.pivot_path());
 		pivot.env_clear();
-		pivot.args(&args[..]);
+		pivot.args(manifest.args());
+		drop(manifest);
+
 		// Only pipe pivot output when it will be drained below.
-		if manifest.debug_mode() {
+		if debug_mode {
 			pivot.stdout(Stdio::piped()).stderr(Stdio::piped());
 		} else {
 			pivot.stdout(Stdio::null()).stderr(Stdio::null());
@@ -257,7 +256,7 @@ impl Reaper {
 			let mut child = pivot.spawn().expect("Failed to spawn pivot");
 			// print pivot stderr and stdout if in debug mode
 			// *NOTE*: this requires `DEBUG` and `LOGS` env vars set when booting the enclave itself. If not, nothing will be visible
-			if manifest.debug_mode() {
+			if debug_mode {
 				reprint_pivot_output(&mut child);
 			}
 

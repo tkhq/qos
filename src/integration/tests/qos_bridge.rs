@@ -14,7 +14,7 @@ use qos_core::protocol::{
 	ProtocolPhase, QosHash,
 	services::{
 		boot::{
-			Approval, BridgeConfig, Manifest, ManifestSet, Namespace,
+			Approval, BridgeConfig, ManifestSet, ManifestV1, Namespace,
 			PivotConfig, RestartPolicy, ShareSet,
 		},
 		genesis::{GenesisMemberOutput, GenesisOutput},
@@ -154,7 +154,7 @@ async fn qos_bridge_works() {
 		.success());
 
 	// Check the manifest written to file
-	let manifest: Manifest =
+	let manifest: ManifestV1 =
 		serde_json::from_slice(&fs::read(&cli_manifest_path).unwrap()).unwrap();
 
 	let genesis_output = {

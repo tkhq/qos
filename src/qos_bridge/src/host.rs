@@ -7,7 +7,7 @@ use std::{
 
 use qos_core::{
 	io::{HostBridge, SocketAddress, StreamPool},
-	protocol::services::boot::BridgeConfig,
+	protocol::services::boot::{BridgeConfig, Manifest},
 };
 use qos_host::{ENCLAVE_INFO, EnclaveInfo};
 
@@ -49,12 +49,11 @@ impl BridgeServer {
 					.map_err(Box::new)
 			}) {
 				Ok(info) => {
-					if let Some(me) = info
+					if let Some(manifest) = info
 						.into_json::<EnclaveInfo>()
 						.expect("unable to parse enclave info response")
 						.manifest_envelope
 					{
-						let manifest = me.manifest();
 						break self.run_bridges(manifest.bridge_config());
 					}
 				}

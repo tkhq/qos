@@ -27,8 +27,9 @@ use qos_core::{
 	client::{ClientError, SocketClient},
 	io::SocketAddress,
 	protocol::{
-		ProtocolError, ProtocolPhase, msg::ProtocolMsg,
-		services::boot::VersionedManifestEnvelope,
+		ProtocolError, ProtocolPhase,
+		msg::ProtocolMsg,
+		services::boot::{Manifest, VersionedManifestEnvelope},
 	},
 };
 use qos_nsm::types::NsmResponse;
@@ -201,8 +202,7 @@ impl HostServer {
 			)?;
 		let ephemeral_key =
 			get_eph_key_from_attestation_doc(&state.enclave_client).await;
-		let vitals_log = if let Some(m) = manifest_envelope.as_ref() {
-			let manifest = m.clone().manifest();
+		let vitals_log = if let Some(manifest) = manifest_envelope.as_ref() {
 			serde_json::to_string(&EnclaveVitalStats {
 				phase,
 				namespace: manifest.namespace().name.clone(),

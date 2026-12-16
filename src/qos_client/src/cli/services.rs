@@ -13,13 +13,12 @@ use qos_core::protocol::{
 	msg::{JsonBytes, ProtocolMsg, ProtocolMsgEncoding},
 	services::{
 		boot::{
-			Approval, BridgeConfig, DnsConfig, Manifest as ManifestV1,
-			ManifestBuilder, ManifestBuilderError,
-			ManifestEnvelope as ManifestEnvelopeV1, ManifestEnvelopeV0,
-			ManifestEnvelopeV2, ManifestSet, ManifestVersion, MemberPubKey,
-			Namespace, NitroConfig, PatchSet, PivotConfig as PivotConfigV1,
-			QuorumMember, RestartPolicy, ShareSet, VersionedManifest,
-			VersionedManifestEnvelope,
+			Approval, BridgeConfig, DnsConfig, Manifest, ManifestBuilder,
+			ManifestBuilderError, ManifestEnvelope as ManifestEnvelopeV1,
+			ManifestEnvelopeV0, ManifestEnvelopeV2, ManifestSet, ManifestV1,
+			ManifestVersion, MemberPubKey, Namespace, NitroConfig, PatchSet,
+			PivotConfig as PivotConfigV1, QuorumMember, RestartPolicy,
+			ShareSet, VersionedManifest, VersionedManifestEnvelope,
 		},
 		genesis::{GenesisOutput, GenesisSet},
 		key::EncryptedQuorumKey,
@@ -61,7 +60,6 @@ pub(crate) const SMARTCARD_FEAT_DISABLED_MSG: &str = "The \"smartcard\" feature 
 const ENTER_PIN_PROMPT: &str = "Enter your pin: ";
 const TAP_MSG: &str = "Tap your YubiKey";
 
-type Manifest = ManifestV1;
 type ManifestEnvelope = ManifestEnvelopeV1;
 type PivotConfig = PivotConfigV1;
 
@@ -1606,25 +1604,23 @@ pub(crate) fn proxy_re_encrypt_share<P: AsRef<Path>>(
 		.map_err(|e| Error::ReadShare(e.to_string()))?;
 
 	let pcr3_preimage = find_pcr3(&pcr3_preimage_path);
-	let manifest = manifest_envelope.clone().manifest();
 
 	// Verify the attestation doc matches up with the pcrs in the manifest
 	if unsafe_skip_attestation {
 		println!("**WARNING:** Skipping attestation document verification.");
 	} else {
-		check_pcr3_preimage_against_manifest(
-			&pcr3_preimage,
-			&manifest.enclave().pcr3,
-		)?;
+		let enclave = manifest_envelope.enclave();
+
+		check_pcr3_preimage_against_manifest(&pcr3_preimage, &enclave.pcr3)?;
 
 		verify_attestation_doc_against_manifest_setup(
 			&attestation_doc,
 			ManifestAttestationInput {
 				manifest_hash: &manifest_envelope.manifest_hash(),
-				pcr0: &manifest.enclave().pcr0,
-				pcr1: &manifest.enclave().pcr1,
-				pcr2: &manifest.enclave().pcr2,
-				pcr3: &manifest.enclave().pcr3,
+				pcr0: &enclave.pcr0,
+				pcr1: &enclave.pcr1,
+				pcr2: &enclave.pcr2,
+				pcr3: &enclave.pcr3,
 			},
 		)?;
 	}
@@ -1703,21 +1699,19 @@ fn proxy_re_encrypt_share_programmatic_verifications(
 	manifest_set: &ManifestSet,
 	member: &QuorumMember,
 ) -> bool {
-	let manifest = manifest_envelope.clone().manifest();
-
 	if let Err(e) = manifest_envelope.check_approvals() {
 		eprintln!("Manifest envelope did not have valid approvals: {e:?}");
 		return false;
 	}
 
-	if *manifest.manifest_set() != *manifest_set {
+	if manifest_envelope.manifest_set() != manifest_set {
 		eprintln!(
 			"Manifest's manifest set does not match locally found Manifest Set"
 		);
 		return false;
 	}
 
-	if !manifest.share_set().members.contains(member) {
+	if !manifest_envelope.share_set().members.contains(member) {
 		eprintln!(
 			"The provided share set key and alias are not part of the Share Set"
 		);
@@ -1736,13 +1730,11 @@ where
 	R: BufRead,
 	W: Write,
 {
-	let manifest = manifest_envelope.clone().manifest();
-
 	// Check the namespace name
 	{
 		let prompt = format!(
 			"Is this the correct namespace name: {}? (y/n)",
-			manifest.namespace().name
+			manifest_envelope.namespace().name
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1753,7 +1745,7 @@ where
 	{
 		let prompt = format!(
 			"Is this the correct namespace nonce: {}? (y/n)",
-			manifest.namespace().nonce
+			manifest_envelope.namespace().nonce
 		);
 		if !prompter.prompt_is_yes(&prompt) {
 			return false;
@@ -1774,8 +1766,7 @@ where
 		let mut approvers = manifest_envelope
 			.manifest_set_approvals()
 			.iter()
-			.cloned()
-			.map(|m| m.member.alias)
+			.map(|approval| &approval.member.alias)
 			.map(|a| format!("\talias: {a}"))
 			.collect::<Vec<_>>();
 		approvers.sort();
@@ -2053,7 +2044,7 @@ pub(crate) fn dangerous_dev_boot<P: AsRef<Path>>(
 	let mock_pcr = vec![0; 48];
 	// Create a manifest with manifest set of 1
 	// everything below is hardcoded except pivot config
-	let manifest = Manifest {
+	let manifest = ManifestV1 {
 		namespace: Namespace {
 			name: DANGEROUS_DEV_BOOT_NAMESPACE.to_string(),
 			nonce: u32::MAX,
@@ -2389,7 +2380,7 @@ fn get_genesis_set<P: AsRef<Path>>(dir: P) -> GenesisSet {
 
 fn find_approvals<P: AsRef<Path>>(
 	boot_dir: P,
-	manifest: &VersionedManifest,
+	manifest: &impl Manifest,
 ) -> Vec<Approval> {
 	let manifest_hash = manifest.manifest_hash();
 	let approvals: Vec<_> = find_file_paths(&boot_dir)
@@ -2720,11 +2711,11 @@ mod tests {
 		QosHash,
 		msg::ProtocolMsgEncoding,
 		services::boot::{
-			Approval, DnsConfig, Manifest, ManifestEnvelope,
-			ManifestEnvelopeV2, ManifestSet, ManifestV2, ManifestVersion,
-			MemberPubKey, Namespace, NitroConfig, PatchSet, PivotConfig,
-			PivotConfigV2, PivotEnv, QuorumMember, RestartPolicy, ShareSet,
-			VersionedManifest, VersionedManifestEnvelope,
+			Approval, DnsConfig, ManifestEnvelope, ManifestEnvelopeV2,
+			ManifestSet, ManifestV1, ManifestV2, ManifestVersion, MemberPubKey,
+			Namespace, NitroConfig, PatchSet, PivotConfig, PivotConfigV2,
+			PivotEnv, QuorumMember, RestartPolicy, ShareSet, VersionedManifest,
+			VersionedManifestEnvelope,
 		},
 	};
 	use qos_nsm::nitro::{AWS_ROOT_CERT_PEM, cert_from_pem};
@@ -2781,7 +2772,7 @@ mod tests {
 		let pivot_hash = vec![5; 32];
 		let quorum_key: P256Public = P256Pair::generate().unwrap().public_key();
 
-		let manifest_v1 = Manifest {
+		let manifest_v1 = ManifestV1 {
 			namespace: Namespace {
 				name: "test-namespace".to_string(),
 				nonce: 2,
@@ -2835,7 +2826,7 @@ mod tests {
 	/// # Panics
 	///
 	/// Panics if the fixture is not a v1 manifest.
-	fn v1_manifest(manifest: &VersionedManifest) -> &Manifest {
+	fn v1_manifest(manifest: &VersionedManifest) -> &ManifestV1 {
 		match manifest {
 			VersionedManifest::V1(manifest) => manifest,
 			_ => panic!("expected v1 manifest in test setup"),
@@ -3804,7 +3795,7 @@ mod tests {
 
 			// Read back and verify
 			let borsh_bytes = fs::read(&borsh_path).unwrap();
-			let decoded = Manifest::try_from_slice(&borsh_bytes).unwrap();
+			let decoded = ManifestV1::try_from_slice(&borsh_bytes).unwrap();
 			assert_eq!(decoded, *v1_manifest(&manifest));
 
 			// Cleanup
