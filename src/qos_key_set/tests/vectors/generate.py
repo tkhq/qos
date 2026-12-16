@@ -174,9 +174,9 @@ def p256_point(label: bytes) -> bytes:
     return uncompressed_point(ec.derive_private_key(int.from_bytes(sha256(label), "big"), ec.SECP256R1()))
 
 
-def pcr_vector(domain, binding, ephemeral_key_ids):
+def pcr_vector(domain, binding, ephemeral_key_id):
     data = canonical_json(
-        {"domain": domain, "ephemeralPublicKey": ephemeral_key_ids.hex(), "manifestHash": binding.hex()}
+        {"domain": domain, "ephemeralPublicKey": ephemeral_key_id.hex(), "manifestHash": binding.hex()}
     )
     commitment = hashlib.sha384(data.encode()).digest()
     return {
@@ -187,17 +187,17 @@ def pcr_vector(domain, binding, ephemeral_key_ids):
     }
 
 
-def signature_rejects(quorum_pub: bytes, protected: bytes, message: bytes, sig_bytes: bytes):
-    quorum_kid = key_id(ALG_ML_DSA_87, quorum_pub)
+def signature_rejects(operator_pub: bytes, protected: bytes, message: bytes, sig_bytes: bytes):
+    operator_kid = key_id(ALG_ML_DSA_87, operator_pub)
 
     def sign1(protected, unprotected, payload, sig, tag=18):
         return cbor({0: 4, 1: CBORTag(tag, [protected, unprotected, payload, sig])}).hex()
 
-    extra_header = protected_header(quorum_pub)
+    extra_header = protected_header(operator_pub)
     extra_header[3] = "application/cbor"
     cases = [
         ("attached payload", sign1(protected, {}, message, sig_bytes)),
-        ("non-empty unprotected map", sign1(protected, {4: quorum_kid[2]}, None, sig_bytes)),
+        ("non-empty unprotected map", sign1(protected, {4: operator_kid[2]}, None, sig_bytes)),
         ("extra protected parameter", sign1(cbor(extra_header), {}, None, sig_bytes)),
         ("empty protected header", sign1(b"", {}, None, sig_bytes)),
         ("protected header that is not CBOR", sign1(b"\xff\xff\xff", {}, None, sig_bytes)),
@@ -304,14 +304,13 @@ def signing_key(openssl: OpenSSL, seed: bytes, role: str) -> tuple[bytes, bytes]
     return signing_seed, public
 
 
-def pcr_commitment(binding: bytes, p256_kid, ephemeral_kid):
-    key_ids = cbor({0: 10, 1: [p256_kid, ephemeral_kid]})
-    assert len(key_ids) == 90
+def pcr_commitment(binding: bytes, ephemeral_kid):
+    key_id = cbor(ephemeral_kid)
     return {
         "manifest_hash": binding.hex(),
-        "ephemeral_key_ids": key_ids.hex(),
-        "setup": pcr_vector("qos-setup-manifest-pcr-commitment-v2", binding, key_ids),
-        "live": pcr_vector("qos-live-manifest-pcr-commitment-v2", binding, key_ids),
+        "ephemeral_key_id": key_id.hex(),
+        "setup": pcr_vector("qos-setup-auth-key-pcr-commitment-v1", binding, key_id),
+        "live": pcr_vector("qos-live-auth-key-pcr-commitment-v1", binding, key_id),
     }
 
 
@@ -333,8 +332,9 @@ def generate(openssl: OpenSSL) -> dict:
     p256_kid = {0: 3, 1: ALG_P256, 2: sha256(p256_pub)}
 
     message = b"qos_key_set test message 001"
-    sig_ctx = "qos/key-forward-auth/v1"
-    protected, sig_bytes, sig_record = cose_sign(openssl, "quorum", quorum_pub, sig_ctx, message)
+    _, operator_pub = signing_key(openssl, seed, "operator")
+    sig_ctx = "qos/manifest-approval/v1"
+    protected, sig_bytes, sig_record = cose_sign(openssl, "operator", operator_pub, sig_ctx, message)
 
     binding = sha256(b"qos_key_set example manifest")
     share_ctx = "qos/share-post/v1"
@@ -348,6 +348,7 @@ def generate(openssl: OpenSSL) -> dict:
     return {
         "derivation": {"seed": seed_hex},
         "signing_keys": {
+            "operator": key_vector(ALG_ML_DSA_87, operator_pub),
             "quorum": key_vector(ALG_ML_DSA_87, quorum_pub),
             "ephemeral": key_vector(ALG_ML_DSA_87, ephemeral_pub),
         },
@@ -358,7 +359,7 @@ def generate(openssl: OpenSSL) -> dict:
             "message": message.decode(),
             "signature_record": cbor(sig_record).hex(),
         },
-        "signature_parse_rejects": signature_rejects(quorum_pub, protected, message, sig_bytes),
+        "signature_parse_rejects": signature_rejects(operator_pub, protected, message, sig_bytes),
         "signature_wrong_context": {
             "context": sig_ctx,
             "message": target_bytes.hex(),
@@ -372,7 +373,7 @@ def generate(openssl: OpenSSL) -> dict:
             "wrong_binding": sha256(b"qos_key_set other manifest").hex(),
         },
         "envelope": envelope_vector(openssl, kem_pub, ephemeral_kid, binding, share_ctx),
-        "pcr_commitment": pcr_commitment(binding, p256_kid, ephemeral_kid),
+        "pcr_commitment": pcr_commitment(binding, ephemeral_kid),
         "seed_files": seed_file_cases(seed_hex),
         "strict_decoding": strict_decoding_cases(key_id(ALG_ML_DSA_87, quorum_pub)),
         "base64url": [

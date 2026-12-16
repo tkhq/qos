@@ -157,40 +157,15 @@ impl<Id: SigningKeyId> Holder<Id> {
 	}
 }
 
-/// The quorum signing key derived from the quorum seed.
-pub struct QuorumKeys(Holder<QuorumKeyId>);
-
-impl QuorumKeys {
-	/// Derive the quorum key.
+impl QuorumSeed {
+	/// Derive the quorum verification key and zeroize the seed.
 	///
 	/// # Errors
 	///
 	/// Returns an error if key derivation fails.
-	#[expect(
-		clippy::needless_pass_by_value,
-		reason = "taking the seed drops and zeroizes it once the key is derived"
-	)]
-	pub fn from_seed(seed: QuorumSeed) -> Result<Self, Error> {
-		Holder::new(seed.as_bytes(), Label::QuorumMlDsa87).map(Self)
-	}
-
-	/// The quorum public key.
-	#[must_use]
-	pub fn quorum_key(&self) -> &VerifyingKey<QuorumKeyId> {
-		&self.0.public
-	}
-
-	/// Sign `msg` for `domain`.
-	///
-	/// # Errors
-	///
-	/// Returns an error if signing fails.
-	pub fn sign(
-		&self,
-		domain: SigningDomain<QuorumKeyId>,
-		msg: &[u8],
-	) -> Result<Signature, Error> {
-		self.0.sign(domain, msg)
+	pub fn verifying_key(self) -> Result<VerifyingKey<QuorumKeyId>, Error> {
+		Holder::new(self.as_bytes(), Label::QuorumMlDsa87)
+			.map(|holder| holder.public)
 	}
 }
 
@@ -198,6 +173,17 @@ impl QuorumKeys {
 pub struct EphemeralKeys(Holder<EphemeralKeyId>);
 
 impl EphemeralKeys {
+	/// Generate a fresh in-memory key for provisioning.
+	///
+	/// # Errors
+	///
+	/// Returns an error if randomness or derivation fails.
+	pub fn generate() -> Result<Self, Error> {
+		let mut seed = Zeroizing::new([0u8; 32]);
+		getrandom::fill(&mut seed[..]).map_err(|_| Error::Crypto)?;
+		Holder::new(&seed, Label::EphemeralMlDsa87).map(Self)
+	}
+
 	/// Derive the ephemeral auth key.
 	///
 	/// # Errors
@@ -286,7 +272,7 @@ impl OperatorKeys {
 	}
 }
 
-redacted_debug!(QuorumKeys, EphemeralKeys, OneTimeDecryptionKey);
+redacted_debug!(EphemeralKeys, OneTimeDecryptionKey);
 #[cfg(feature = "client")]
 redacted_debug!(OperatorKeys);
 

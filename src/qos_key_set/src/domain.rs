@@ -1,8 +1,7 @@
 //! Signing and encryption domains for QOS key operations.
 
 use crate::{
-	EphemeralKeyId, ObjectType, OperatorKeyId, QuorumKeyId, SigningKeyId,
-	cbor::Value,
+	EphemeralKeyId, ObjectType, OperatorKeyId, SigningKeyId, cbor::Value,
 };
 use std::{fmt, marker::PhantomData};
 
@@ -84,9 +83,6 @@ pub const MANIFEST_APPROVAL: SigningDomain<OperatorKeyId> =
 /// Operator auth key signature on a share-set approval at provisioning.
 pub const SHARE_APPROVAL: SigningDomain<OperatorKeyId> =
 	SigningDomain::qos("qos/share-approval/v1");
-/// Quorum key signature on a key-forward envelope.
-pub const KEY_FORWARD_AUTH: SigningDomain<QuorumKeyId> =
-	SigningDomain::qos("qos/key-forward-auth/v1");
 /// Encryption of a forwarded quorum seed to a one-time target.
 pub const KEY_FORWARD: EncryptionDomain =
 	EncryptionDomain::qos("qos/key-forward/v1");

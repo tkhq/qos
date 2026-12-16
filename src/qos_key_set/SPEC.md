@@ -53,6 +53,7 @@ Digest = bstr .size 32
 
 A key ID pairs the suite's `alg` with a digest. Its text form is
 `text_name || ":" || base64url(digest)`. Encoded ID lengths vary by suite.
+An `EphemeralKeyId` is a `ThumbprintKeyId` with `alg` set to `-50` (ML-DSA-87).
 
 - For a `PublicKey`, hash the deterministic CBOR of the inner
   [COSE_Key](https://www.rfc-editor.org/rfc/rfc9052#section-7) at label 1
@@ -103,9 +104,9 @@ VERIFY(domain, message, signature, public_key):
 ## 4. ML-KEM-1024+P-384 HPKE
 
 Use [HPKE](https://www.rfc-editor.org/rfc/rfc9180) base mode, one message
-per encapsulation. For key forwarding, sign the encoded envelope with the
-quorum key under `qos/key-forward-auth/v1`. Verify that signature against
-the pinned quorum key before decrypting.
+per encapsulation. Before installing a forwarded seed, check that it derives
+the quorum key ID pinned in the manifest. This check does not authenticate
+the sender.
 
 | Component | HPKE ID | Algorithm |
 |---|---|---|
@@ -154,11 +155,7 @@ domain (share posting or key forwarding).
 ```cddl
 Target = { 0 => 8, 1 => Domain, 2 => PublicKey, 3 => bstr .size 32 }
 SignedTarget = { 0 => 9, 1 => Target, 2 => Signature }
-EphemeralKeyIds = { 0 => 10, 1 => [P256KeyId, ThumbprintKeyId] }
 ```
-
-`EphemeralKeyIds` lists the legacy ephemeral ID first and the ephemeral
-auth signing ID second. The latter must identify an ML-DSA-87 key.
 
 ```text
 target_domain = "qos/encryption-target/v1"
@@ -202,7 +199,6 @@ Domain = { 0 => 5, 1 => tstr }
 |---|---|
 | `qos/manifest-approval/v1` | Operator signs a manifest-set approval |
 | `qos/share-approval/v1` | Operator signs a share-set approval at provisioning |
-| `qos/key-forward-auth/v1` | Quorum signs a key-forward envelope |
 | `qos/encryption-target/v1` | Ephemeral auth key signs a target |
 | `qos/key-forward/v1` | Encrypt a forwarded quorum seed |
 | `qos/share-post/v1` | Encrypt a posted share |
@@ -244,7 +240,6 @@ structures retain their own labels.
 | 7 | `EnvelopeInfo` (local only) |
 | 8 | `Target` |
 | 9 | `SignedTarget` |
-| 10 | `EphemeralKeyIds` |
 
 ### Registry rules
 

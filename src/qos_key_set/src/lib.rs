@@ -26,7 +26,6 @@ macro_rules! redacted_debug {
 pub mod alg;
 pub mod base64url;
 mod cbor;
-mod commitment;
 mod cose_key;
 mod derive;
 pub mod domain;
@@ -51,7 +50,6 @@ pub fn cbor_reencode(bytes: &[u8]) -> Option<Vec<u8>> {
 	cbor::decode(bytes).ok().map(|value| value.encode())
 }
 
-pub use commitment::EphemeralKeyIds;
 pub use cose_key::CoseKey;
 pub use envelope::Envelope;
 pub use key_id::{
@@ -61,8 +59,8 @@ pub use key_id::{
 #[cfg(feature = "client")]
 pub use keys::OperatorKeys;
 pub use keys::{
-	EphemeralKeys, OneTimeDecryptionKey, QuorumKeys, SignedTarget,
-	VerifiedTarget, VerifyingKey,
+	EphemeralKeys, OneTimeDecryptionKey, SignedTarget, VerifiedTarget,
+	VerifyingKey,
 };
 pub(crate) use object::ObjectType;
 pub use signature::Signature;

@@ -4,6 +4,7 @@ cache/*
 src/integration/core
 src/init/target
 src/*/cache
+src/*/fuzz/corpus/
 .DS_Store
 .vscode
 .claude

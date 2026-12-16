@@ -67,10 +67,8 @@ const SETUP_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-setup-manifest-pcr-commitment-v1";
 const LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-live-manifest-pcr-commitment-v1";
-const SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
-	"qos-setup-manifest-pcr-commitment-v2";
-const LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN: &str =
-	"qos-live-manifest-pcr-commitment-v2";
+const SETUP_AUTH_PCR_DOMAIN: &str = "qos-setup-auth-key-pcr-commitment-v1";
+const LIVE_AUTH_PCR_DOMAIN: &str = "qos-live-auth-key-pcr-commitment-v1";
 const MANIFEST_ONLY_PCR_COMMITMENT_DOMAIN: &str =
 	"qos-manifest-pcr-commitment-v1";
 
@@ -109,26 +107,26 @@ impl ManifestCommitmentKind for Live {
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
 }
 
-/// Version 2 setup manifest commitment domain.
+/// Setup ephemeral auth key ID bound to the manifest hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SetupV2;
+pub struct SetupAuth;
 
-impl private::Sealed for SetupV2 {}
+impl private::Sealed for SetupAuth {}
 
-impl ManifestCommitmentKind for SetupV2 {
-	const PCR_INDEX: u16 = SETUP_MANIFEST_COMMITMENT_PCR_INDEX;
-	const DOMAIN: &'static str = SETUP_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
+impl ManifestCommitmentKind for SetupAuth {
+	const PCR_INDEX: u16 = 19;
+	const DOMAIN: &'static str = SETUP_AUTH_PCR_DOMAIN;
 }
 
-/// Version 2 live manifest commitment domain.
+/// Live ephemeral auth key ID bound to the manifest hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LiveV2;
+pub struct LiveAuth;
 
-impl private::Sealed for LiveV2 {}
+impl private::Sealed for LiveAuth {}
 
-impl ManifestCommitmentKind for LiveV2 {
-	const PCR_INDEX: u16 = LIVE_MANIFEST_COMMITMENT_PCR_INDEX;
-	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_V2_DOMAIN;
+impl ManifestCommitmentKind for LiveAuth {
+	const PCR_INDEX: u16 = 20;
+	const DOMAIN: &'static str = LIVE_AUTH_PCR_DOMAIN;
 }
 
 /// Commitment to only the manifest.

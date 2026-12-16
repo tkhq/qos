@@ -2,7 +2,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use qos_key_set::{
-	CoseKey, Envelope, EphemeralKeyIds, KeyId, Signature, SignedTarget,
+	CoseKey, Envelope, EphemeralKeyId, KeyId, Signature, SignedTarget,
+	TypedKeyId,
 };
 use std::sync::LazyLock;
 
@@ -15,8 +16,8 @@ fuzz_target!(|data: &[u8]| {
 	if let Ok(id) = KeyId::from_cbor(data) {
 		assert_eq!(id.to_cbor(), data);
 	}
-	if let Ok(ids) = EphemeralKeyIds::from_cbor(data) {
-		assert_eq!(ids.to_cbor(), data);
+	if let Ok(id) = EphemeralKeyId::from_cbor(data) {
+		assert_eq!(id.to_cbor(), data);
 	}
 	if let Ok(envelope) = Envelope::from_cbor(data) {
 		assert_eq!(envelope.to_cbor(), data);

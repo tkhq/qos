@@ -26,8 +26,6 @@ pub(crate) enum ObjectType {
 	Target = 8,
 	/// A target and its signature.
 	SignedTarget = 9,
-	/// Committed ephemeral key ids.
-	EphemeralKeyIds = 10,
 }
 
 impl TryFrom<u64> for ObjectType {
@@ -44,7 +42,6 @@ impl TryFrom<u64> for ObjectType {
 			7 => Self::EnvelopeInfo,
 			8 => Self::Target,
 			9 => Self::SignedTarget,
-			10 => Self::EphemeralKeyIds,
 			_ => return Err(Error::UnknownType(value)),
 		})
 	}
