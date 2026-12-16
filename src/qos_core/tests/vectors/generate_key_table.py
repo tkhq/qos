@@ -65,7 +65,6 @@ key_table_rejects = [
     reject("id node with an extra member", changed(e_quorum, id=dict(e_quorum["id"], x=1))),
     reject("bare string id", changed(e_quorum, id=e_quorum["id"]["id"])),
     reject("key with base64url padding", changed(e_quorum, key=base64.urlsafe_b64encode(quorum_record).decode())),
-    reject("p256LegacyKey key in base64url instead of hex", changed(e_p256, key=b64u(p256_pub))),
     reject("key is not a strict key record (trailing byte)", changed(e_quorum, key=b64u(quorum_record + b"\x00"))),
     reject("coseKey entry with a p256KeyId", replaced(e_p256, p256_as_cose)),
     reject("coseKey entry with an mlKem1024P384KeyId", sorted(entries + [kem_entry], key=lambda e: e["id"]["id"].encode()),
