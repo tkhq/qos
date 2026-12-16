@@ -61,8 +61,9 @@ no source node exists:
 
 ## Manifest v3 workloads
 
-In this release the signed `workloads` map must contain exactly one workload,
-of type `pivot`. The map key is the workload's name; the client uses `pivot`.
+The signed `workloads` node has type `namedWorkloads` and an `entries` map from
+workload name to workload. In this release `entries` must contain exactly one
+workload, of type `pivot`; the client names it `pivot`.
 Names have 1 to 63 lowercase ASCII letters, digits or hyphens and must start
 and end with a letter or digit.
 Renaming a workload changes the manifest hash and requires fresh approvals.
@@ -82,7 +83,7 @@ must be unique and within the supported bridge range. Client bridges require
 an enclave built with egress support. `dns` is a `staticResolvers` node
 holding the v2 resolver list.
 
-Every object except the `workloads` map has a required `type`. QOS rejects
+Every object except the `entries` map has a required `type`. QOS rejects
 duplicate names, missing or unknown types and unknown fields. For a
 rolling upgrade to a new workload type, first deploy a QOS release that
 understands both types using a pivot manifest. That node can then forward
@@ -92,7 +93,7 @@ This canonical manifest uses illustrative identifiers, hashes and certificate
 bytes. The key table and approvals belong to the envelope.
 
 ```json
-{"bridgeConfig":[{"host":"0.0.0.0","port":"3000","type":"server"}],"dns":{"resolvers":["1.1.1.1"],"type":"staticResolvers"},"enclave":{"awsRootCertificate":"0404040404040404","mode":"attested","pcr0":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f","pcr1":"303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f","pcr2":"606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f","pcr3":"909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf","qosCommit":"3b3c8328","type":"nitro"},"keyForwardTransport":{"type":"hpkeMlKem1024EphMlDsa87"},"manifestSet":{"members":[{"alias":"alice","keyId":{"id":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","type":"mlDsa87KeyId"},"type":"operator"}],"threshold":"1","type":"thresholdSet"},"namespace":{"name":"pq","nonce":"1","quorumKeyId":{"id":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","type":"mlDsa87KeyId"},"type":"namespace"},"sharePostTransport":{"type":"hpkeMlKem1024EphMlDsa87"},"shareSet":{"members":[{"alias":"bob","keyId":{"id":"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8","type":"mlDsa87KeyId"},"type":"operator"}],"threshold":"1","type":"thresholdSet"},"type":"manifest","version":"v3","workloads":{"pivot":{"args":[],"hash":"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf","restart":"never","type":"pivot"}}}
+{"bridgeConfig":[{"host":"0.0.0.0","port":"3000","type":"server"}],"dns":{"resolvers":["1.1.1.1"],"type":"staticResolvers"},"enclave":{"awsRootCertificate":"0404040404040404","mode":"attested","pcr0":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f","pcr1":"303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f","pcr2":"606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f","pcr3":"909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf","qosCommit":"3b3c8328","type":"nitro"},"keyForwardTransport":{"type":"hpkeMlKem1024EphMlDsa87"},"manifestSet":{"members":[{"alias":"alice","keyId":{"id":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","type":"mlDsa87KeyId"},"type":"operator"}],"threshold":"1","type":"thresholdSet"},"namespace":{"name":"pq","nonce":"1","quorumKeyId":{"id":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","type":"mlDsa87KeyId"},"type":"namespace"},"sharePostTransport":{"type":"hpkeMlKem1024EphMlDsa87"},"shareSet":{"members":[{"alias":"bob","keyId":{"id":"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8","type":"mlDsa87KeyId"},"type":"operator"}],"threshold":"1","type":"thresholdSet"},"type":"manifest","version":"v3","workloads":{"entries":{"pivot":{"args":[],"hash":"c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf","restart":"never","type":"pivot"}},"type":"namedWorkloads"}}
 ```
 
 ## Transports

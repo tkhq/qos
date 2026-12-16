@@ -1,10 +1,10 @@
 //! Post-quantum JSON manifest schema (v3). The manifest names
 //! keys only by typed id; the envelope carries the keys in a key table.
 //!
-//! Every JSON object except the `workloads` map is a typed node: it has a
-//! required `type` member, and a parser rejects a missing or unknown type
-//! and every unknown member. The `workloads` map is keyed by signed
-//! workload names.
+//! Every JSON object except the `entries` map inside `workloads` is a typed
+//! node: it has a required `type` member, and a parser rejects a missing or
+//! unknown type and every unknown member. The `entries` map is keyed by
+//! signed workload names.
 #![cfg_attr(
 	not(test),
 	deny(
@@ -219,6 +219,7 @@ typed_node!(ShareSetMemberV3, "operator");
 typed_node!(ManifestSetV3, "thresholdSet");
 typed_node!(ShareSetV3, "thresholdSet");
 typed_node!(NitroConfigV3, "nitro");
+typed_node!(WorkloadsV3, "namedWorkloads");
 typed_node!(ManifestV3, "manifest");
 typed_node!(ApprovalV3, "approval");
 typed_node!(ManifestEnvelopeV3, "manifestEnvelope");
@@ -608,15 +609,22 @@ pub enum WorkloadV3 {
 	Pivot(PivotConfigV3),
 }
 
-/// Exactly one named pivot, encoded as a single-entry map.
+/// The manifest's workloads, as a `namedWorkloads` node whose `entries` map
+/// is keyed by signed workload names. This release requires exactly one pivot.
+#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkloadsV3 {
+	entries: WorkloadEntries,
+}
+
 #[derive(PartialEq, Eq, Debug, Clone, Deserialize)]
 #[serde(try_from = "BTreeMap<WorkloadName, WorkloadV3>")]
-pub struct WorkloadsV3 {
+struct WorkloadEntries {
 	name: WorkloadName,
 	workload: WorkloadV3,
 }
 
-impl Serialize for WorkloadsV3 {
+impl Serialize for WorkloadEntries {
 	fn serialize<S: Serializer>(
 		&self,
 		serializer: S,
@@ -625,7 +633,7 @@ impl Serialize for WorkloadsV3 {
 	}
 }
 
-impl TryFrom<BTreeMap<WorkloadName, WorkloadV3>> for WorkloadsV3 {
+impl TryFrom<BTreeMap<WorkloadName, WorkloadV3>> for WorkloadEntries {
 	type Error = &'static str;
 
 	fn try_from(
@@ -643,19 +651,24 @@ impl WorkloadsV3 {
 	/// Construct a single named pivot.
 	#[must_use]
 	pub fn single_pivot(name: WorkloadName, pivot: PivotConfigV3) -> Self {
-		Self { name, workload: WorkloadV3::Pivot(pivot) }
+		Self {
+			entries: WorkloadEntries {
+				name,
+				workload: WorkloadV3::Pivot(pivot),
+			},
+		}
 	}
 
 	/// The signed name of the pivot.
 	#[must_use]
 	pub fn name(&self) -> &str {
-		&self.name.0
+		&self.entries.name.0
 	}
 
 	/// The configuration of the only supported workload.
 	#[must_use]
 	pub fn pivot(&self) -> &PivotConfigV3 {
-		let WorkloadV3::Pivot(pivot) = &self.workload;
+		let WorkloadV3::Pivot(pivot) = &self.entries.workload;
 		pivot
 	}
 }

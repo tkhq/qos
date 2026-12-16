@@ -291,8 +291,8 @@ async fn operators_boot_and_post_shares(
 		client_ok(&generate);
 		let json: serde_json::Value =
 			serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-		assert_eq!(json["workloads"]["pivot"]["type"], "pivot");
-		assert_eq!(json["workloads"]["pivot"]["restart"], "always");
+		assert_eq!(json["workloads"]["entries"]["pivot"]["type"], "pivot");
+		assert_eq!(json["workloads"]["entries"]["pivot"]["restart"], "always");
 		if nonce == "0" {
 			assert_eq!(json["enclave"]["mode"], "debug");
 			assert_eq!(json["bridgeConfig"][0]["port"], "3000");

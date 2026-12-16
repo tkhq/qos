@@ -190,13 +190,13 @@ fn workload_names_are_validated_and_signed() {
 	let mut envelope = fixture().envelope(&[0, 1]);
 	let hash = envelope.manifest.manifest_hash();
 	let mut json = serde_json::to_value(&envelope).unwrap();
-	let pivot = json["manifest"]["workloads"]["pivot"].clone();
+	let pivot = json["manifest"]["workloads"]["entries"]["pivot"].clone();
 	for name in ["", "-a", "a-", "a_b", "A", "é", &"x".repeat(64)] {
-		json["manifest"]["workloads"] = json!({(name): pivot});
+		json["manifest"]["workloads"]["entries"] = json!({(name): pivot});
 		assert!(decode(&json).is_err(), "{name}");
 	}
 	for name in ["1", "a-b", &"x".repeat(63)] {
-		json["manifest"]["workloads"] = json!({(name): pivot});
+		json["manifest"]["workloads"]["entries"] = json!({(name): pivot});
 		assert!(decode(&json).is_ok(), "{name}");
 	}
 	envelope.manifest.workloads = WorkloadsV3::single_pivot(
@@ -280,7 +280,7 @@ fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 	assert_eq!(manifest["namespace"]["type"], "namespace");
 	assert_eq!(manifest["manifestSet"]["type"], "thresholdSet");
 	assert_eq!(manifest["shareSet"]["members"][0]["type"], "operator");
-	assert_eq!(manifest["workloads"]["pivot"]["type"], "pivot");
+	assert_eq!(manifest["workloads"]["entries"]["pivot"]["type"], "pivot");
 	assert_eq!(manifest["enclave"]["type"], "nitro");
 	assert_eq!(manifest["enclave"]["pcr1"], qos_hex::encode(&[1; 48]));
 	assert_eq!(
@@ -292,7 +292,7 @@ fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
 		json!({"type": "hpkeMlKem1024EphMlDsa87"})
 	);
 	assert_eq!(
-		manifest["workloads"]["pivot"]["hash"],
+		manifest["workloads"]["entries"]["pivot"]["hash"],
 		qos_hex::encode(&[7; 32])
 	);
 	let quorum_key_id = &manifest["namespace"]["quorumKeyId"];
@@ -367,12 +367,12 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 			},
 			"sharePostTransport": {"type": "hpkeP256EphP256"},
 			"keyForwardTransport": {"type": "hpkeMlKem1024EphMlDsa87"},
-			"workloads": {"pivot": {
+			"workloads": {"type": "namedWorkloads", "entries": {"pivot": {
 				"type": "pivot",
 				"hash": qos_hex::encode(&[7; 32]),
 				"restart": "never",
 				"args": [],
-			}},
+			}}},
 			"enclave": {
 				"mode": "attested",
 				"type": "nitro",
@@ -423,23 +423,34 @@ fn invalid_v3_layout_is_rejected_before_boot() {
 		edit(&|j| j["manifest"]["pivot"] = json!({})),
 		edit(&|j| j["manifest"]["volumes"] = json!({})),
 		edit(&|j| j["manifest"]["workloads"] = json!({})),
+		edit(&|j| j["manifest"]["workloads"]["entries"] = json!({})),
 		edit(&|j| {
-			j["manifest"]["workloads"]["second"] =
-				valid["manifest"]["workloads"]["pivot"].clone();
+			j["manifest"]["workloads"].as_object_mut().unwrap().remove("type");
+		}),
+		edit(&|j| j["manifest"]["workloads"]["extra"] = json!(1)),
+		edit(&|j| {
+			j["manifest"]["workloads"]["entries"]["second"] =
+				valid["manifest"]["workloads"]["entries"]["pivot"].clone();
 		}),
 		edit(&|j| {
 			j["manifest"]["enclave"].as_object_mut().unwrap().remove("mode");
 		}),
 		edit(&|j| j["manifest"]["enclave"]["mode"] = json!("unknown")),
-		edit(&|j| j["manifest"]["workloads"]["pivot"]["name"] = json!("pivot")),
 		edit(&|j| {
-			j["manifest"]["workloads"]["pivot"]["restart"] = json!("Never");
+			j["manifest"]["workloads"]["entries"]["pivot"]["name"] =
+				json!("pivot");
 		}),
 		edit(&|j| {
-			j["manifest"]["workloads"]["pivot"]["bridgeConfig"] = json!([]);
+			j["manifest"]["workloads"]["entries"]["pivot"]["restart"] =
+				json!("Never");
 		}),
 		edit(&|j| {
-			j["manifest"]["workloads"]["pivot"]["debugMode"] = json!(false);
+			j["manifest"]["workloads"]["entries"]["pivot"]["bridgeConfig"] =
+				json!([]);
+		}),
+		edit(&|j| {
+			j["manifest"]["workloads"]["entries"]["pivot"]["debugMode"] =
+				json!(false);
 		}),
 		edit(&|j| {
 			j["manifest"]["bridgeConfig"] = json!([
@@ -470,7 +481,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 	};
 	let env = |vars: Value| {
 		edit(&|json| {
-			json["manifest"]["workloads"]["pivot"]["env"] =
+			json["manifest"]["workloads"]["entries"]["pivot"]["env"] =
 				json!({"type": "envVars", "vars": vars});
 		})
 	};
@@ -487,7 +498,8 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 		}),
 		edit(&|json| json["manifest"]["dns"] = json!({"resolvers": []})),
 		edit(&|json| {
-			json["manifest"]["workloads"]["pivot"]["type"] = json!("namespace");
+			json["manifest"]["workloads"]["entries"]["pivot"]["type"] =
+				json!("namespace");
 		}),
 		edit(&|json| {
 			json["manifest"]["sharePostTransport"] =
