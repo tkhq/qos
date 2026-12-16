@@ -70,7 +70,7 @@ where
 	U: serde::de::DeserializeOwned,
 {
 	let decoded = if is_v3 {
-		v3::reject_duplicate_members(buf)
+		qos_json::reject_duplicate_members(buf)
 			.and_then(|()| serde_json::from_slice(buf))
 			.map(v3)
 	} else {

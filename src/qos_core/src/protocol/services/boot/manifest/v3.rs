@@ -30,8 +30,7 @@ use qos_key_set::{
 	VerifyingKey, base64url, domain::MANIFEST_APPROVAL, legacy::P256KeyId,
 };
 use serde::{
-	Deserialize, Deserializer, Serialize, Serializer,
-	de::{Error as _, MapAccess, SeqAccess, Visitor},
+	Deserialize, Deserializer, Serialize, Serializer, de::Error as _,
 	ser::Error as _,
 };
 use serde_json::Value;
@@ -435,79 +434,6 @@ mod dns_node {
 		)
 		.map(Some)
 	}
-}
-
-/// Check that no JSON object in `json` repeats a member name. Serde keeps
-/// only the last of repeated members, so this runs on the raw input.
-pub(super) fn reject_duplicate_members(json: &[u8]) -> serde_json::Result<()> {
-	struct Unique;
-
-	impl<'de> Deserialize<'de> for Unique {
-		fn deserialize<D: Deserializer<'de>>(
-			deserializer: D,
-		) -> Result<Self, D::Error> {
-			deserializer.deserialize_any(Unique)
-		}
-	}
-
-	impl<'de> Visitor<'de> for Unique {
-		type Value = Self;
-
-		fn expecting(
-			&self,
-			formatter: &mut std::fmt::Formatter<'_>,
-		) -> std::fmt::Result {
-			formatter.write_str("JSON without duplicate member names")
-		}
-
-		fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_str<E>(self, _: &str) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_unit<E>(self) -> Result<Self, E> {
-			Ok(self)
-		}
-
-		fn visit_seq<A: SeqAccess<'de>>(
-			self,
-			mut seq: A,
-		) -> Result<Self, A::Error> {
-			while seq.next_element::<Self>()?.is_some() {}
-			Ok(self)
-		}
-
-		fn visit_map<A: MapAccess<'de>>(
-			self,
-			mut map: A,
-		) -> Result<Self, A::Error> {
-			let mut names = HashSet::new();
-			while let Some(name) = map.next_key::<String>()? {
-				if !names.insert(name) {
-					return Err(A::Error::custom("duplicate JSON member name"));
-				}
-				map.next_value::<Self>()?;
-			}
-			Ok(self)
-		}
-	}
-
-	serde_json::from_slice::<Unique>(json).map(|_| ())
 }
 
 /// A namespace and its nonce (v3).
@@ -919,7 +845,7 @@ impl ManifestV3 {
 	/// # Errors
 	/// Rejects unknown fields, duplicate members and repeated server ports.
 	pub fn parse_bridges(json: &str) -> serde_json::Result<Vec<BridgeConfig>> {
-		reject_duplicate_members(json.as_bytes())?;
+		qos_json::reject_duplicate_members(json.as_bytes())?;
 		bridges_v3(&mut serde_json::Deserializer::from_str(json))
 	}
 

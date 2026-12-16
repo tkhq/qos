@@ -45,6 +45,92 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
 	serde_json::from_slice(bytes)
 }
 
+/// Check that no JSON object in `json` repeats a member name.
+///
+/// Deserializing through `serde_json::Value` or a map keeps only the last of
+/// repeated members, so run this on the raw input before typed parsing when a
+/// document must have exactly one meaning.
+///
+/// # Errors
+///
+/// Returns an error if `json` is not valid JSON or an object repeats a member
+/// name.
+pub fn reject_duplicate_members(json: &[u8]) -> serde_json::Result<()> {
+	use serde::de::{
+		Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor,
+	};
+	use std::collections::HashSet;
+
+	struct Unique;
+
+	impl<'de> Deserialize<'de> for Unique {
+		fn deserialize<D: Deserializer<'de>>(
+			deserializer: D,
+		) -> Result<Self, D::Error> {
+			deserializer.deserialize_any(Unique)
+		}
+	}
+
+	impl<'de> Visitor<'de> for Unique {
+		type Value = Self;
+
+		fn expecting(
+			&self,
+			formatter: &mut std::fmt::Formatter<'_>,
+		) -> std::fmt::Result {
+			formatter.write_str("JSON without duplicate member names")
+		}
+
+		fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_unit<E>(self) -> Result<Self, E> {
+			Ok(self)
+		}
+
+		fn visit_seq<A: SeqAccess<'de>>(
+			self,
+			mut seq: A,
+		) -> Result<Self, A::Error> {
+			while seq.next_element::<Self>()?.is_some() {}
+			Ok(self)
+		}
+
+		fn visit_map<A: MapAccess<'de>>(
+			self,
+			mut map: A,
+		) -> Result<Self, A::Error> {
+			let mut names = HashSet::new();
+			while let Some(name) = map.next_key::<String>()? {
+				if !names.insert(name) {
+					return Err(A::Error::custom("duplicate JSON member name"));
+				}
+				map.next_value::<Self>()?;
+			}
+			Ok(self)
+		}
+	}
+
+	serde_json::from_slice::<Unique>(json).map(|_| ())
+}
+
 /// Hash a typed value after QOS canonical JSON serialization.
 ///
 /// # Errors
@@ -338,6 +424,19 @@ mod tests {
 	fn hash_raw_json_slice(bytes: &[u8]) -> serde_json::Result<Hash256> {
 		let canonical = canonicalize_raw_slice(bytes)?;
 		Ok(sha_256(&canonical))
+	}
+
+	#[test]
+	fn reject_duplicate_members_finds_repeats_at_any_depth() {
+		assert!(reject_duplicate_members(br#"{"a":1,"b":[{"c":2}]}"#).is_ok());
+		for json in [
+			&br#"{"a":1,"a":2}"#[..],
+			br#"{"x":{"a":1,"a":1}}"#,
+			br#"[{"b":true},{"a":1,"a":null}]"#,
+			br#"{"a":1"#,
+		] {
+			assert!(reject_duplicate_members(json).is_err());
+		}
 	}
 
 	#[test]
