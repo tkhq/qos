@@ -3,8 +3,8 @@ use crate::{
 	alg::Suite,
 	cbor::{self, Value},
 	domain::SigningDomain,
-	ml_dsa::SIGNATURE_LEN,
 };
+use qos_crypto::ml_dsa;
 
 const TAG_COSE_SIGN1: u64 = 18;
 const LABEL_ALG: i64 = 1;
@@ -14,7 +14,7 @@ const LABEL_KID: i64 = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
 	kid: [u8; 32],
-	signature: Box<[u8; SIGNATURE_LEN]>,
+	signature: ml_dsa::Signature,
 }
 
 fn protected_header(kid: &[u8; 32]) -> Vec<u8> {
@@ -44,19 +44,19 @@ pub(crate) fn signing_input<Id: SigningKeyId>(
 impl Signature {
 	pub(crate) fn new(
 		kid: &impl SigningKeyId,
-		signature: Box<[u8; SIGNATURE_LEN]>,
+		signature: ml_dsa::Signature,
 	) -> Self {
 		Self { kid: *kid.key_id().digest(), signature }
 	}
 
-	pub(crate) fn bytes_for(
+	pub(crate) fn signature_for(
 		&self,
 		kid: &impl SigningKeyId,
-	) -> Result<&[u8], Error> {
+	) -> Result<&ml_dsa::Signature, Error> {
 		if *kid.key_id().digest() != self.kid {
 			return Err(Error::Signature);
 		}
-		Ok(&self.signature[..])
+		Ok(&self.signature)
 	}
 
 	pub(crate) fn protected_header(&self) -> Vec<u8> {
@@ -72,7 +72,7 @@ impl Signature {
 					Value::Bytes(protected),
 					Value::Map(Vec::new()),
 					Value::Null,
-					Value::Bytes(&self.signature[..]),
+					Value::Bytes(self.signature.as_bytes()),
 				])),
 			)],
 		)
@@ -96,10 +96,11 @@ impl Signature {
 		if alg.as_int() != Some(Suite::MlDsa87.alg()) {
 			return Err(Error::Signature);
 		}
-		let signature = signature
-			.as_byte_array::<SIGNATURE_LEN>()
-			.ok_or(Error::Signature)?;
-		Ok(Self { kid, signature: Box::new(signature) })
+		let signature = ml_dsa::Signature::from_bytes(
+			signature.as_bytes().ok_or(Error::Signature)?,
+		)
+		.map_err(|_| Error::Signature)?;
+		Ok(Self { kid, signature })
 	}
 
 	/// The signature record in deterministic CBOR.

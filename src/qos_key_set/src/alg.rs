@@ -6,7 +6,7 @@ use KeyUse::{
 	QuorumSigning,
 };
 
-/// The algorithm suite a key id names.
+/// Algorithms recognized in QOS key IDs.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Suite {
@@ -80,38 +80,5 @@ impl Suite {
 
 	pub(crate) fn from_text_name(name: &str) -> Option<Self> {
 		Self::ALL.into_iter().find(|suite| suite.text_name() == name)
-	}
-}
-
-/// A suite whose public key is a `COSE_Key`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CoseKeySuite {
-	MlDsa87,
-	MlKem1024P384Hpke,
-}
-
-impl CoseKeySuite {
-	pub(crate) fn from_alg(alg: i64) -> Option<Self> {
-		[Self::MlDsa87, Self::MlKem1024P384Hpke]
-			.into_iter()
-			.find(|suite| Suite::from(*suite).alg() == alg)
-	}
-
-	pub(crate) fn is_valid_public_key(self, bytes: &[u8]) -> bool {
-		match self {
-			Self::MlDsa87 => bytes.len() == 2592,
-			Self::MlKem1024P384Hpke => {
-				bytes.len() == 1665 && crate::hpke::is_valid_public_key(bytes)
-			}
-		}
-	}
-}
-
-impl From<CoseKeySuite> for Suite {
-	fn from(suite: CoseKeySuite) -> Self {
-		match suite {
-			CoseKeySuite::MlDsa87 => Self::MlDsa87,
-			CoseKeySuite::MlKem1024P384Hpke => Self::MlKem1024P384Hpke,
-		}
 	}
 }

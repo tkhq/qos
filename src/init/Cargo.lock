@@ -1265,7 +1265,11 @@ dependencies = [
 name = "qos_crypto"
 version = "0.17.0"
 dependencies = [
+ "aes-gcm",
+ "chacha20",
  "getrandom 0.4.3",
+ "hpke",
+ "ml-dsa",
  "sha2",
  "thiserror",
  "vsss-rs",
@@ -1294,12 +1298,9 @@ dependencies = [
 name = "qos_key_set"
 version = "0.17.0"
 dependencies = [
- "aes-gcm",
- "chacha20",
  "getrandom 0.4.3",
  "hkdf",
- "hpke",
- "ml-dsa",
+ "qos_crypto",
  "qos_encoding",
  "qos_p256",
  "sha2",

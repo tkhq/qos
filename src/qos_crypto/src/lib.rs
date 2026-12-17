@@ -5,6 +5,10 @@ use std::fmt;
 use sha2::Digest;
 use thiserror::Error;
 
+#[cfg(feature = "hpke")]
+pub mod hpke;
+#[cfg(feature = "ml-dsa")]
+pub mod ml_dsa;
 pub mod n_choose_k;
 pub mod shamir;
 

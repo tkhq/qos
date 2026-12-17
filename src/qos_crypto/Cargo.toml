@@ -13,7 +13,19 @@ categories = ["cryptography"]
 [lints]
 workspace = true
 
+[features]
+ml-dsa = ["dep:ml-dsa"]
+hpke = ["dep:hpke", "dep:aes-gcm", "dep:chacha20"]
+
+[package.metadata.cargo-machete]
+# Enable zeroization in the HPKE backend.
+ignored = ["aes-gcm"]
+
 [dependencies]
+aes-gcm = { workspace = true, optional = true }
+chacha20 = { workspace = true, optional = true }
+hpke = { workspace = true, optional = true }
+ml-dsa = { workspace = true, optional = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 vsss-rs = { workspace = true }
@@ -22,5 +34,6 @@ zeroize = { workspace = true, features = ["alloc"] }
 
 
 [dev-dependencies]
+serde_json = { workspace = true }
 qos_encoding = { path = "../qos_encoding" }
 rand = { workspace = true, features = ["thread_rng"] }

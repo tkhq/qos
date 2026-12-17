@@ -13,28 +13,21 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
-aes-gcm = { workspace = true }
-chacha20 = { workspace = true }
 getrandom = { workspace = true, features = ["sys_rng"] }
 hkdf = { workspace = true }
-hpke = { workspace = true }
-ml-dsa = { workspace = true }
+qos_crypto = { workspace = true, features = ["ml-dsa", "hpke"] }
 qos_encoding = { workspace = true }
 qos_p256 = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true, features = ["derive"] }
 
-[package.metadata.cargo-machete]
-# Listed only to turn on its zeroize feature in hpke's graph.
-ignored = ["aes-gcm"]
-
 [dev-dependencies]
 qos_key_set = { path = ".", features = ["client"] }
 serde_json = { workspace = true }
 
 [features]
-# Operator key holder, for qos_client
+# Operator signing for qos_client
 client = []
 # Exposes the strict CBOR decoder to the fuzz targets in fuzz/
 fuzzing = []

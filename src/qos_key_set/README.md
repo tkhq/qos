@@ -3,6 +3,14 @@
 This crate provides ML-DSA-87 signatures and hybrid ML-KEM-1024+P-384 HPKE
 for QOS. Each key type exposes the operations allowed for its role.
 
+## Key IDs and fingerprints
+
+Use `CoseKey::key_id()` to pin a QOS public key. The ID pairs its algorithm
+with a SHA-256 thumbprint of the inner COSE key. Use
+`sha256_fingerprint()` on a `qos_crypto` public key when an application
+needs the hash of the raw key bytes. Legacy P-256 IDs retain their raw
+public key digest for compatibility.
+
 ## Sign and verify
 
 Load a role-specific seed with `from_file` or `from_file_contents`.

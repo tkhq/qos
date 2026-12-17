@@ -1,8 +1,9 @@
 use crate::{
 	Error, KeyId, ObjectType,
-	alg::{CoseKeySuite, Suite},
+	alg::Suite,
 	cbor::{self, Value},
 };
+use qos_crypto::{hpke, ml_dsa};
 
 const LABEL_KTY: i64 = 1;
 const LABEL_ALG: i64 = 3;
@@ -11,16 +12,14 @@ const LABEL_PUB: i64 = -1;
 
 /// A public key encoded as a `COSE_Key`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CoseKey {
-	suite: CoseKeySuite,
-	public_key: Vec<u8>,
+pub enum CoseKey {
+	/// ML-DSA signing public key.
+	MlDsa87(ml_dsa::VerifyingKey),
+	/// Hybrid HPKE recipient public key.
+	MlKem1024P384Hpke(hpke::EncapsulationKey),
 }
 
 impl CoseKey {
-	pub(crate) fn new(suite: CoseKeySuite, public_key: Vec<u8>) -> Self {
-		Self { suite, public_key }
-	}
-
 	/// Parse a key record and check that the key hashes to the id the caller
 	/// already trusts.
 	///
@@ -41,36 +40,46 @@ impl CoseKey {
 		let [kty, alg, public_key] = cose_key
 			.fields([LABEL_KTY, LABEL_ALG, LABEL_PUB])
 			.ok_or(Error::PublicKey)?;
-		let suite = alg
-			.as_int()
-			.and_then(CoseKeySuite::from_alg)
-			.ok_or(Error::PublicKey)?;
-		let public_key = public_key.as_bytes().ok_or(Error::PublicKey)?;
-		if *kty != Value::Uint(KTY_AKP)
-			|| !suite.is_valid_public_key(public_key)
-		{
+		if *kty != Value::Uint(KTY_AKP) {
 			return Err(Error::PublicKey);
 		}
-		Ok(Self::new(suite, public_key.to_vec()))
+		let bytes = public_key.as_bytes().ok_or(Error::PublicKey)?;
+		match alg.as_int().and_then(Suite::from_alg) {
+			Some(Suite::MlDsa87) => ml_dsa::VerifyingKey::from_bytes(bytes)
+				.map(Self::MlDsa87)
+				.map_err(|_| Error::PublicKey),
+			Some(Suite::MlKem1024P384Hpke) => {
+				hpke::EncapsulationKey::from_bytes(bytes)
+					.map(Self::MlKem1024P384Hpke)
+					.map_err(|_| Error::PublicKey)
+			}
+			_ => Err(Error::PublicKey),
+		}
 	}
 
 	/// The algorithm suite of the key.
 	#[must_use]
 	pub fn suite(&self) -> Suite {
-		self.suite.into()
+		match self {
+			Self::MlDsa87(_) => Suite::MlDsa87,
+			Self::MlKem1024P384Hpke(_) => Suite::MlKem1024P384Hpke,
+		}
 	}
 
 	/// The raw public key bytes.
 	#[must_use]
 	pub fn public_key(&self) -> &[u8] {
-		&self.public_key
+		match self {
+			Self::MlDsa87(key) => key.as_bytes(),
+			Self::MlKem1024P384Hpke(key) => key.as_bytes(),
+		}
 	}
 
 	pub(crate) fn cose_key(&self) -> Value<'_> {
 		Value::Map(vec![
 			(Value::int(LABEL_KTY), Value::Uint(KTY_AKP)),
 			(Value::int(LABEL_ALG), Value::int(self.suite().alg())),
-			(Value::int(LABEL_PUB), Value::Bytes(&self.public_key)),
+			(Value::int(LABEL_PUB), Value::Bytes(self.public_key())),
 		])
 	}
 

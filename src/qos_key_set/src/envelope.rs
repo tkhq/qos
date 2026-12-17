@@ -3,17 +3,14 @@ use crate::{
 	alg::Suite,
 	cbor::{self, Value},
 	domain::EncryptionDomain,
-	hpke::ENC_LEN,
 };
-
-const TAG_LEN: usize = 16;
+use qos_crypto::hpke::SealedMessage;
 
 /// An HPKE base-mode encryption envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
 	kid: [u8; 32],
-	enc: [u8; ENC_LEN],
-	ciphertext: Vec<u8>,
+	sealed: SealedMessage,
 }
 
 fn alg() -> Value<'static> {
@@ -32,22 +29,18 @@ pub(crate) fn hpke_info(
 }
 
 impl Envelope {
-	pub(crate) fn new(
-		kid: &OneTimeTargetKeyId,
-		enc: &[u8; ENC_LEN],
-		ciphertext: Vec<u8>,
-	) -> Self {
-		Self { kid: *kid.key_id().digest(), enc: *enc, ciphertext }
+	pub(crate) fn new(kid: &OneTimeTargetKeyId, sealed: SealedMessage) -> Self {
+		Self { kid: *kid.key_id().digest(), sealed }
 	}
 
-	pub(crate) fn parts_for_recipient(
+	pub(crate) fn sealed_for_recipient(
 		&self,
 		kid: &OneTimeTargetKeyId,
-	) -> Result<(&[u8; ENC_LEN], &[u8]), Error> {
+	) -> Result<&SealedMessage, Error> {
 		if kid.key_id().digest() != &self.kid {
 			return Err(Error::Decryption);
 		}
-		Ok((&self.enc, &self.ciphertext))
+		Ok(&self.sealed)
 	}
 
 	/// Parse an envelope.
@@ -61,13 +54,16 @@ impl Envelope {
 		let [alg_value, kid, enc, ciphertext] =
 			value.as_record(ObjectType::Envelope)?;
 		let ciphertext = ciphertext.as_bytes().ok_or(Error::Envelope)?;
-		if *alg_value != alg() || ciphertext.len() < TAG_LEN {
+		if *alg_value != alg() {
 			return Err(Error::Envelope);
 		}
 		Ok(Self {
 			kid: kid.as_byte_array().ok_or(Error::Envelope)?,
-			enc: enc.as_byte_array().ok_or(Error::Envelope)?,
-			ciphertext: ciphertext.to_vec(),
+			sealed: SealedMessage::from_parts(
+				enc.as_bytes().ok_or(Error::Envelope)?,
+				ciphertext,
+			)
+			.map_err(|_| Error::Envelope)?,
 		})
 	}
 
@@ -79,8 +75,8 @@ impl Envelope {
 			[
 				alg(),
 				Value::Bytes(&self.kid),
-				Value::Bytes(&self.enc),
-				Value::Bytes(&self.ciphertext),
+				Value::Bytes(self.sealed.enc()),
+				Value::Bytes(self.sealed.ciphertext()),
 			],
 		)
 		.encode()

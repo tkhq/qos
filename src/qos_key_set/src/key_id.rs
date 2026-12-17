@@ -9,7 +9,12 @@ use qos_encoding::base64url;
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 
-/// A key ID pairs an algorithm suite with a 32-byte digest.
+/// A QOS identity used to pin a public key and its algorithm.
+///
+/// For ML-DSA and hybrid HPKE, the digest covers the deterministic
+/// `COSE_Key`. The raw key fingerprint from `qos_crypto` covers only the
+/// public key bytes. Legacy P-256 IDs use that raw fingerprint.
+/// Compare the complete ID when checking a pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyId {
 	suite: Suite,

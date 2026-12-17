@@ -1,10 +1,9 @@
-//! Key holders, typed public keys and ids, signatures, targets, envelopes,
+//! Key roles, typed public keys and ids, signatures, targets, envelopes,
 //! and seed files.
 
 mod common;
 
 use common::{SEED_HEX, quorum};
-use qos_encoding::base64url;
 use qos_key_set::Error::SeedFile;
 use qos_key_set::{
 	Envelope, EphemeralKeyId, EphemeralKeys, Error, KeyId,
@@ -345,18 +344,13 @@ fn the_decoder_refuses_cbor_outside_the_deterministic_profile() {
 }
 
 #[test]
-fn base64url_round_trips_every_tail_length_and_rejects_non_canonical_text() {
-	for (bytes, text) in [
-		(b"".as_slice(), ""),
-		(b"f", "Zg"),
-		(b"\xfb\xff", "-_8"),
-		(b"foo", "Zm9v"),
-	] {
-		assert_eq!(base64url::encode(bytes), text);
-		assert_eq!(base64url::decode(text).unwrap(), bytes);
-	}
-
-	for text in ["A", "AB", "AAB", "AA==", "AA AA", "AA+/", "AAAA\n"] {
-		assert!(base64url::decode(text).is_err(), "{text:?}");
-	}
+fn raw_fingerprints_and_qos_key_ids_hash_different_representations() {
+	let public =
+		qos_crypto::ml_dsa::SigningKey::from_seed(&[7; 32]).verifying_key();
+	let fingerprint = public.sha256_fingerprint();
+	let key = qos_key_set::CoseKey::MlDsa87(public);
+	let id = key.key_id();
+	assert_eq!(fingerprint, qos_crypto::sha_256(key.public_key()));
+	assert_ne!(id.digest(), &fingerprint);
+	assert_eq!(qos_key_set::CoseKey::parse(&key.to_cbor(), &id).unwrap(), key);
 }
