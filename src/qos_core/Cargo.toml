@@ -17,8 +17,10 @@ workspace = true
 qos_crypto = { workspace = true }
 qos_hex = { workspace = true, features = ["serde"] }
 qos_json = { workspace = true }
+qos_key_set = { path = "../qos_key_set", version = "0.17.0" }
 qos_p256 = { workspace = true }
 qos_nsm = { workspace = true, default-features = false }
+getrandom = { workspace = true }
 
 etherparse = { workspace = true, optional = true }
 nix = { workspace = true }
@@ -29,7 +31,7 @@ borsh = { workspace = true }
 aws-nitro-enclaves-nsm-api = { workspace = true }
 
 serde_bytes = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true, features = ["alloc"] }
@@ -39,6 +41,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-th
 tokio-vsock = { workspace = true }
 
 [dev-dependencies]
+qos_key_set = { path = "../qos_key_set", features = ["client"] }
 qos_test_primitives = { path = "../qos_test_primitives" }
 qos_p256 = { workspace = true, features = ["mock"] }
 qos_nsm = { workspace = true, features = ["mock"], default-features = false }

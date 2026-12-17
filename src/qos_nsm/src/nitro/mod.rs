@@ -59,6 +59,9 @@ pub const ATTESTABLE_PCR_COUNT: u16 = 32;
 /// SHA384 PCR byte length.
 pub const PCR_SHA384_LEN: usize = 48;
 
+/// Length of the two uncompressed P-256 points in an attested key.
+pub const P256_PUBLIC_LEN: usize = 130;
+
 /// Release-pinned initial value for QOS manifest commitment PCRs.
 pub const MANIFEST_COMMITMENT_INITIAL_PCR: [u8; PCR_SHA384_LEN] =
 	[0u8; PCR_SHA384_LEN];
@@ -114,10 +117,17 @@ impl PublicKeyCommitmentKind for Setup {}
 impl PublicKeyCommitmentKind for Live {}
 
 /// Binds the manifest hash to an ephemeral auth key ID.
-pub trait AuthCommitmentKind: ManifestCommitmentKind {}
+pub trait AuthCommitmentKind: ManifestCommitmentKind {
+	/// The P-256 key commitment attested beside the auth key ID.
+	type PublicKey: PublicKeyCommitmentKind;
+}
 
-impl AuthCommitmentKind for SetupAuth {}
-impl AuthCommitmentKind for LiveAuth {}
+impl AuthCommitmentKind for SetupAuth {
+	type PublicKey = Setup;
+}
+impl AuthCommitmentKind for LiveAuth {
+	type PublicKey = Live;
+}
 
 /// Setup ephemeral auth key ID bound to the manifest hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,6 +381,57 @@ pub fn verify_attestation_doc_manifest_commitment<
 	verify_attestation_doc_pcr(attestation_doc, K::PCR_INDEX, &expected)
 }
 
+/// Verify the auth key ID commitment and the P-256 key commitment beside it.
+///
+/// The attested public key is the P-256 key followed by the CBOR auth key
+/// ID. A setup document may hold only the auth key ID, in which case the
+/// setup P-256 commitment PCR must be unextended.
+///
+/// # Errors
+///
+/// Returns [`AttestError`] if validation fails.
+pub fn verify_attestation_doc_auth_commitment<K: AuthCommitmentKind>(
+	attestation_doc: &AttestationDoc,
+	manifest_hash: &[u8],
+) -> Result<(), AttestError> {
+	require_attestable_pcrs(attestation_doc)?;
+	let public_key: &[u8] = attestation_doc
+		.public_key
+		.as_deref()
+		.ok_or(AttestError::MissingPubKey)?;
+	let (p256_pcr, auth_id) = if K::PCR_INDEX == SetupAuth::PCR_INDEX
+		&& public_key.len() < P256_PUBLIC_LEN
+	{
+		(MANIFEST_COMMITMENT_INITIAL_PCR, public_key)
+	} else {
+		let (p256, auth_id) = public_key
+			.split_at_checked(P256_PUBLIC_LEN)
+			.ok_or(AttestError::InvalidPubKey)?;
+		qos_p256::P256Public::from_bytes(p256)
+			.map_err(|_| AttestError::InvalidPubKey)?;
+		(
+			expected_manifest_commitment_pcr::<K::PublicKey>(
+				manifest_hash,
+				p256,
+			)?,
+			auth_id,
+		)
+	};
+	if auth_id.is_empty() {
+		return Err(AttestError::InvalidPubKey);
+	}
+	verify_attestation_doc_pcr(
+		attestation_doc,
+		K::PublicKey::PCR_INDEX,
+		&p256_pcr,
+	)?;
+	verify_attestation_doc_pcr(
+		attestation_doc,
+		K::PCR_INDEX,
+		&expected_auth_commitment_pcr::<K>(manifest_hash, auth_id)?,
+	)
+}
+
 /// Verify the manifest-only PCR18 commitment.
 ///
 /// Kept separate from [`verify_attestation_doc_against_manifest`] for documents
@@ -448,6 +509,29 @@ pub fn verify_attestation_doc_against_manifest<K: PublicKeyCommitmentKind>(
 	)?;
 
 	Ok(())
+}
+
+/// Verify a QOS attestation document that also attests an auth key ID.
+///
+/// # Errors
+///
+/// Returns [`AttestError`] if validation fails.
+pub fn verify_attestation_doc_against_manifest_auth<K: AuthCommitmentKind>(
+	attestation_doc: &AttestationDoc,
+	expected: ManifestAttestationInput<'_>,
+) -> Result<(), AttestError> {
+	verify_attestation_doc_against_user_input(
+		attestation_doc,
+		expected.manifest_hash,
+		expected.pcr0,
+		expected.pcr1,
+		expected.pcr2,
+		expected.pcr3,
+	)?;
+	verify_attestation_doc_auth_commitment::<K>(
+		attestation_doc,
+		expected.manifest_hash,
+	)
 }
 
 /// Verify a setup/boot QOS attestation document.

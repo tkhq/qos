@@ -40,7 +40,6 @@ impl fmt::Debug for AttestationInputs {
 
 impl AttestationInputs {
 	/// Build inputs from an ephemeral public key and a manifest envelope.
-	/// Supports v0, v1 and v2 manifests.
 	#[must_use]
 	pub fn new(
 		ephemeral_public_key: P256Public,

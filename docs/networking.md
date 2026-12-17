@@ -165,9 +165,8 @@ gRPC endpoint to talk to.
 
 ## Bridge Configuration
 
-Bridge configuration lives in the manifest under `pivot.bridge_config`. The
-currently implemented variant is `server`, which means "accept connections on
-the host and forward them into the enclave app."
+Bridge configuration lives in the v3 manifest's top-level `bridgeConfig`.
+A `server` bridge accepts connections on the host and forwards them into the enclave app.
 
 ```json
 [

@@ -36,6 +36,16 @@ impl CoseKey {
 		Ok(key)
 	}
 
+	/// Parse a key record without checking its key ID.
+	///
+	/// # Errors
+	///
+	/// Returns an error if the record is malformed or the public key is
+	/// invalid or unsupported.
+	pub fn from_cbor(record: &[u8]) -> Result<Self, Error> {
+		Self::from_record(&cbor::decode(record)?).map(|(key, _)| key)
+	}
+
 	pub(crate) fn from_record<'v>(
 		record: &'v Value<'_>,
 	) -> Result<(Self, &'v [u8]), Error> {
