@@ -2,6 +2,7 @@
 //!
 //! - [`inputs`]: construct expected boot inputs from a public key and manifest.
 //! - [`verify`]: standalone chain, signature and boot-input verification.
+//! - [`verifier`]: verify enclaves and signed payloads against an app's pins.
 //! - `cache` (opt-in feature): keep one nonce-free boot attestation available
 //!   until certificate expiry, with one background task refreshing it.
 //!
@@ -22,6 +23,7 @@
 
 mod error;
 pub mod inputs;
+pub mod verifier;
 pub mod verify;
 
 #[cfg(feature = "cache")]

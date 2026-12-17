@@ -32,7 +32,8 @@ pub enum Error {
 	/// Reading the provider's trusted clock failed.
 	#[error("failed to read NSM timestamp: {0}")]
 	Clock(#[source] AttestError),
-	/// The manifest, PCR0-3, live-key commitment, or nonce check failed.
+	/// The manifest, measurement, unused register, live-key commitment or
+	/// nonce check failed.
 	#[error("attestation document does not match the manifest: {0}")]
 	Binding(#[source] AttestError),
 	/// The document's public key differs from the expected live ephemeral key.

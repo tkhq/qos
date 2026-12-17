@@ -35,7 +35,9 @@ impl VerifiedAttestationDocument {
 	/// the live-key commitment in PCR17, the manifest-only commitment in PCR18,
 	/// the expected public key, and absence of a nonce.
 	///
-	/// Also requires the PCR17/PCR18 commitments written by QOS 0.15.0.
+	/// Requires all 32 registers. PCR0–2 must each be nonzero. PCR5–15 and
+	/// PCR19–31 must each contain 48 zero bytes. PCR4 and PCR16 are present
+	/// but their values are outside the live binding.
 	///
 	/// Certificate validity must hold at the supplied verification time and at
 	/// issuance.
@@ -192,7 +194,7 @@ impl<T: NsmProvider + ?Sized> NsmProviderExt for T {}
 /// Parsed document after certificate and signature verification, before
 /// checking the caller's expected boot inputs.
 pub(crate) struct VerifiedDocumentParts {
-	document: AttestationDoc,
+	pub(crate) document: AttestationDoc,
 	/// Earliest certificate expiry, in seconds since the Unix epoch.
 	not_after_unix: u64,
 }
@@ -268,18 +270,12 @@ fn certificate_validity(
 		)
 }
 
-/// Compare parsed document fields with the caller's expected boot inputs.
-///
-/// Check the manifest hash, PCR0-3, live-key commitment (PCR17), manifest-only
-/// commitment (PCR18), public key, and absence of a nonce. This function does
-/// not verify the certificate chain or signature.
-pub(crate) fn check_binding(
+// An independently supplied live key must match the key bound by PCR17.
+fn check_binding(
 	doc: &AttestationDoc,
 	inputs: &AttestationInputs,
 ) -> Result<(), Error> {
-	// Check the manifest hash, PCR0-3, nonce, and PCR17 commitment to the
-	// document's public key. QOS rotates to the live key before pivot startup.
-	nitro::verify_attestation_doc_against_manifest_live(
+	let key = check_manifest_binding(
 		doc,
 		ManifestAttestationInput {
 			manifest_hash: &inputs.manifest_hash,
@@ -288,23 +284,52 @@ pub(crate) fn check_binding(
 			pcr2: &inputs.pcr2,
 			pcr3: &inputs.pcr3,
 		},
-	)
-	.map_err(Error::Binding)?;
-
-	// PCR17 binds the manifest to the document's public key.
-	// Also require that key to match the caller's expected public key.
-	match doc.public_key.as_ref() {
-		Some(pub_key)
-			if pub_key.as_slice() == inputs.ephemeral_public_key.to_bytes() => {}
-		_ => return Err(Error::PublicKeyMismatch),
+	)?;
+	if key != inputs.ephemeral_public_key.to_bytes() {
+		return Err(Error::PublicKeyMismatch);
 	}
+	Ok(())
+}
 
+/// Bind the authenticated document's live key and measurements to the manifest.
+pub(crate) fn check_manifest_binding<'a>(
+	doc: &'a AttestationDoc,
+	expected: ManifestAttestationInput<'_>,
+) -> Result<&'a [u8], Error> {
+	nitro::verify_attestation_doc_against_manifest_live(doc, expected)
+		.map_err(Error::Binding)?;
 	nitro::verify_attestation_doc_manifest_only_commitment(
 		doc,
-		&inputs.manifest_hash,
+		expected.manifest_hash,
 	)
 	.map_err(Error::ManifestOnlyCommitment)?;
-	Ok(())
+
+	let zero = [0; nitro::PCR_SHA384_LEN];
+	let measurements =
+		[expected.pcr0, expected.pcr1, expected.pcr2, expected.pcr3];
+	if measurements.iter().any(|pcr| pcr.len() != zero.len())
+		|| measurements[..3].contains(&zero.as_slice())
+	{
+		return Err(Error::Binding(nitro::AttestError::InvalidPcr));
+	}
+
+	// The live commitment check requires all 32 registers. QOS uses
+	// unsigned images, so PCR8 is also unused. PCR4 identifies the host
+	// and PCR16 commits the setup key, which a live proof does not carry.
+	for index in (5..=15).chain(19..nitro::ATTESTABLE_PCR_COUNT) {
+		let actual = &doc.pcrs[&usize::from(index)];
+		if actual.as_slice() != zero {
+			return Err(Error::Binding(nitro::AttestError::DifferentPcr {
+				index,
+				expected: qos_hex::encode(&zero),
+				actual: qos_hex::encode(actual),
+			}));
+		}
+	}
+	doc.public_key
+		.as_deref()
+		.map(Vec::as_slice)
+		.ok_or(Error::Binding(nitro::AttestError::MissingPubKey))
 }
 
 #[cfg(test)]
