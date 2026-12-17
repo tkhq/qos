@@ -23,7 +23,7 @@ qemu-e2e = []
 qemu-ci = ["qemu-e2e"]
 
 [dependencies]
-qos_encoding = { workspace = true }
+qos_hex = { workspace = true }
 qos_core = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["time"] }

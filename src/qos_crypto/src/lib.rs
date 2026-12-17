@@ -61,7 +61,7 @@ mod test {
 		buf.extend_from_slice(role_arn.as_bytes());
 
 		let digest = sha_384(&buf);
-		let pcr3 = qos_encoding::hex::encode(&digest);
+		let pcr3 = qos_hex::encode(&digest);
 
 		assert_eq!(
 			pcr3,
@@ -76,7 +76,7 @@ mod test {
 		let digest = sha_512(msg);
 
 		assert_eq!(
-			qos_encoding::hex::encode(&digest),
+			qos_hex::encode(&digest),
 			"ed1cd50fc10f1129894f38f0dfa2d00642cfc7302cbf11ec22303d65697e18eb7594a03e2b8b9d3aac58b4b8c9af7d45335ecd34dc779ab1d3516c3e12bd171e"
 		);
 	}

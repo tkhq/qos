@@ -65,7 +65,7 @@ jobs:
           - qos_client
           - qos_core
           - qos_crypto
-          - qos_encoding
+          - qos_hex
           - qos_net
           - qos_p256
           - qos_nsm

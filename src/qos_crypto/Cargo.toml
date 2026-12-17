@@ -35,5 +35,5 @@ zeroize = { workspace = true, features = ["alloc"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }
-qos_encoding = { path = "../qos_encoding" }
+qos_hex = { path = "../qos_hex" }
 rand = { workspace = true, features = ["thread_rng"] }

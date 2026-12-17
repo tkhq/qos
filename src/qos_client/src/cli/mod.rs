@@ -1455,7 +1455,7 @@ mod handlers {
 		});
 
 		let hash = qos_crypto::sha_256(&pivot);
-		let hex_hash = qos_encoding::hex::encode(&hash);
+		let hex_hash = qos_hex::encode(&hash);
 
 		let output_path = opts.output_path();
 		std::fs::write(&output_path, hex_hash.as_bytes()).unwrap_or_else(|e| {

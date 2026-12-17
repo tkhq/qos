@@ -57,20 +57,20 @@ where
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct NitroConfig {
 	/// The hash of the enclave image file
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pcr0: Vec<u8>,
 	/// The hash of the Linux kernel and bootstrap
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pcr1: Vec<u8>,
 	/// The hash of the application
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pcr2: Vec<u8>,
 	/// The hash of the Amazon resource name (ARN) of the IAM role that's
 	/// associated with the EC2 instance.
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pcr3: Vec<u8>,
 	/// DER encoded X509 AWS root certificate
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub aws_root_certificate: Vec<u8>,
 	/// Reference to the commit QOS was built off of.
 	pub qos_commit: String,
@@ -79,10 +79,10 @@ pub struct NitroConfig {
 impl fmt::Debug for NitroConfig {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("NitroConfig")
-			.field("pcr0", &qos_encoding::hex::encode(&self.pcr0))
-			.field("pcr1", &qos_encoding::hex::encode(&self.pcr1))
-			.field("pcr2", &qos_encoding::hex::encode(&self.pcr2))
-			.field("pcr3", &qos_encoding::hex::encode(&self.pcr3))
+			.field("pcr0", &qos_hex::encode(&self.pcr0))
+			.field("pcr1", &qos_hex::encode(&self.pcr1))
+			.field("pcr2", &qos_hex::encode(&self.pcr2))
+			.field("pcr3", &qos_hex::encode(&self.pcr3))
 			.field("qos_commit", &self.qos_commit)
 			.finish_non_exhaustive()
 	}
@@ -201,7 +201,7 @@ impl BridgeConfig {
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct PivotConfig {
 	/// Hash of the pivot binary, taken from the binary as a `Vec<u8>`.
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub hash: Hash256,
 	/// Restart policy for running the pivot binary.
 	pub restart: RestartPolicy,
@@ -232,7 +232,7 @@ pub struct PivotConfig {
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct PivotConfigV0 {
 	/// Hash of the pivot binary, taken from the binary as a `Vec<u8>`.
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub hash: Hash256,
 	/// Restart policy for running the pivot binary.
 	pub restart: RestartPolicy,
@@ -258,7 +258,7 @@ impl fmt::Debug for PivotConfig {
 		let Self { hash, restart, bridge_config: _, debug_mode: _, args } =
 			self;
 		f.debug_struct("PivotConfig")
-			.field("hash", &qos_encoding::hex::encode(hash))
+			.field("hash", &qos_hex::encode(hash))
 			.field("restart", restart)
 			.field("args", &args.join(" "))
 			.finish()
@@ -285,7 +285,7 @@ pub struct QuorumMember {
 	/// verification.
 	pub alias: String,
 	/// `P256Public` as bytes
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pub_key: Vec<u8>,
 }
 
@@ -293,7 +293,7 @@ impl fmt::Debug for QuorumMember {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("QuorumMember")
 			.field("alias", &self.alias)
-			.field("pub_key", &qos_encoding::hex::encode(&self.pub_key))
+			.field("pub_key", &qos_hex::encode(&self.pub_key))
 			.finish()
 	}
 }
@@ -384,14 +384,14 @@ pub struct ShareSet {
 #[serde(rename_all = "camelCase")]
 pub struct MemberPubKey {
 	/// Public key of the member
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub pub_key: Vec<u8>,
 }
 
 impl fmt::Debug for MemberPubKey {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("MemberPubKey")
-			.field("pub_key", &qos_encoding::hex::encode(&self.pub_key))
+			.field("pub_key", &qos_hex::encode(&self.pub_key))
 			.finish()
 	}
 }
@@ -441,7 +441,7 @@ pub struct Namespace {
 	#[serde(with = "qos_json::string_or_numeric")]
 	pub nonce: u32,
 	/// Quorum Key
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub quorum_key: Vec<u8>,
 }
 
@@ -450,7 +450,7 @@ impl fmt::Debug for Namespace {
 		f.debug_struct("Namespace")
 			.field("name", &self.name)
 			.field("nonce", &self.nonce)
-			.field("quorum_key", &qos_encoding::hex::encode(&self.quorum_key))
+			.field("quorum_key", &qos_hex::encode(&self.quorum_key))
 			.finish()
 	}
 }
@@ -575,7 +575,7 @@ impl Manifest {
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct Approval {
 	/// Quorum Member's signature.
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub signature: Vec<u8>,
 	/// Description of the Quorum Member
 	pub member: QuorumMember,
@@ -584,7 +584,7 @@ pub struct Approval {
 impl fmt::Debug for Approval {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Approval")
-			.field("signature", &qos_encoding::hex::encode(&self.signature))
+			.field("signature", &qos_hex::encode(&self.signature))
 			.field("member", &self.member)
 			.finish()
 	}
@@ -736,8 +736,8 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	let expected_hash = *manifest_envelope.pivot_hash();
 	if actual_hash != expected_hash {
 		return Err(ProtocolError::InvalidPivotHash {
-			expected: qos_encoding::hex::encode(&expected_hash),
-			actual: qos_encoding::hex::encode(&actual_hash),
+			expected: qos_hex::encode(&expected_hash),
+			actual: qos_hex::encode(&actual_hash),
 		});
 	}
 
@@ -982,10 +982,7 @@ mod test {
 		let bytes = borsh::to_vec(value).unwrap();
 
 		assert_eq!(bytes.len(), expected_len);
-		assert_eq!(
-			qos_encoding::hex::encode(&sha_256(&bytes)),
-			expected_sha256
-		);
+		assert_eq!(qos_hex::encode(&sha_256(&bytes)), expected_sha256);
 	}
 
 	#[test]

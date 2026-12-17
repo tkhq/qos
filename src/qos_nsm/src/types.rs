@@ -139,7 +139,7 @@ pub enum NsmRequest {
 		/// index the PCR to extend
 		index: u16,
 		/// data to extend it with
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		data: Vec<u8>,
 	},
 	/// Lock `PlatformConfigurationRegister` at `index` from further
@@ -166,21 +166,21 @@ pub enum NsmRequest {
 		#[serde(
 			default,
 			skip_serializing_if = "Option::is_none",
-			with = "qos_encoding::hex::serde::option"
+			with = "qos_hex::serde::option"
 		)]
 		user_data: Option<Vec<u8>>,
 		/// Includes an additional nonce in the `AttestationDoc`.
 		#[serde(
 			default,
 			skip_serializing_if = "Option::is_none",
-			with = "qos_encoding::hex::serde::option"
+			with = "qos_hex::serde::option"
 		)]
 		nonce: Option<Vec<u8>>,
 		/// Includes a user provided public key in the `AttestationDoc`.
 		#[serde(
 			default,
 			skip_serializing_if = "Option::is_none",
-			with = "qos_encoding::hex::serde::option"
+			with = "qos_hex::serde::option"
 		)]
 		public_key: Option<Vec<u8>>,
 	},
@@ -250,7 +250,7 @@ pub enum NsmResponse {
 		/// true if the PCR is read-only, false otherwise
 		lock: bool,
 		/// the current value of the PCR
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		data: Vec<u8>,
 	},
 	/// returned if `PlatformConfigurationRegister` has been successfully
@@ -258,7 +258,7 @@ pub enum NsmResponse {
 	ExtendPCR {
 		/// The new value of the PCR after extending the data into the
 		/// register.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		data: Vec<u8>,
 	},
 	/// returned if `PlatformConfigurationRegister` has been successfully locked
@@ -296,13 +296,13 @@ pub enum NsmResponse {
 	Attestation {
 		/// A signed COSE structure containing a CBOR-encoded
 		/// `AttestationDocument` as the payload.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		document: Vec<u8>,
 	},
 	/// A response containing a number of bytes of entropy.
 	GetRandom {
 		/// The random bytes.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		random: Vec<u8>,
 	},
 	/// An error has occured, and the `NitroSecureModule` could not successfully

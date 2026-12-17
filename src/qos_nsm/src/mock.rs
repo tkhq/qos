@@ -200,9 +200,8 @@ struct MockLeafKey(p384::SecretKey);
 
 impl MockLeafKey {
 	fn new() -> Self {
-		let secret =
-			qos_encoding::hex::decode(MOCK_LEAF_P384_SECRET_HEX.trim())
-				.expect("mock leaf secret fixture is valid hex. qed.");
+		let secret = qos_hex::decode(MOCK_LEAF_P384_SECRET_HEX.trim())
+			.expect("mock leaf secret fixture is valid hex. qed.");
 		Self(
 			p384::SecretKey::from_slice(&secret)
 				.expect("mock leaf secret fixture is a P-384 scalar. qed."),

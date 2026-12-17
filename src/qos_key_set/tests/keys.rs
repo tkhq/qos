@@ -26,7 +26,7 @@ fn ephemeral(hex: &str) -> EphemeralKeys {
 }
 
 fn operator(byte: u8) -> OperatorKeys {
-	let hex = qos_encoding::hex::encode(&[byte; 32]);
+	let hex = qos_hex::encode(&[byte; 32]);
 	OperatorKeys::from_seed(
 		OperatorSeed::from_file_contents(&format!("op-seed-v1:{hex}")).unwrap(),
 	)
@@ -333,12 +333,12 @@ fn the_decoder_refuses_cbor_outside_the_deterministic_profile() {
 		"8200",
 		"", // truncated
 	] {
-		let bytes = qos_encoding::hex::decode(bad).unwrap();
+		let bytes = qos_hex::decode(bad).unwrap();
 		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Cbor), "{bad}");
 	}
 
 	for valid in ["f4", "f5", "f6", "3b7fffffffffffffff", "c100"] {
-		let bytes = qos_encoding::hex::decode(valid).unwrap();
+		let bytes = qos_hex::decode(valid).unwrap();
 		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Schema), "{valid}");
 	}
 }

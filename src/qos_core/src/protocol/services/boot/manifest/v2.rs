@@ -26,7 +26,7 @@ pub struct DnsConfig {
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct PivotConfigV2 {
 	/// Hash of the pivot binary, taken from the binary as a `Vec<u8>`.
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pub hash: Hash256,
 	/// Restart policy for running the pivot binary.
 	pub restart: RestartPolicy,

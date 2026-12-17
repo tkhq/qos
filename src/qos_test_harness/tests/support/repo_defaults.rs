@@ -146,7 +146,7 @@ fn read_nitro_config(fixture_dir: &Path) -> Result<NitroConfig, BuildError> {
 			})?;
 			Ok::<_, BuildError>((
 				label.to_string(),
-				qos_encoding::hex::decode(value).map_err(|err| {
+				qos_hex::decode(value).map_err(|err| {
 					BuildError::Manifest(format!("decode {label}: {err:?}"))
 				})?,
 			))

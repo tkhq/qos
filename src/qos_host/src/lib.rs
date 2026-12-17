@@ -72,9 +72,9 @@ pub struct EnclaveVitalStats {
 	phase: ProtocolPhase,
 	namespace: String,
 	nonce: u32,
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pivot_hash: Hash256,
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	pcr0: Vec<u8>,
 	pivot_args: Vec<String>,
 	/// Ephemeral public key from the live attestation doc.

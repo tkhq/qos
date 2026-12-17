@@ -282,7 +282,7 @@ async fn get_eph_key_from_attestation_doc(
 
 	let attestation_doc =
 		qos_nsm::nitro::unsafe_attestation_doc_from_der(&document).ok()?;
-	attestation_doc.public_key.as_ref().map(|pk| qos_encoding::hex::encode(pk))
+	attestation_doc.public_key.as_ref().map(|pk| qos_hex::encode(pk))
 }
 
 // try to get the manifest denvelope from the enclave, used for restart handling of qos_host

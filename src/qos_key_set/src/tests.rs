@@ -9,7 +9,7 @@ use qos_crypto::hpke::DecapsulationKey;
 use serde_json::Value;
 
 fn hex(value: &Value) -> Vec<u8> {
-	qos_encoding::hex::decode(value.as_str().unwrap()).unwrap()
+	qos_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
 #[test]

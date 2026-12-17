@@ -16,7 +16,7 @@ workspace = true
 [dependencies]
 qos_core = { workspace = true, default-features = false }
 qos_crypto = { workspace = true, default-features = false }
-qos_encoding = { workspace = true }
+qos_hex = { workspace = true }
 qos_p256 = { workspace = true }
 qos_nsm = { workspace = true, default-features = false }
 qos_json = { workspace = true }

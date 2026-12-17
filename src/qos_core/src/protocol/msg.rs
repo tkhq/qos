@@ -107,7 +107,7 @@ pub enum ProtocolMsg {
 		/// Manifest with approvals
 		manifest_envelope: Box<VersionedManifestEnvelope>,
 		/// Pivot binary
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		pivot: Vec<u8>,
 	},
 	/// Response for Standard Boot.
@@ -125,7 +125,7 @@ pub enum ProtocolMsg {
 		#[serde(
 			default,
 			skip_serializing_if = "Option::is_none",
-			with = "qos_encoding::hex::serde::option"
+			with = "qos_hex::serde::option"
 		)]
 		dr_key: Option<Vec<u8>>,
 	},
@@ -140,7 +140,7 @@ pub enum ProtocolMsg {
 	/// Post a quorum key shard
 	ProvisionRequest {
 		/// Quorum Key share encrypted to the Ephemeral Key.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		share: Vec<u8>,
 		/// Approval of the manifest from a member of the share set.
 		approval: Approval,
@@ -156,14 +156,14 @@ pub enum ProtocolMsg {
 	ProxyRequest {
 		/// Encoded data that will be sent from the nitro enclave server to
 		/// the secure app.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		data: Vec<u8>,
 	},
 	/// Response to the proxy request
 	ProxyResponse {
 		/// Encoded data the secure app responded with to the nitro enclave
 		/// server.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		data: Vec<u8>,
 	},
 
@@ -186,7 +186,7 @@ pub enum ProtocolMsg {
 		/// Manifest with approvals
 		manifest_envelope: Box<VersionedManifestEnvelope>,
 		/// Pivot binary
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		pivot: Vec<u8>,
 	},
 	/// Response to a key forward attestation request
@@ -203,17 +203,17 @@ pub enum ProtocolMsg {
 		/// key. Verification checks the given manifest hash in `user_data`,
 		/// manifest PCR0 through PCR3, and the setup manifest/key commitment in
 		/// PCR16.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		cose_sign1_attestation_doc: Vec<u8>,
 	},
 	/// Response to [`Self::ExportKeyRequest`]
 	ExportKeyResponse {
 		/// Quorum key encrypted to the setup Ephemeral Key from the submitted
 		/// attestation document.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
 		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		signature: Vec<u8>,
 	},
 
@@ -221,10 +221,10 @@ pub enum ProtocolMsg {
 	InjectKeyRequest {
 		/// Quorum key encrypted to the Ephemeral Key of the enclave this
 		/// request is being sent to.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
 		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_encoding::hex::serde")]
+		#[serde(with = "qos_hex::serde")]
 		signature: Vec<u8>,
 	},
 	/// Successful response to [`Self::InjectKeyRequest`].

@@ -5,7 +5,7 @@ use crate::{
 	alg::{KeyUse, Suite},
 	cbor::{self, Value},
 };
-use qos_encoding::base64url;
+use qos_hex::base64url;
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 

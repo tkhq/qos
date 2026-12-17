@@ -23,14 +23,12 @@ fuzz_target!(|data: &[u8]| {
 			// test the intended target function
 			let _ = verify_attestation_doc_against_user_input(
 				&reconstructed,
-				&qos_encoding::hex::decode(
-					MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT,
-				)
-				.unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+				&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
+					.unwrap(),
+				&qos_hex::decode(MOCK_PCR0).unwrap(),
+				&qos_hex::decode(MOCK_PCR1).unwrap(),
+				&qos_hex::decode(MOCK_PCR2).unwrap(),
+				&qos_hex::decode(MOCK_PCR3).unwrap(),
 			);
 		}
 	}

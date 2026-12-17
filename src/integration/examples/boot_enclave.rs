@@ -54,7 +54,7 @@ async fn main() {
 	// -- Create pivot-build-fingerprints.txt
 	let pivot = fs::read(&pivot_file_path).unwrap();
 	let mock_pivot_hash = sha_256(&pivot);
-	let pivot_hash = qos_encoding::hex::encode_to_vec(&mock_pivot_hash);
+	let pivot_hash = qos_hex::encode_to_vec(&mock_pivot_hash);
 	std::fs::write(PIVOT_HASH_PATH, pivot_hash).unwrap();
 
 	// -- CLIENT create manifest.

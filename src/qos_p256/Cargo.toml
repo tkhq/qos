@@ -14,7 +14,7 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
-qos_encoding = { workspace = true }
+qos_hex = { workspace = true }
 
 borsh = { workspace = true }
 serde = { workspace = true, features = ["alloc"] }

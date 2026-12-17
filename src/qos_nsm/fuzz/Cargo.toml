@@ -11,7 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 
-qos_encoding = { path = "../../qos_encoding" }
+qos_hex = { path = "../../qos_hex" }
 # we need some of the mock code features
 qos_nsm = { path = "../", features = ["mock"] }
 

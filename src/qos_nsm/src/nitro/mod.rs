@@ -172,9 +172,9 @@ pub struct ManifestAttestationInput<'a> {
 #[serde(rename_all = "camelCase")]
 struct ManifestPcrCommitmentPreimage<'a> {
 	domain: &'static str,
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	manifest_hash: &'a [u8],
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	ephemeral_public_key: &'a [u8],
 }
 
@@ -233,9 +233,9 @@ pub fn manifest_pcr_commitment<K: PublicKeyCommitmentKind>(
 #[serde(rename_all = "camelCase")]
 struct AuthPcrCommitmentPreimage<'a> {
 	domain: &'static str,
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	manifest_hash: &'a [u8],
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	ephemeral_key_id: &'a [u8],
 }
 
@@ -268,7 +268,7 @@ pub fn auth_pcr_commitment<K: AuthCommitmentKind>(
 #[serde(rename_all = "camelCase")]
 struct ManifestOnlyPcrCommitmentPreimage<'a> {
 	domain: &'static str,
-	#[serde(with = "qos_encoding::hex::serde")]
+	#[serde(with = "qos_hex::serde")]
 	manifest_hash: &'a [u8],
 }
 
@@ -420,8 +420,8 @@ fn verify_attestation_doc_pcr(
 	if actual.as_ref() != expected {
 		return Err(AttestError::DifferentPcr {
 			index: pcr_index,
-			expected: qos_encoding::hex::encode(expected),
-			actual: qos_encoding::hex::encode(actual.as_ref()),
+			expected: qos_hex::encode(expected),
+			actual: qos_hex::encode(actual.as_ref()),
 		});
 	}
 
@@ -525,8 +525,8 @@ pub fn verify_attestation_doc_against_user_input(
 		.to_vec();
 	if user_data != doc_user_data {
 		return Err(AttestError::DifferentUserData {
-			expected: qos_encoding::hex::encode(user_data),
-			actual: qos_encoding::hex::encode(&doc_user_data),
+			expected: qos_hex::encode(user_data),
+			actual: qos_hex::encode(&doc_user_data),
 		});
 	}
 
@@ -543,8 +543,8 @@ pub fn verify_attestation_doc_against_user_input(
 		.into_vec();
 	if pcr0 != doc_pcr0 {
 		return Err(AttestError::DifferentPcr0 {
-			expected: qos_encoding::hex::encode(pcr0),
-			actual: qos_encoding::hex::encode(&doc_pcr0),
+			expected: qos_hex::encode(pcr0),
+			actual: qos_hex::encode(&doc_pcr0),
 		});
 	}
 
@@ -557,8 +557,8 @@ pub fn verify_attestation_doc_against_user_input(
 		.into_vec();
 	if pcr1 != doc_pcr1 {
 		return Err(AttestError::DifferentPcr1 {
-			expected: qos_encoding::hex::encode(pcr1),
-			actual: qos_encoding::hex::encode(&doc_pcr1),
+			expected: qos_hex::encode(pcr1),
+			actual: qos_hex::encode(&doc_pcr1),
 		});
 	}
 
@@ -571,8 +571,8 @@ pub fn verify_attestation_doc_against_user_input(
 		.into_vec();
 	if pcr2 != doc_pcr2 {
 		return Err(AttestError::DifferentPcr2 {
-			expected: qos_encoding::hex::encode(pcr2),
-			actual: qos_encoding::hex::encode(&doc_pcr2),
+			expected: qos_hex::encode(pcr2),
+			actual: qos_hex::encode(&doc_pcr2),
 		});
 	}
 
@@ -585,8 +585,8 @@ pub fn verify_attestation_doc_against_user_input(
 		.into_vec();
 	if pcr3 != doc_pcr3 {
 		return Err(AttestError::DifferentPcr3 {
-			expected: qos_encoding::hex::encode(pcr3),
-			actual: qos_encoding::hex::encode(&doc_pcr3),
+			expected: qos_hex::encode(pcr3),
+			actual: qos_hex::encode(&doc_pcr3),
 		});
 	}
 
@@ -924,7 +924,7 @@ mod test {
 			String::from_utf8(preimage).unwrap(),
 			format!(
 				r#"{{"domain":"qos-setup-auth-key-pcr-commitment-v1","ephemeralKeyId":"{}","manifestHash":"0102"}}"#,
-				qos_encoding::hex::encode(&id.to_cbor())
+				qos_hex::encode(&id.to_cbor())
 			)
 		);
 	}
@@ -945,7 +945,7 @@ mod test {
 		let pcr = pcr_extend_sha384(&[0u8; 48], role_arn).unwrap();
 
 		assert_eq!(
-			qos_encoding::hex::encode(&pcr),
+			qos_hex::encode(&pcr),
 			"78fce75db17cd4e0a3fb8dad3ad128ca5e77edbb2b2c7f75329dccd99aa5f6ef4fc1f1a452e315b9e98f9e312e6921e6"
 		);
 	}
@@ -959,7 +959,7 @@ mod test {
 		let setup_commitment =
 			manifest_pcr_commitment::<Setup>(&manifest_hash, &public_key);
 		assert_eq!(
-			qos_encoding::hex::encode(&setup_commitment),
+			qos_hex::encode(&setup_commitment),
 			"e5997907ea1b7204c7a8890ae76d8d70b05f37d3bdda729d6b4c1febc55c7f3ecae51ce4746f136c07527c00b1298876"
 		);
 		let setup_pcr = expected_manifest_commitment_pcr::<Setup>(
@@ -968,14 +968,14 @@ mod test {
 		)
 		.unwrap();
 		assert_eq!(
-			qos_encoding::hex::encode(&setup_pcr),
+			qos_hex::encode(&setup_pcr),
 			"f3e7209964e7d8f4915cc6038ec22d6dcdfcbea625b98f8a1a338e24407f122803f79be43ab65a4c4ad32a52b2c6ab4e"
 		);
 
 		let live_commitment =
 			manifest_pcr_commitment::<Live>(&manifest_hash, &public_key);
 		assert_eq!(
-			qos_encoding::hex::encode(&live_commitment),
+			qos_hex::encode(&live_commitment),
 			"47a6e41fa6bbd0e9f46829dbcaf359829934b4fdbbcce099e508aab4127332c5812f385a4e9133ec3db812aa00be2b3f"
 		);
 		let live_pcr = expected_manifest_commitment_pcr::<Live>(
@@ -984,7 +984,7 @@ mod test {
 		)
 		.unwrap();
 		assert_eq!(
-			qos_encoding::hex::encode(&live_pcr),
+			qos_hex::encode(&live_pcr),
 			"afb56dbbe66008a5b6f190b81cf4e63603e15bf24bc6a93a135b82f8b1bb72ac4d3a0a191a20b3fd77e5b9333677b7fc"
 		);
 
@@ -999,13 +999,13 @@ mod test {
 
 		let commitment = manifest_only_pcr_commitment(&manifest_hash);
 		assert_eq!(
-			qos_encoding::hex::encode(&commitment),
+			qos_hex::encode(&commitment),
 			"74b12fb2cc4590289fa6616a740ded4dc71385f146732a4ddd6145da0d6dcda5b44ac453b03b02e405449bd499292f3a"
 		);
 		let pcr =
 			expected_manifest_only_commitment_pcr(&manifest_hash).unwrap();
 		assert_eq!(
-			qos_encoding::hex::encode(&pcr),
+			qos_hex::encode(&pcr),
 			"1bfb05bb6997f6af32495386dc8f24851579ed18997c47b01636d6376cb9347d7c394b1b539b599068983410531c6adf"
 		);
 
@@ -1473,14 +1473,12 @@ mod test {
 		assert!(
 			verify_attestation_doc_against_user_input(
 				&attestation_doc,
-				&qos_encoding::hex::decode(
-					MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT
-				)
-				.unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-				&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+				&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
+					.unwrap(),
+				&qos_hex::decode(MOCK_PCR0).unwrap(),
+				&qos_hex::decode(MOCK_PCR1).unwrap(),
+				&qos_hex::decode(MOCK_PCR2).unwrap(),
+				&qos_hex::decode(MOCK_PCR3).unwrap(),
 			)
 			.is_ok()
 		);
@@ -1495,10 +1493,10 @@ mod test {
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
 			&[255; 32],
-			&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+			&qos_hex::decode(MOCK_PCR0).unwrap(),
+			&qos_hex::decode(MOCK_PCR1).unwrap(),
+			&qos_hex::decode(MOCK_PCR2).unwrap(),
+			&qos_hex::decode(MOCK_PCR3).unwrap(),
 		)
 		.unwrap_err();
 
@@ -1516,12 +1514,11 @@ mod test {
 
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
-			&qos_encoding::hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
-				.unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+			&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT).unwrap(),
+			&qos_hex::decode(MOCK_PCR0).unwrap(),
+			&qos_hex::decode(MOCK_PCR1).unwrap(),
+			&qos_hex::decode(MOCK_PCR2).unwrap(),
+			&qos_hex::decode(MOCK_PCR3).unwrap(),
 		)
 		.unwrap_err();
 
@@ -1536,12 +1533,11 @@ mod test {
 
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
-			&qos_encoding::hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
-				.unwrap(),
+			&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT).unwrap(),
 			&[255; 48],
-			&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+			&qos_hex::decode(MOCK_PCR1).unwrap(),
+			&qos_hex::decode(MOCK_PCR2).unwrap(),
+			&qos_hex::decode(MOCK_PCR3).unwrap(),
 		)
 		.unwrap_err();
 
@@ -1556,12 +1552,11 @@ mod test {
 
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
-			&qos_encoding::hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
-				.unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
+			&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT).unwrap(),
+			&qos_hex::decode(MOCK_PCR0).unwrap(),
 			&[255; 48],
-			&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+			&qos_hex::decode(MOCK_PCR2).unwrap(),
+			&qos_hex::decode(MOCK_PCR3).unwrap(),
 		)
 		.unwrap_err();
 
@@ -1576,12 +1571,11 @@ mod test {
 
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
-			&qos_encoding::hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
-				.unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
+			&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT).unwrap(),
+			&qos_hex::decode(MOCK_PCR0).unwrap(),
+			&qos_hex::decode(MOCK_PCR1).unwrap(),
 			&[255; 48],
-			&qos_encoding::hex::decode(MOCK_PCR3).unwrap(),
+			&qos_hex::decode(MOCK_PCR3).unwrap(),
 		)
 		.unwrap_err();
 
@@ -1596,11 +1590,10 @@ mod test {
 
 		let err = verify_attestation_doc_against_user_input(
 			&attestation_doc,
-			&qos_encoding::hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT)
-				.unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR0).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR1).unwrap(),
-			&qos_encoding::hex::decode(MOCK_PCR2).unwrap(),
+			&qos_hex::decode(MOCK_USER_DATA_NSM_ATTESTATION_DOCUMENT).unwrap(),
+			&qos_hex::decode(MOCK_PCR0).unwrap(),
+			&qos_hex::decode(MOCK_PCR1).unwrap(),
+			&qos_hex::decode(MOCK_PCR2).unwrap(),
 			&[255; 48],
 		)
 		.unwrap_err();

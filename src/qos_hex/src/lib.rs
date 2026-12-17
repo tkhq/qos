@@ -1,3 +1,7 @@
+#![doc = include_str!("../README.md")]
+
+pub mod base64url;
+
 use std::{convert::Into, num::ParseIntError, string::FromUtf8Error};
 
 const MEGABYTE: usize = 1024 * 1024;
@@ -239,7 +243,7 @@ from_hex_array_impl! {
 
 /// Serde support for hex encoding/decoding.
 ///
-/// Use with `#[serde(with = "qos_encoding::hex::serde")]` on struct fields.
+/// Use with `#[serde(with = "qos_hex::serde")]` on struct fields.
 #[cfg(feature = "serde")]
 pub mod serde {
 	use core::{fmt, marker::PhantomData};

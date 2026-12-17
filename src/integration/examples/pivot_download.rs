@@ -98,7 +98,7 @@ async fn download(
 		let bytes: Vec<u8> = dl.into_string().unwrap().bytes().collect();
 
 		let size = bytes.len();
-		let sha256sum = qos_encoding::hex::encode(&Sha256::digest(bytes));
+		let sha256sum = qos_hex::encode(&Sha256::digest(bytes));
 		let duration = SystemTime::now().duration_since(start).unwrap();
 
 		println!(

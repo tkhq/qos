@@ -1281,8 +1281,7 @@ impl TestRunner for DockerHostQemuNitroRunner {
 			write_manifest(&spec.manifest, &workspace.manifest_path)?;
 			write_file(
 				&workspace.pivot_hash_path,
-				qos_encoding::hex::encode(spec.manifest.pivot_hash())
-					.as_bytes(),
+				qos_hex::encode(spec.manifest.pivot_hash()).as_bytes(),
 			)?;
 
 			let container_prefix = self.container_prefix(&spec.name);

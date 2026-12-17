@@ -1,5 +1,5 @@
 //! Strict base64url encoding and decoding.
-use qos_encoding::base64url;
+use qos_hex::base64url;
 
 #[test]
 fn base64url_round_trips_every_tail_length_and_rejects_non_canonical_text() {

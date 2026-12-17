@@ -33,7 +33,7 @@ const SYMMETRIC_ENVELOPE: &str = "024631e549546fac848c4a932d000000068e5eb67a54a3
 
 fn seed() -> Zeroizing<[u8; MASTER_SEED_LEN]> {
 	let mut seed = Zeroizing::new([0u8; MASTER_SEED_LEN]);
-	qos_encoding::hex::decode_to_buf(SEED, &mut *seed).unwrap();
+	qos_hex::decode_to_buf(SEED, &mut *seed).unwrap();
 	seed
 }
 
@@ -42,7 +42,7 @@ fn pair() -> P256Pair {
 }
 
 fn hex(bytes: &[u8]) -> String {
-	qos_encoding::hex::encode(bytes)
+	qos_hex::encode(bytes)
 }
 
 #[test]
@@ -70,29 +70,25 @@ fn signature_matches() {
 #[test]
 fn recorded_signature_verifies() {
 	let public =
-		P256Public::from_bytes(&qos_encoding::hex::decode(PUBLIC_KEY).unwrap())
-			.unwrap();
-	public
-		.verify(MESSAGE, &qos_encoding::hex::decode(SIGNATURE).unwrap())
-		.unwrap();
+		P256Public::from_bytes(&qos_hex::decode(PUBLIC_KEY).unwrap()).unwrap();
+	public.verify(MESSAGE, &qos_hex::decode(SIGNATURE).unwrap()).unwrap();
 }
 
 #[test]
 fn recorded_asymmetric_envelope_decrypts() {
-	let plaintext = pair()
-		.decrypt(&qos_encoding::hex::decode(ASYMMETRIC_ENVELOPE).unwrap())
-		.unwrap();
+	let plaintext =
+		pair().decrypt(&qos_hex::decode(ASYMMETRIC_ENVELOPE).unwrap()).unwrap();
 	assert_eq!(&plaintext[..], MESSAGE);
 }
 
 #[test]
 fn recorded_asymmetric_envelope_decrypts_from_shared_secret() {
-	let public_key = qos_encoding::hex::decode(PUBLIC_KEY).unwrap();
+	let public_key = qos_hex::decode(PUBLIC_KEY).unwrap();
 	let receiver = P256EncryptPublic::from_bytes(&public_key[..65]).unwrap();
 	let plaintext = receiver
 		.decrypt_from_shared_secret(
-			&qos_encoding::hex::decode(ASYMMETRIC_ENVELOPE).unwrap(),
-			&qos_encoding::hex::decode(SHARED_SECRET).unwrap(),
+			&qos_hex::decode(ASYMMETRIC_ENVELOPE).unwrap(),
+			&qos_hex::decode(SHARED_SECRET).unwrap(),
 		)
 		.unwrap();
 	assert_eq!(&plaintext[..], MESSAGE);
@@ -101,9 +97,7 @@ fn recorded_asymmetric_envelope_decrypts_from_shared_secret() {
 #[test]
 fn recorded_symmetric_envelope_decrypts() {
 	let plaintext = pair()
-		.aes_gcm_256_decrypt(
-			&qos_encoding::hex::decode(SYMMETRIC_ENVELOPE).unwrap(),
-		)
+		.aes_gcm_256_decrypt(&qos_hex::decode(SYMMETRIC_ENVELOPE).unwrap())
 		.unwrap();
 	assert_eq!(&plaintext[..], MESSAGE);
 }

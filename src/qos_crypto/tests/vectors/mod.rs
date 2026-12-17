@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 pub fn hex(value: &Value) -> Vec<u8> {
-	qos_encoding::hex::decode(value.as_str().unwrap()).unwrap()
+	qos_hex::decode(value.as_str().unwrap()).unwrap()
 }
 
 pub fn kat(name: &str) -> &'static [Value] {
