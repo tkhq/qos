@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## `qos_p256` - [0.17.1](https://github.com/tkhq/qos/compare/qos_p256-v0.17.0...qos_p256-v0.17.1) - 2026-12-17
+
+### Other
+- *(qos_p256)* use Apache 2.0 license
+
 ## `qos_client` - [0.17.0](https://github.com/tkhq/qos/compare/qos_client-v0.16.3...qos_client-v0.17.0) - 2026-12-04
 
 ### Added
