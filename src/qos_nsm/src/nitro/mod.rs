@@ -11,7 +11,6 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
-use qos_key_set::{EphemeralKeyId, TypedKeyId};
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -108,13 +107,13 @@ impl ManifestCommitmentKind for Live {
 	const DOMAIN: &'static str = LIVE_MANIFEST_PCR_COMMITMENT_DOMAIN;
 }
 
-/// A commitment kind that binds the manifest hash to an attested public key.
+/// Binds the manifest hash to an attested public key.
 pub trait PublicKeyCommitmentKind: ManifestCommitmentKind {}
 
 impl PublicKeyCommitmentKind for Setup {}
 impl PublicKeyCommitmentKind for Live {}
 
-/// A commitment kind that binds the manifest hash to an ephemeral auth key ID.
+/// Binds the manifest hash to an ephemeral auth key ID.
 pub trait AuthCommitmentKind: ManifestCommitmentKind {}
 
 impl AuthCommitmentKind for SetupAuth {}
@@ -238,7 +237,8 @@ struct AuthPcrCommitmentPreimage<'a> {
 	ephemeral_key_id: &'a [u8],
 }
 
-/// Commit the manifest hash to an ephemeral auth key ID.
+/// Commit the manifest hash to an ephemeral auth key ID, given as its CBOR
+/// key ID record.
 #[must_use]
 #[expect(
 	clippy::missing_panics_doc,
@@ -246,14 +246,14 @@ struct AuthPcrCommitmentPreimage<'a> {
 )]
 pub fn auth_pcr_commitment<K: AuthCommitmentKind>(
 	manifest_hash: &[u8],
-	ephemeral_key_id: &EphemeralKeyId,
+	ephemeral_key_id: &[u8],
 ) -> PcrCommitment<K> {
 	let preimage = qos_json::to_vec(&AuthPcrCommitmentPreimage {
 		domain: K::DOMAIN,
 		manifest_hash,
-		ephemeral_key_id: &ephemeral_key_id.to_cbor(),
+		ephemeral_key_id,
 	})
-	.expect("auth PCR commitment preimage only contains strings");
+	.expect("auth PCR preimage serializes");
 	PcrCommitment { hash: Sha384::digest(preimage).into(), marker: PhantomData }
 }
 
@@ -322,7 +322,8 @@ pub fn expected_manifest_commitment_pcr<K: PublicKeyCommitmentKind>(
 	pcr_extend_sha384(&MANIFEST_COMMITMENT_INITIAL_PCR, &commitment)
 }
 
-/// Compute the expected auth key commitment PCR value.
+/// Compute the expected auth key commitment PCR value. `ephemeral_key_id` is
+/// the CBOR key ID record.
 ///
 /// # Errors
 ///
@@ -330,7 +331,7 @@ pub fn expected_manifest_commitment_pcr<K: PublicKeyCommitmentKind>(
 /// malformed.
 pub fn expected_auth_commitment_pcr<K: AuthCommitmentKind>(
 	manifest_hash: &[u8],
-	ephemeral_key_id: &EphemeralKeyId,
+	ephemeral_key_id: &[u8],
 ) -> Result<[u8; PCR_SHA384_LEN], AttestError> {
 	let commitment = auth_pcr_commitment::<K>(manifest_hash, ephemeral_key_id);
 	pcr_extend_sha384(&MANIFEST_COMMITMENT_INITIAL_PCR, &commitment)

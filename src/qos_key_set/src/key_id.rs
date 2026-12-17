@@ -38,7 +38,7 @@ impl KeyId {
 		&self.digest
 	}
 
-	/// The key id record in deterministic CBOR.
+	/// The key ID record in deterministic CBOR.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
 		Value::record(
@@ -48,7 +48,7 @@ impl KeyId {
 		.encode()
 	}
 
-	/// Parse a key id record.
+	/// Parse a key ID record.
 	///
 	/// # Errors
 	///
@@ -113,7 +113,7 @@ impl FromStr for KeyId {
 	}
 }
 
-/// A key id whose type restricts the allowed suites.
+/// A key ID whose type restricts the allowed suites.
 pub trait TypedKeyId:
 	sealed::Sealed
 	+ Display
@@ -122,15 +122,15 @@ pub trait TypedKeyId:
 	+ Copy
 	+ Eq
 {
-	/// The untyped key id.
+	/// The untyped key ID.
 	fn key_id(&self) -> &KeyId;
 
-	/// The key id record in deterministic CBOR.
+	/// The key ID record in deterministic CBOR.
 	fn to_cbor(&self) -> Vec<u8> {
 		self.key_id().to_cbor()
 	}
 
-	/// Parse a key id record for this role.
+	/// Parse a key ID record for this role.
 	///
 	/// # Errors
 	///
@@ -193,19 +193,19 @@ macro_rules! typed_key_id {
 }
 
 typed_key_id!(
-	/// The quorum signing key id or a legacy P-256 quorum key id.
+	/// The quorum key ID, ML-DSA or legacy P-256.
 	QuorumKeyId, QuorumSigning
 );
 typed_key_id!(
-	/// The operator auth key id of a manifest-set member.
+	/// The operator auth key ID of a manifest-set member.
 	OperatorKeyId, OperatorSigning
 );
 typed_key_id!(
-	/// The ephemeral auth key id in an attestation document.
+	/// The ephemeral auth key ID in an attestation document.
 	EphemeralKeyId, EphemeralSigning
 );
 typed_key_id!(
-	/// The encryption key id of a one-time target.
+	/// The encryption key ID of a one-time target.
 	OneTimeTargetKeyId, OneTimeTargetEncryption
 );
 typed_key_id!(

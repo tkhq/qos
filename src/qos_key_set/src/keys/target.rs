@@ -50,7 +50,7 @@ fn target_aad(binding: &[u8; 32], signer: &EphemeralKeyId) -> Vec<u8> {
 }
 
 impl VerifiedTarget {
-	/// The key id.
+	/// The key ID.
 	#[must_use]
 	pub fn id(&self) -> OneTimeTargetKeyId {
 		self.kid
@@ -98,7 +98,8 @@ impl OneTimeDecryptionKey {
 		Self { key, kid, domain, aad }
 	}
 
-	/// Open the one envelope this key receives.
+	/// Open the one envelope this key receives. Any holder of the target can
+	/// encrypt to it, so authorize the sender before calling.
 	///
 	/// # Errors
 	///
@@ -202,5 +203,49 @@ impl SignedTarget {
 			domain,
 			aad: target_aad(binding, &auth_key.id()),
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::OneTimeDecryptionKey;
+	use crate::{
+		Envelope, Error, OneTimeTargetKeyId, TypedKeyId,
+		domain::{KEY_FORWARD, SHARE_POST},
+	};
+	use qos_crypto::hpke::DecapsulationKey;
+	mod vectors {
+		include!("../../tests/vectors/mod.rs");
+	}
+	use vectors::{VECTORS, hex};
+
+	#[test]
+	fn qos_envelope_matches_the_spec() {
+		let v = &*VECTORS;
+		let target = &v["one_time_target_key"];
+		let seed = hex(&target["seed"]).try_into().unwrap();
+		let kid =
+			OneTimeTargetKeyId::from_cbor(&hex(&target["key_id"])).unwrap();
+
+		let e = &v["envelope"];
+		assert_eq!(e["context"], SHARE_POST.label());
+		let bytes = hex(&e["envelope"]);
+		let envelope = Envelope::from_cbor(&bytes).unwrap();
+		assert_eq!(envelope.to_cbor(), bytes);
+
+		let aad = [
+			hex(&v["signed_target"]["binding"]),
+			hex(&v["signing_keys"]["ephemeral"]["key_id"]),
+		]
+		.concat();
+		let plaintext = e["plaintext"].as_str().unwrap().as_bytes();
+
+		let decrypt = |domain| {
+			let key = DecapsulationKey::from_seed(&seed).unwrap();
+			OneTimeDecryptionKey::new(key, kid, domain, aad.clone())
+				.decrypt(&envelope)
+		};
+		assert_eq!(decrypt(SHARE_POST).unwrap().as_slice(), plaintext);
+		assert_eq!(decrypt(KEY_FORWARD), Err(Error::Decryption));
 	}
 }

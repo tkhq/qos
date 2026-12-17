@@ -1,6 +1,7 @@
 use crate::Error;
 
 const MAX_DEPTH: usize = 16;
+const MAX_ITEMS: usize = 16;
 
 #[derive(PartialEq)]
 pub(crate) enum Value<'a> {
@@ -197,6 +198,14 @@ impl<'a> Reader<'a> {
 		Ok(n)
 	}
 
+	fn count(&mut self, info: u8) -> Result<usize, Error> {
+		let n = self.length(info)?;
+		if n > MAX_ITEMS {
+			return Err(Error::Cbor);
+		}
+		Ok(n)
+	}
+
 	fn item(&mut self, depth: usize) -> Result<Value<'a>, Error> {
 		let [initial] = self.array()?;
 		let info = initial & 0x1f;
@@ -221,7 +230,7 @@ impl<'a> Reader<'a> {
 			}
 			4 => {
 				let depth = nested(depth)?;
-				let n = self.length(info)?;
+				let n = self.count(info)?;
 				let mut items = Vec::new();
 				for _ in 0..n {
 					items.push(self.item(depth)?);
@@ -230,7 +239,7 @@ impl<'a> Reader<'a> {
 			}
 			5 => {
 				let depth = nested(depth)?;
-				let n = self.length(info)?;
+				let n = self.count(info)?;
 				let mut entries = Vec::new();
 				let mut previous: Option<&[u8]> = None;
 				for _ in 0..n {

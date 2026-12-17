@@ -2,7 +2,7 @@
 
 use crate::Error;
 use std::{fs, path::Path};
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 fn parse(
 	contents: &str,
@@ -23,8 +23,15 @@ macro_rules! seed_type {
 		$(#[$parse_doc:meta])* parse = $parse:expr
 	) => {
 		$(#[$doc])*
-		#[derive(ZeroizeOnDrop)]
-		pub struct $name([u8; 32]);
+		pub struct $name(Box<[u8; 32]>);
+
+		impl Drop for $name {
+			fn drop(&mut self) {
+				self.0.as_mut().zeroize();
+			}
+		}
+
+		impl ZeroizeOnDrop for $name {}
 
 		impl $name {
 			$(#[$parse_doc])*
@@ -33,8 +40,8 @@ macro_rules! seed_type {
 			///
 			/// Returns an error if the contents do not match this seed format.
 			pub fn from_file_contents(contents: &str) -> Result<Self, Error> {
-				let mut seed = Self([0u8; 32]);
-				$parse(contents, &mut seed.0)?;
+				let mut seed = Self(Box::new([0u8; 32]));
+				$parse(contents, &mut *seed.0)?;
 				Ok(seed)
 			}
 

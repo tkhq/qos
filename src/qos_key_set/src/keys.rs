@@ -1,14 +1,14 @@
 use crate::{
 	CoseKey, Error, Signature,
 	alg::KeyUse,
-	derive::derive,
+	derive::{EPHEMERAL_LABEL, QUORUM_LABEL, derive},
 	domain::SigningDomain,
 	key_id::{EphemeralKeyId, QuorumKeyId, SigningKeyId},
 	seed::{EphemeralSeed, QuorumSeed},
 	signature::signing_input,
 };
 #[cfg(feature = "client")]
-use crate::{OperatorKeyId, seed::OperatorSeed};
+use crate::{OperatorKeyId, derive::OPERATOR_LABEL, seed::OperatorSeed};
 use qos_crypto::ml_dsa::{self, SigningKey};
 use std::fmt::{self, Debug, Formatter};
 use zeroize::Zeroizing;
@@ -50,7 +50,7 @@ impl<Id: SigningKeyId> VerifyingKey<Id> {
 		Ok(Self { key, id: *id })
 	}
 
-	/// The key id.
+	/// The key ID.
 	#[must_use]
 	pub fn id(&self) -> Id {
 		self.id
@@ -95,35 +95,14 @@ impl<Id: SigningKeyId> Debug for VerifyingKey<Id> {
 }
 
 impl QuorumSeed {
-	fn derive_public(&self) -> Result<VerifyingKey<QuorumKeyId>, Error> {
-		VerifyingKey::derive(
-			self.as_bytes(),
-			b"qos_key_set/v1/quorum/ml-dsa-87",
-		)
-		.map(|(_, public)| public)
-	}
-
 	/// Derive the quorum verification key and zeroize the seed.
 	///
 	/// # Errors
 	///
-	/// Returns an error if key derivation fails.
+	/// Fails only if HKDF expansion fails.
 	pub fn verifying_key(self) -> Result<VerifyingKey<QuorumKeyId>, Error> {
-		self.derive_public()
-	}
-
-	/// Return the seed if it derives the quorum key with the `expected` ID.
-	///
-	/// # Errors
-	///
-	/// Returns [`Error::KeyId`] if the seed derives a different key, or an
-	/// error if key derivation fails.
-	pub fn verify_id(self, expected: &QuorumKeyId) -> Result<Self, Error> {
-		if self.derive_public()?.id() == *expected {
-			Ok(self)
-		} else {
-			Err(Error::KeyId)
-		}
+		VerifyingKey::derive(self.as_bytes(), QUORUM_LABEL)
+			.map(|(_, public)| public)
 	}
 }
 
@@ -149,7 +128,7 @@ impl EphemeralKeys {
 	///
 	/// # Errors
 	///
-	/// Returns an error if key derivation fails.
+	/// Fails only if HKDF expansion fails.
 	#[expect(
 		clippy::needless_pass_by_value,
 		reason = "taking the seed drops and zeroizes it once the key is derived"
@@ -159,8 +138,7 @@ impl EphemeralKeys {
 	}
 
 	fn derive(seed: &[u8; 32]) -> Result<Self, Error> {
-		let (signing, public) =
-			VerifyingKey::derive(seed, b"qos_key_set/v1/ephemeral/ml-dsa-87")?;
+		let (signing, public) = VerifyingKey::derive(seed, EPHEMERAL_LABEL)?;
 		Ok(Self { signing, public })
 	}
 
@@ -184,16 +162,14 @@ impl OperatorKeys {
 	///
 	/// # Errors
 	///
-	/// Returns an error if key derivation fails.
+	/// Fails only if HKDF expansion fails.
 	#[expect(
 		clippy::needless_pass_by_value,
 		reason = "taking the seed drops and zeroizes it once the key is derived"
 	)]
 	pub fn from_seed(seed: OperatorSeed) -> Result<Self, Error> {
-		let (signing, public) = VerifyingKey::derive(
-			seed.as_bytes(),
-			b"qos_key_set/v1/operator/ml-dsa-87",
-		)?;
+		let (signing, public) =
+			VerifyingKey::derive(seed.as_bytes(), OPERATOR_LABEL)?;
 		Ok(Self { signing, public })
 	}
 
@@ -207,7 +183,7 @@ impl OperatorKeys {
 	///
 	/// # Errors
 	///
-	/// Returns an error if signing fails.
+	/// Fails if OS randomness is unavailable.
 	pub fn sign(
 		&self,
 		domain: SigningDomain<OperatorKeyId>,

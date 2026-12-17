@@ -44,7 +44,7 @@ impl Suite {
 	const ALL: [Self; 3] =
 		[Self::MlDsa87, Self::MlKem1024P384Hpke, Self::P256Legacy];
 
-	/// The name that prefixes a text key id of this suite.
+	/// The name that prefixes a text key ID of this suite.
 	#[must_use]
 	pub const fn text_name(self) -> &'static str {
 		match self {

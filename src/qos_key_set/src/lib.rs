@@ -35,8 +35,6 @@ pub mod legacy;
 mod object;
 pub mod seed;
 mod signature;
-#[cfg(test)]
-mod tests;
 
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
@@ -67,7 +65,7 @@ pub enum Error {
 	#[error("invalid public key or COSE_Key parameters")]
 	PublicKey,
 	/// Malformed or mismatched key ID.
-	#[error("key id is malformed or does not match the key")]
+	#[error("malformed or mismatched key ID")]
 	KeyId,
 	/// Invalid seed file format.
 	#[error("invalid seed file for this key role")]
@@ -79,15 +77,13 @@ pub enum Error {
 	#[error("one-time target is malformed or is for another domain or binding")]
 	Target,
 	/// Invalid or unsupported envelope.
-	#[error(
-		"envelope has an unsupported alg, a kid or enc of the wrong length, or a ciphertext shorter than the authentication tag"
-	)]
+	#[error("malformed or unsupported envelope")]
 	Envelope,
 	/// Incompatible key suite.
 	#[error("key suite does not fit the operation")]
 	WrongSuite,
 	/// Invalid signature.
-	#[error("invalid signature record or signature verification failed")]
+	#[error("invalid signature")]
 	Signature,
 	/// Decryption failed.
 	#[error("ciphertext does not open")]
@@ -96,9 +92,7 @@ pub enum Error {
 	#[error("cryptographic library call failed")]
 	Crypto,
 	/// Invalid or noncanonical CBOR.
-	#[error(
-		"input is not one data item of deterministic CBOR without floats, indefinite lengths or nesting deeper than 16"
-	)]
+	#[error("invalid or noncanonical CBOR")]
 	Cbor,
 	/// CBOR schema mismatch.
 	#[error("CBOR object does not have exactly the labels of its type")]

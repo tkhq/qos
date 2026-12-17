@@ -97,7 +97,7 @@ fn signatures_verify_only_for_their_key_domain_and_message() {
 }
 
 #[test]
-fn enclave_decrypts_only_an_unchanged_share_from_a_share_set_member() {
+fn enclave_decrypts_only_an_unchanged_share() {
 	let (enclave_decryption_key, enclave_target) = verified_target(SHARE_POST);
 	let bytes = enclave_target.encrypt(b"share").unwrap().to_cbor();
 	let encrypted_share = Envelope::from_cbor(&bytes).unwrap();
@@ -210,7 +210,7 @@ fn signed_targets_reject_wrong_signers_and_invalid_records() {
 fn new_enclave_accepts_only_a_forwarded_seed_for_the_pinned_quorum_key() {
 	let pinned = quorum().id();
 	for (seed_hex, expected) in
-		[(SEED_HEX.to_owned(), None), ("01".repeat(32), Some(Error::KeyId))]
+		[(SEED_HEX.to_owned(), true), ("01".repeat(32), false)]
 	{
 		let (new_enclave_decryption_key, new_enclave_target) =
 			verified_target(KEY_FORWARD);
@@ -225,7 +225,7 @@ fn new_enclave_accepts_only_a_forwarded_seed_for_the_pinned_quorum_key() {
 			std::str::from_utf8(&plaintext).unwrap(),
 		)
 		.unwrap();
-		assert_eq!(seed.verify_id(&pinned).err(), expected);
+		assert_eq!(seed.verifying_key().unwrap().id() == pinned, expected);
 	}
 }
 
@@ -274,6 +274,8 @@ fn the_decoder_refuses_cbor_outside_the_deterministic_profile() {
 	let nested = |depth| [vec![0x81; depth], vec![0]].concat();
 	assert_eq!(KeyId::from_cbor(&nested(16)), Err(Error::Schema));
 	assert_eq!(KeyId::from_cbor(&nested(17)), Err(Error::Cbor));
+	let wide = [vec![0x91], vec![0; 17]].concat();
+	assert_eq!(KeyId::from_cbor(&wide), Err(Error::Cbor));
 
 	for bad in [
 		"f90000",

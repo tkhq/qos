@@ -5,7 +5,7 @@ use qos_p256::P256Public;
 
 pub use crate::key_id::P256KeyId;
 
-/// Parse a legacy P-256 public key and check it against the pinned quorum key id.
+/// Parse a legacy P-256 public key and check it against the pinned quorum key ID.
 ///
 /// # Errors
 ///
