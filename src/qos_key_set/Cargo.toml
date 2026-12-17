@@ -1,0 +1,33 @@
+[package]
+name = "qos_key_set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Signing and encryption keys for QuorumOS"
+repository = "https://github.com/tkhq/qos"
+keywords = ["quorumos", "signing", "encryption"]
+categories = ["cryptography"]
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = { workspace = true }
+hkdf = { workspace = true }
+qos_crypto = { workspace = true, features = ["ml-dsa", "hpke"] }
+qos_hex = { workspace = true }
+qos_p256 = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+qos_key_set = { path = ".", features = ["client"] }
+serde_json = { workspace = true }
+
+[features]
+# Operator signing for qos_client
+client = []
+# Exposes the strict CBOR decoder to the fuzz targets in fuzz/
+fuzzing = []

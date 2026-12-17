@@ -1,0 +1,28 @@
+[package]
+name = "qos_key_set_fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.88"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+qos_key_set = { path = "..", features = ["fuzzing"] }
+
+[[bin]]
+name = "1_cbor_decode"
+path = "fuzz_targets/1_cbor_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "2_parse_records"
+path = "fuzz_targets/2_parse_records.rs"
+test = false
+doc = false
+bench = false

@@ -1,4 +1,9 @@
 //! n choose k helper
+#![expect(
+	clippy::indexing_slicing,
+	clippy::arithmetic_side_effects,
+	reason = "indices stay below n and k <= n is checked first"
+)]
 
 /// Computes n choose k combinations over a vector of elements of type T.
 ///

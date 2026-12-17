@@ -1,10 +1,27 @@
 #![doc = include_str!("../README.md")]
+#![cfg_attr(
+	not(test),
+	deny(
+		clippy::unwrap_used,
+		clippy::expect_used,
+		clippy::panic,
+		clippy::unreachable,
+		clippy::todo,
+		clippy::unimplemented,
+		clippy::indexing_slicing,
+		clippy::arithmetic_side_effects
+	)
+)]
 
 use std::fmt;
 
 use sha2::Digest;
 use thiserror::Error;
 
+#[cfg(feature = "hpke")]
+pub mod hpke;
+#[cfg(feature = "ml-dsa")]
+pub mod ml_dsa;
 pub mod n_choose_k;
 pub mod shamir;
 
@@ -75,5 +92,22 @@ mod test {
 			qos_hex::encode(&digest),
 			"ed1cd50fc10f1129894f38f0dfa2d00642cfc7302cbf11ec22303d65697e18eb7594a03e2b8b9d3aac58b4b8c9af7d45335ecd34dc779ab1d3516c3e12bd171e"
 		);
+	}
+}
+
+#[cfg(all(test, any(feature = "ml-dsa", feature = "hpke")))]
+mod test_vectors {
+	use serde_json::Value;
+	use std::sync::LazyLock;
+
+	pub fn hex(value: &Value) -> Vec<u8> {
+		qos_hex::decode(value.as_str().unwrap()).unwrap()
+	}
+
+	pub fn kat(name: &str) -> &'static [Value] {
+		static ALL: LazyLock<Value> = LazyLock::new(|| {
+			serde_json::from_str(include_str!("../vectors.json")).unwrap()
+		});
+		ALL[name]["tests"].as_array().unwrap()
 	}
 }
