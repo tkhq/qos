@@ -125,7 +125,7 @@ impl DecapsulationKey {
 	pub fn generate() -> Result<Self, Error> {
 		let mut seed = Zeroizing::new([0u8; 32]);
 		getrandom::fill(seed.as_mut_slice()).map_err(|_| Error::Crypto)?;
-		Self::from_seed(&seed).map_err(|_| Error::Crypto)
+		Self::from_seed(&seed)
 	}
 
 	/// Load a key from a secret, uniformly random 32-byte seed.
@@ -134,7 +134,7 @@ impl DecapsulationKey {
 	///
 	/// Rejects an invalid seed.
 	pub fn from_seed(bytes: &[u8; 32]) -> Result<Self, Error> {
-		PrivateKey::from_bytes(bytes).map(Self).map_err(|_| Error::PublicKey)
+		PrivateKey::from_bytes(bytes).map(Self).map_err(|_| Error::Crypto)
 	}
 
 	/// Derive the corresponding recipient key.
