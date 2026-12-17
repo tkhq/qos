@@ -2,8 +2,8 @@
 
 use crate::ObjectType;
 use KeyUse::{
-	EphemeralSigning, LegacyP256, OneTimeTargetEncryption, OperatorSigning,
-	QuorumSigning,
+	AppEncryption, AppSigning, EphemeralSigning, LegacyP256,
+	OneTimeTargetEncryption, OperatorSigning, QuorumSigning,
 };
 
 /// Algorithms recognized in QOS key IDs.
@@ -25,6 +25,8 @@ pub(crate) enum KeyUse {
 	EphemeralSigning,
 	OneTimeTargetEncryption,
 	LegacyP256,
+	AppSigning,
+	AppEncryption,
 }
 
 impl Suite {
@@ -33,10 +35,14 @@ impl Suite {
 			Self::MlDsa87 => {
 				matches!(
 					usage,
-					QuorumSigning | OperatorSigning | EphemeralSigning
+					QuorumSigning
+						| OperatorSigning | EphemeralSigning
+						| AppSigning
 				)
 			}
-			Self::MlKem1024P384Hpke => matches!(usage, OneTimeTargetEncryption),
+			Self::MlKem1024P384Hpke => {
+				matches!(usage, OneTimeTargetEncryption | AppEncryption)
+			}
 			Self::P256Legacy => matches!(usage, QuorumSigning | LegacyP256),
 		}
 	}

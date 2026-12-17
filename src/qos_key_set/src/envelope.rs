@@ -1,8 +1,8 @@
 use crate::{
-	Error, ObjectType, OneTimeTargetKeyId, TypedKeyId,
+	Error, ObjectType, TypedKeyId,
 	alg::Suite,
 	cbor::{self, Value},
-	domain::{EncryptionDomain, domain_record},
+	domain::domain_record,
 };
 use qos_crypto::hpke::SealedMessage;
 
@@ -17,29 +17,22 @@ fn alg() -> Value<'static> {
 	Value::int(Suite::MlKem1024P384Hpke.alg())
 }
 
-pub(crate) fn hpke_info(
-	kid: &OneTimeTargetKeyId,
-	domain: EncryptionDomain,
-) -> Vec<u8> {
+pub(crate) fn hpke_info(kid: &impl TypedKeyId, label: &'static str) -> Vec<u8> {
 	Value::record(
 		ObjectType::EnvelopeInfo,
-		[
-			alg(),
-			Value::Bytes(kid.key_id().digest()),
-			domain_record(domain.label()),
-		],
+		[alg(), Value::Bytes(kid.key_id().digest()), domain_record(label)],
 	)
 	.encode()
 }
 
 impl Envelope {
-	pub(crate) fn new(kid: &OneTimeTargetKeyId, sealed: SealedMessage) -> Self {
+	pub(crate) fn new(kid: &impl TypedKeyId, sealed: SealedMessage) -> Self {
 		Self { kid: *kid.key_id().digest(), sealed }
 	}
 
 	pub(crate) fn sealed_for_recipient(
 		&self,
-		kid: &OneTimeTargetKeyId,
+		kid: &impl TypedKeyId,
 	) -> Result<&SealedMessage, Error> {
 		if kid.key_id().digest() != &self.kid {
 			return Err(Error::Decryption);

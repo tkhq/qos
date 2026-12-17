@@ -26,8 +26,8 @@ use std::{
 };
 
 use qos_key_set::{
-	KeyId, OperatorKeyId, QuorumKeyId, Signature, SigningKeyId, TypedKeyId,
-	VerifyingKey, domain::MANIFEST_APPROVAL, legacy::P256KeyId,
+	AppKeyName, KeyId, OperatorKeyId, QuorumKeyId, Signature, SigningKeyId,
+	TypedKeyId, VerifyingKey, domain::MANIFEST_APPROVAL, legacy::P256KeyId,
 };
 use serde::{
 	Deserialize, Deserializer, Serialize, Serializer, de::Error as _,
@@ -223,6 +223,7 @@ typed_node!(WorkloadsV3, "namedWorkloads");
 typed_node!(ManifestV3, "manifest");
 typed_node!(ApprovalV3, "approval");
 typed_node!(ManifestEnvelopeV3, "manifestEnvelope");
+typed_node!(AppKeyV3, "appKey");
 
 impl Serialize for EnvVars {
 	fn serialize<S: Serializer>(
@@ -822,6 +823,86 @@ fn bridges_v3<'de, D: Deserializer<'de>>(
 		.collect()
 }
 
+/// The kind of an app key.
+#[derive(
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Debug,
+	Clone,
+	Copy,
+	Serialize,
+	Deserialize,
+	borsh::BorshSerialize,
+	borsh::BorshDeserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AppKeyKind {
+	/// An ML-DSA-87 signing key.
+	Signing,
+	/// An ML-KEM-1024+P-384 HPKE decryption key.
+	Encryption,
+}
+
+impl AppKeyKind {
+	/// The lowercase name, as in the manifest and seed file names.
+	#[must_use]
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Signing => "signing",
+			Self::Encryption => "encryption",
+		}
+	}
+}
+
+/// An app key that the enclave derives from the quorum seed and hands to the
+/// pivot as a seed file.
+#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppKeyV3 {
+	/// The key name, which with the kind selects the derivation.
+	#[serde(with = "app_key_name")]
+	pub name: AppKeyName,
+	/// The key kind.
+	pub kind: AppKeyKind,
+}
+
+mod app_key_name {
+	use qos_key_set::AppKeyName;
+	use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+
+	pub(super) fn serialize<S: Serializer>(
+		name: &AppKeyName,
+		serializer: S,
+	) -> Result<S::Ok, S::Error> {
+		serializer.serialize_str(name.as_str())
+	}
+
+	pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<AppKeyName, D::Error> {
+		String::deserialize(deserializer)?.parse().map_err(D::Error::custom)
+	}
+}
+
+fn app_keys_v3<'de, D: Deserializer<'de>>(
+	deserializer: D,
+) -> Result<Vec<AppKeyV3>, D::Error> {
+	let keys = Vec::<AppKeyV3>::deserialize(deserializer)?;
+	let sorted = keys
+		.iter()
+		.zip(keys.iter().skip(1))
+		.all(|(a, b)| (&a.name, a.kind) < (&b.name, b.kind));
+	if sorted {
+		Ok(keys)
+	} else {
+		Err(D::Error::custom(
+			"appKeys must be unique and sorted by name, then signing before encryption",
+		))
+	}
+}
+
 /// Post-quantum JSON manifest (v3).
 #[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
@@ -856,6 +937,14 @@ pub struct ManifestV3 {
 		with = "dns_node"
 	)]
 	pub dns: Option<DnsConfig>,
+	/// App keys the enclave derives for the pivot. When any are declared, the
+	/// pivot gets their seed files instead of the quorum seed.
+	#[serde(
+		default,
+		skip_serializing_if = "Vec::is_empty",
+		deserialize_with = "app_keys_v3"
+	)]
+	pub app_keys: Vec<AppKeyV3>,
 }
 
 impl ManifestV3 {

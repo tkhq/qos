@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::protocol::{
 	ProtocolError, ProtocolState,
 	services::{
+		app_keys::derive_app_keys,
 		attestation,
 		boot::{
 			AnyKeyId, Approval, ManifestV3, ShareApprovalV3, ShareSetMemberV3,
@@ -569,6 +570,11 @@ pub(super) fn put_quorum_key(
 	state: &mut ProtocolState,
 	pair: &P256Pair,
 ) -> Result<(), ProtocolError> {
+	let app_keys = match state.handles.get_manifest_envelope()? {
+		VersionedManifestEnvelope::V3(envelope) => envelope.manifest.app_keys,
+		_ => Vec::new(),
+	};
+	let app_keys = derive_app_keys(pair, &app_keys)?;
 	let live = state.take_pending_live_ephemeral_keys()?;
 	state.setup_keys = None;
 	state.share_targets = None;
@@ -579,7 +585,19 @@ pub(super) fn put_quorum_key(
 	// Note: it's important to do this _last_, because the enclave will
 	// automatically pivot to running the Pivot App once the file exists.
 	// (see `src/qos_core/src/reaper.rs`: we loop until the quorum key file exists)
-	state.handles.put_quorum_key(pair)
+	if app_keys.is_empty() {
+		return state.handles.put_quorum_key(pair);
+	}
+	// With app keys the pivot gets their seed files and not the quorum key,
+	// which stays in memory for key forwarding.
+	state.quorum_key = Some(P256Pair::from_master_seed(pair.to_master_seed())?);
+	state.app_public_keys =
+		Some(app_keys.iter().map(|key| key.public.clone()).collect());
+	state.handles.put_app_keys(
+		app_keys
+			.iter()
+			.map(|key| (key.file_name.as_str(), key.contents.as_str())),
+	)
 }
 
 #[cfg(test)]

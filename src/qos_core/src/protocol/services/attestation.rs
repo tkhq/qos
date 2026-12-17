@@ -8,6 +8,7 @@ use qos_nsm::{
 
 use crate::protocol::{
 	ProtocolError, ProtocolState,
+	services::app_keys::{AppPublicKey, app_keys_commitment},
 	services::boot::{
 		VersionedManifestEnvelope, encode_auth_key, ephemeral_commitment,
 	},
@@ -15,6 +16,28 @@ use crate::protocol::{
 
 pub(in crate::protocol) fn current_attestation_doc(
 	state: &mut ProtocolState,
+) -> Result<
+	(NsmResponse, Option<String>, VersionedManifestEnvelope),
+	ProtocolError,
+> {
+	attestation_doc_with_nonce(state, None)
+}
+
+/// An attestation document whose `nonce` commits to the app public keys, with
+/// those keys.
+pub(in crate::protocol) fn app_keys_attestation_doc(
+	state: &mut ProtocolState,
+) -> Result<(NsmResponse, Vec<AppPublicKey>), ProtocolError> {
+	let keys = state.app_public_keys.clone().ok_or(ProtocolError::NoAppKeys)?;
+	let manifest_hash = state.handles.get_manifest_envelope()?.manifest_hash();
+	let nonce = app_keys_commitment(&manifest_hash, &keys).to_vec();
+	let (nsm_response, _, _) = attestation_doc_with_nonce(state, Some(nonce))?;
+	Ok((nsm_response, keys))
+}
+
+fn attestation_doc_with_nonce(
+	state: &mut ProtocolState,
+	nonce: Option<Vec<u8>>,
 ) -> Result<
 	(NsmResponse, Option<String>, VersionedManifestEnvelope),
 	ProtocolError,
@@ -40,6 +63,7 @@ pub(in crate::protocol) fn current_attestation_doc(
 		&*state.attestor,
 		ephemeral_public_key,
 		manifest_envelope.manifest_hash().to_vec(),
+		nonce,
 	);
 	Ok((nsm_response, ephemeral_auth_key, manifest_envelope))
 }
@@ -48,10 +72,11 @@ pub(super) fn get_post_boot_attestation_doc(
 	attestor: &dyn NsmProvider,
 	ephemeral_public_key: Vec<u8>,
 	manifest_hash: Vec<u8>,
+	nonce: Option<Vec<u8>>,
 ) -> NsmResponse {
 	let request = NsmRequest::Attestation {
 		user_data: Some(manifest_hash),
-		nonce: None,
+		nonce,
 		public_key: Some(ephemeral_public_key),
 	};
 

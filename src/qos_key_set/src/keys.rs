@@ -13,7 +13,9 @@ use qos_crypto::ml_dsa::{self, SigningKey};
 use std::fmt::{self, Debug, Formatter};
 use zeroize::Zeroizing;
 
+mod app;
 mod target;
+pub use app::{AppDecryptionKey, AppEncryptionKey, AppKeyName, AppSigningKeys};
 pub use target::{OneTimeDecryptionKey, SignedTarget, VerifiedTarget};
 
 /// The public key of a signing role.
@@ -28,10 +30,15 @@ impl<Id: SigningKeyId> VerifyingKey<Id> {
 		seed: &[u8; 32],
 		label: &[u8],
 	) -> Result<(SigningKey, Self), Error> {
-		let signing = SigningKey::from_seed(&*derive(seed, label)?);
+		let signing_seed = derive(seed, label)?;
+		Ok(Self::from_signing_seed(&signing_seed))
+	}
+
+	fn from_signing_seed(seed: &[u8; 32]) -> (SigningKey, Self) {
+		let signing = SigningKey::from_seed(seed);
 		let key = signing.verifying_key();
 		let id = Id::from_ml_dsa(&key);
-		Ok((signing, Self { key, id }))
+		(signing, Self { key, id })
 	}
 
 	/// Load a key that must match the trusted `id`.

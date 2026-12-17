@@ -2373,6 +2373,7 @@ pub(crate) fn generate_manifest_v3<P: AsRef<Path>>(
 		)
 		.map_err(|error| Error::Deserialize(error.to_owned()))?,
 		dns: args.dns_resolvers.map(|resolvers| DnsConfig { resolvers }),
+		app_keys: vec![],
 	};
 
 	write_with_msg(

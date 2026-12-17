@@ -152,6 +152,7 @@ pub fn v3_manifest(
 		key_forward_transport,
 		enclave: EnclaveV3::new(EnclaveMode::Attested, nitro_config()).unwrap(),
 		dns: None,
+		app_keys: vec![],
 	}
 }
 

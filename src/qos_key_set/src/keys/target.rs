@@ -63,7 +63,7 @@ impl VerifiedTarget {
 	/// Returns an error if the plaintext exceeds the suite's size limit or
 	/// encryption fails.
 	pub fn encrypt(self, plaintext: &[u8]) -> Result<Envelope, Error> {
-		let info = hpke_info(&self.kid, self.domain);
+		let info = hpke_info(&self.kid, self.domain.label());
 		let sealed = self
 			.key
 			.seal(&info, &self.aad, plaintext)
@@ -110,7 +110,7 @@ impl OneTimeDecryptionKey {
 		envelope: &Envelope,
 	) -> Result<Zeroizing<Vec<u8>>, Error> {
 		let sealed = envelope.sealed_for_recipient(&self.kid)?;
-		let info = hpke_info(&self.kid, self.domain);
+		let info = hpke_info(&self.kid, self.domain.label());
 		self.key.open(&info, &self.aad, sealed).map_err(|_| Error::Decryption)
 	}
 }

@@ -83,6 +83,50 @@ seed_type!(
 	/// Parse an ephemeral seed file.
 	parse = |contents, out| parse(contents, "eph-seed-v1:", out)
 );
+seed_type!(
+	/// The seed of one app signing key, derived from the quorum seed.
+	AppSigningSeed,
+	/// Parse an app signing seed file.
+	parse = |contents, out| parse(contents, APP_SIGNING_PREFIX, out)
+);
+seed_type!(
+	/// The seed of one app decryption key, derived from the quorum seed.
+	AppDecryptionSeed,
+	/// Parse an app decryption seed file.
+	parse = |contents, out| parse(contents, APP_DECRYPTION_PREFIX, out)
+);
+
+const APP_SIGNING_PREFIX: &str = "app-sign-seed-v1:";
+const APP_DECRYPTION_PREFIX: &str = "app-enc-seed-v1:";
+
+macro_rules! app_seed {
+	($name:ident, $prefix:ident) => {
+		impl $name {
+			pub(crate) fn from_derived(bytes: &[u8; 32]) -> Self {
+				let mut seed = Self(Box::new([0u8; 32]));
+				seed.0.copy_from_slice(bytes);
+				seed
+			}
+
+			/// The seed file contents that [`Self::from_file_contents`] parses.
+			#[must_use]
+			pub fn to_file_contents(&self) -> Zeroizing<String> {
+				let hex = Zeroizing::new(qos_hex::encode(&self.0[..]));
+				let mut contents = Zeroizing::new(String::with_capacity(
+					$prefix.len().saturating_add(hex.len()).saturating_add(1),
+				));
+				contents.push_str($prefix);
+				contents.push_str(&hex);
+				contents.push('\n');
+				contents
+			}
+		}
+	};
+}
+
+app_seed!(AppSigningSeed, APP_SIGNING_PREFIX);
+app_seed!(AppDecryptionSeed, APP_DECRYPTION_PREFIX);
+
 #[cfg(feature = "client")]
 seed_type!(
 	/// An operator seed.
