@@ -358,7 +358,7 @@ mod tests {
 			hash_raw_json_slice(b).unwrap()
 		);
 		assert_eq!(
-			qos_hex::encode(&hash_raw_json_slice(a).unwrap()),
+			qos_encoding::hex::encode(&hash_raw_json_slice(a).unwrap()),
 			"898eaf2263b3ca34a9fb0b59615a16e5819b43c53fabc44396f92128f72ccc7e"
 		);
 	}
@@ -378,7 +378,10 @@ mod tests {
 			r#"{"name":"test","threshold":"3","version":"1"}"#
 		);
 		assert_eq!(
-			hash(&example).as_ref().map(|hash| qos_hex::encode(hash)).unwrap(),
+			hash(&example)
+				.as_ref()
+				.map(|hash| qos_encoding::hex::encode(hash))
+				.unwrap(),
 			"898eaf2263b3ca34a9fb0b59615a16e5819b43c53fabc44396f92128f72ccc7e"
 		);
 	}
@@ -387,14 +390,17 @@ mod tests {
 	fn binary_hex_vector_matches_spec() {
 		#[derive(Serialize)]
 		struct Example {
-			#[serde(with = "qos_hex::serde")]
+			#[serde(with = "qos_encoding::hex::serde")]
 			data: Vec<u8>,
 		}
 
 		let example = Example { data: vec![0xde, 0xad, 0xbe, 0xef] };
 		assert_eq!(to_string(&example).unwrap(), r#"{"data":"deadbeef"}"#);
 		assert_eq!(
-			hash(&example).as_ref().map(|hash| qos_hex::encode(hash)).unwrap(),
+			hash(&example)
+				.as_ref()
+				.map(|hash| qos_encoding::hex::encode(hash))
+				.unwrap(),
 			"03fe564ceddcb54a7a742bd7a4db57318a068cecd22ae44435ce68d35e754e13"
 		);
 	}

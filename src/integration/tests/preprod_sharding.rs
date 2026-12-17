@@ -81,9 +81,10 @@ fn preprod_reshard_ceremony() {
 
 	// Load previous dev secret (1/1 setting)
 	let dev_secret_utf8_bytes = fs::read(OLD_DEV_SECRET_PATH).unwrap();
-	let dev_secret_hex_bytes =
-		qos_hex::decode(std::str::from_utf8(&dev_secret_utf8_bytes).unwrap())
-			.unwrap();
+	let dev_secret_hex_bytes = qos_encoding::hex::decode(
+		std::str::from_utf8(&dev_secret_utf8_bytes).unwrap(),
+	)
+	.unwrap();
 	let dev_key = P256Pair::from_master_seed(&zeroize::Zeroizing::new(
 		dev_secret_hex_bytes.clone().try_into().unwrap(),
 	))
@@ -121,7 +122,7 @@ fn preprod_reshard_ceremony() {
 		))
 		.unwrap();
 		assert_eq!(
-			qos_hex::encode(&pk.to_bytes()),
+			qos_encoding::hex::encode(&pk.to_bytes()),
 			std::str::from_utf8(&expected_quorum_public_key).unwrap()
 		);
 
@@ -163,7 +164,7 @@ fn assert_can_decrypt(user_secret_path: String, sharepath: String) {
 	let share = fs::read(sharepath).unwrap();
 	let master_seed_hex_bytes = fs::read(user_secret_path).unwrap();
 	let master_seed_utf8 = std::str::from_utf8(&master_seed_hex_bytes).unwrap();
-	let master_seed = qos_hex::decode(master_seed_utf8).unwrap();
+	let master_seed = qos_encoding::hex::decode(master_seed_utf8).unwrap();
 	let encryption_pair_secret = derive_secret(
 		&zeroize::Zeroizing::new(master_seed.try_into().unwrap()),
 		P256_ENCRYPT_DERIVE_PATH,

@@ -14,10 +14,10 @@ categories = ["encoding"]
 workspace = true
 
 [dependencies]
-qos_hex = { workspace = true }
+qos_encoding = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-qos_hex = { workspace = true, features = ["serde"] }
+qos_encoding = { workspace = true, features = ["serde"] }

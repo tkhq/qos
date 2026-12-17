@@ -24,7 +24,6 @@ macro_rules! redacted_debug {
 }
 
 pub mod alg;
-pub mod base64url;
 mod cbor;
 mod cose_key;
 mod derive;
@@ -68,9 +67,6 @@ pub use signature::Signature;
 /// Parsing and cryptographic errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-	/// Invalid base64url encoding.
-	#[error("value is not canonical unpadded base64url")]
-	Base64Url,
 	/// Invalid public key or COSE parameters.
 	#[error("invalid public key or COSE_Key parameters")]
 	PublicKey,

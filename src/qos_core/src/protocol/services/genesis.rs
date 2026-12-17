@@ -46,7 +46,7 @@ struct MemberShard {
 	member: QuorumMember,
 	/// Shard of the generated Quorum Key, encrypted to the `member`s Setup
 	/// Key.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	shard: Vec<u8>,
 }
 
@@ -54,7 +54,7 @@ impl fmt::Debug for MemberShard {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("MemberShard")
 			.field("member", &self.member)
-			.field("shard", &qos_hex::encode(&self.shard))
+			.field("shard", &qos_encoding::hex::encode(&self.shard))
 			.finish()
 	}
 }
@@ -87,11 +87,11 @@ pub struct GenesisMemberOutput {
 	/// The Quorum Member whom's Setup Key was used.
 	pub share_set_member: QuorumMember,
 	/// Quorum Key Share encrypted to the `setup_member`'s Personal Key.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub encrypted_quorum_key_share: Vec<u8>,
 	/// Sha512 hash of the plaintext quorum key share. Used by the share set
 	/// member to verify they correctly decrypted the share.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub share_hash: [u8; 64],
 }
 
@@ -101,9 +101,9 @@ impl fmt::Debug for GenesisMemberOutput {
 			.field("share_set_member", &self.share_set_member)
 			.field(
 				"encrypted_quorum_key_share",
-				&qos_hex::encode(&self.encrypted_quorum_key_share),
+				&qos_encoding::hex::encode(&self.encrypted_quorum_key_share),
 			)
-			.field("share_hash", &qos_hex::encode(&self.share_hash))
+			.field("share_hash", &qos_encoding::hex::encode(&self.share_hash))
 			.finish()
 	}
 }
@@ -127,11 +127,11 @@ pub struct GenesisOutput {
 	#[serde(
 		default,
 		skip_serializing_if = "Option::is_none",
-		with = "qos_hex::serde::option"
+		with = "qos_encoding::hex::serde::option"
 	)]
 	pub dr_key: Option<Vec<u8>>,
 	/// Public Quorum Key, DER encoded.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub quorum_key: Vec<u8>,
 	/// Quorum Member specific outputs from the genesis ceremony.
 	pub member_outputs: Vec<GenesisMemberOutput>,
@@ -142,21 +142,21 @@ pub struct GenesisOutput {
 	#[serde(
 		default,
 		skip_serializing_if = "Option::is_none",
-		with = "qos_hex::serde::option"
+		with = "qos_encoding::hex::serde::option"
 	)]
 	pub dr_key_wrapped_quorum_key: Option<Vec<u8>>,
 	/// Hash of the quorum key secret
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub quorum_key_hash: [u8; 64],
 	/// Test message encrypted to the quorum public key.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub test_message_ciphertext: Vec<u8>,
 	/// Signature over the test message by the quorum key.
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub test_message_signature: Vec<u8>,
 	/// The message that was used to generate [`Self::test_message_signature`]
 	/// and [`Self::test_message_ciphertext`]
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub test_message: Vec<u8>,
 }
 
@@ -164,7 +164,7 @@ impl fmt::Debug for GenesisOutput {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("GenesisOutput")
 			.field("set", &self.set)
-			.field("quorum_key", &qos_hex::encode(&self.quorum_key))
+			.field("quorum_key", &qos_encoding::hex::encode(&self.quorum_key))
 			.field("member_outputs", &self.member_outputs)
 			.field("recovery_permutations", &self.recovery_permutations)
 			.finish_non_exhaustive()
@@ -212,7 +212,8 @@ pub(in crate::protocol) fn boot_genesis(
 		None
 	};
 
-	let hex_master_seed = zeroize::Zeroizing::new(qos_hex::encode(master_seed));
+	let hex_master_seed =
+		zeroize::Zeroizing::new(qos_encoding::hex::encode(master_seed));
 	let genesis_output = GenesisOutput {
 		set: genesis_set.clone(),
 		dr_key: maybe_dr_key,
@@ -330,7 +331,7 @@ mod test {
 			.unwrap();
 
 		let quorum_key_hash =
-			sha_512(qos_hex::encode(&reconstructed[..]).as_bytes());
+			sha_512(qos_encoding::hex::encode(&reconstructed[..]).as_bytes());
 		assert_eq!(quorum_key_hash, output.quorum_key_hash);
 	}
 

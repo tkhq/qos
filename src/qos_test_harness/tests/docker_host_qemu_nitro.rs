@@ -35,7 +35,8 @@ async fn signed_echo_ingress() {
 		}])
 		.build()
 		.unwrap();
-	let quorum_public_key = qos_hex::encode(&manifest.namespace().quorum_key);
+	let quorum_public_key =
+		qos_encoding::hex::encode(&manifest.namespace().quorum_key);
 	let mut runner = prepared.runner;
 	let app = runner
 		.start_app(StartAppSpec {
@@ -110,7 +111,8 @@ async fn signed_echo_egress_get_url() {
 		.dns(DnsConfig { resolvers: vec!["1.1.1.1".parse().unwrap()] })
 		.build()
 		.unwrap();
-	let quorum_public_key = qos_hex::encode(&manifest.namespace().quorum_key);
+	let quorum_public_key =
+		qos_encoding::hex::encode(&manifest.namespace().quorum_key);
 	let mut runner = prepared.runner;
 	let app = runner
 		.start_app(StartAppSpec {
@@ -255,11 +257,11 @@ fn verify_echo_response(
 	let response: signed_echo::EchoResponse = serde_json::from_str(body)
 		.map_err(|err| format!("invalid echo response: {err}"))?;
 	let public_key = P256Public::from_bytes(
-		&qos_hex::decode(&response.public_key_hex)
+		&qos_encoding::hex::decode(&response.public_key_hex)
 			.map_err(|err| format!("invalid response public key: {err:?}"))?,
 	)
 	.map_err(|err| format!("invalid response public key: {err:?}"))?;
-	let signature = qos_hex::decode(&response.signature_hex)
+	let signature = qos_encoding::hex::decode(&response.signature_hex)
 		.map_err(|err| format!("invalid response signature: {err:?}"))?;
 	public_key
 		.verify(response.signed_payload_json.as_bytes(), &signature)

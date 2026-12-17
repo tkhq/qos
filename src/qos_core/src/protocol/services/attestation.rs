@@ -135,8 +135,8 @@ fn extend_commitment_pcr<K: ManifestCommitmentKind>(
 	if initial_pcr.as_slice() != nitro::MANIFEST_COMMITMENT_INITIAL_PCR {
 		return Err(attest_error(format!(
 			"PCR{pcr_index} initial value mismatch: expected {}, got {}",
-			qos_hex::encode(&nitro::MANIFEST_COMMITMENT_INITIAL_PCR),
-			qos_hex::encode(&initial_pcr)
+			qos_encoding::hex::encode(&nitro::MANIFEST_COMMITMENT_INITIAL_PCR),
+			qos_encoding::hex::encode(&initial_pcr)
 		)));
 	}
 
@@ -150,8 +150,8 @@ fn extend_commitment_pcr<K: ManifestCommitmentKind>(
 		NsmResponse::ExtendPCR { data } => {
 			return Err(attest_error(format!(
 				"PCR{pcr_index} ExtendPCR returned unexpected value: expected {}, got {}",
-				qos_hex::encode(&expected_pcr),
-				qos_hex::encode(&data)
+				qos_encoding::hex::encode(&expected_pcr),
+				qos_encoding::hex::encode(&data)
 			)));
 		}
 		response => return Err(unexpected_nsm_response(&response)),
@@ -175,8 +175,8 @@ fn verify_locked_commitment_pcr<K: ManifestCommitmentKind>(
 	if post_lock_pcr.as_slice() != expected_pcr {
 		return Err(attest_error(format!(
 			"PCR{pcr_index} post-lock value mismatch: expected {}, got {}",
-			qos_hex::encode(expected_pcr),
-			qos_hex::encode(&post_lock_pcr)
+			qos_encoding::hex::encode(expected_pcr),
+			qos_encoding::hex::encode(&post_lock_pcr)
 		)));
 	}
 

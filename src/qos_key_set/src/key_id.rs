@@ -3,10 +3,9 @@
 use crate::{
 	CoseKey, Error, ObjectType,
 	alg::{KeyUse, Suite},
-	base64url,
 	cbor::{self, Value},
 };
-use base64ct::{Base64UrlUnpadded, Encoding};
+use qos_encoding::base64url;
 use sha2::{Digest, Sha256};
 use std::{fmt, str::FromStr};
 
@@ -98,14 +97,9 @@ impl KeyId {
 	pub fn from_text(text: &str) -> Result<Self, Error> {
 		let (name, digest) = text.split_once(':').ok_or(Error::KeyId)?;
 		let suite = Suite::from_text_name(name).ok_or(Error::KeyId)?;
-		let mut buf = [0u8; 32];
-		let decoded_len = Base64UrlUnpadded::decode(digest, &mut buf)
-			.map_err(|_| Error::KeyId)?
-			.len();
-		if decoded_len != buf.len() {
-			return Err(Error::KeyId);
-		}
-		Ok(Self { suite, digest: buf })
+		let digest =
+			base64url::decode_array(digest).map_err(|_| Error::KeyId)?;
+		Ok(Self { suite, digest })
 	}
 }
 

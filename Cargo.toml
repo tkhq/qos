@@ -7,7 +7,7 @@ members = [
   "src/qos_core",
   "src/qos_crypto",
   "src/qos_host",
-  "src/qos_hex",
+  "src/qos_encoding",
   "src/qos_json",
   "src/qos_key_set",
   "src/qos_net",
@@ -31,7 +31,7 @@ default-members = [
   "src/qos_core",
   "src/qos_crypto",
   "src/qos_host",
-  "src/qos_hex",
+  "src/qos_encoding",
   "src/qos_json",
   "src/qos_key_set",
   "src/qos_net",
@@ -124,7 +124,7 @@ qos_attestation = { path = "src/qos_attestation", version = "0.17.0", default-fe
 qos_client = { path = "src/qos_client", version = "0.17.0", default-features = false }
 qos_core = { path = "src/qos_core", version = "0.17.0", default-features = false }
 qos_crypto = { path = "src/qos_crypto", version = "0.17.0", default-features = false }
-qos_hex = { path = "src/qos_hex", version = "0.17.0", default-features = false }
+qos_encoding = { path = "src/qos_encoding", version = "0.17.0", default-features = false }
 qos_json = { path = "src/qos_json", version = "0.17.0" }
 qos_net = { path = "src/qos_net", version = "0.17.0", default-features = false }
 qos_test_harness = { path = "src/qos_test_harness", version = "0.14.1" }

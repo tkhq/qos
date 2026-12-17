@@ -50,7 +50,7 @@ publish = true
 version_group = "qos"
 
 [[package]]
-name = "qos_hex"
+name = "qos_encoding"
 changelog_update = true
 publish = true
 version_group = "qos"

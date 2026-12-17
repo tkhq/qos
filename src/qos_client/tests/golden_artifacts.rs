@@ -433,7 +433,7 @@ fn assert_file_borsh_hash(
 	let bytes = std::fs::read(path).unwrap();
 	assert_eq!(bytes.len(), expected_len);
 	assert_eq!(
-		qos_hex::encode(&qos_crypto::sha_256(&bytes)),
+		qos_encoding::hex::encode(&qos_crypto::sha_256(&bytes)),
 		expected_sha256_hex
 	);
 }

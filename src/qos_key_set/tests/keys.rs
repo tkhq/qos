@@ -4,12 +4,13 @@
 mod common;
 
 use common::{SEED_HEX, quorum};
+use qos_encoding::base64url;
 use qos_key_set::Error::SeedFile;
 use qos_key_set::{
 	Envelope, EphemeralKeyId, EphemeralKeys, Error, KeyId,
 	OneTimeDecryptionKey, OneTimeTargetKeyId, OperatorKeyId, OperatorKeys,
 	QuorumKeyId, Signature, SignedTarget, TypedKeyId, VerifiedTarget,
-	VerifyingKey, base64url,
+	VerifyingKey,
 	domain::{
 		EncryptionDomain, KEY_FORWARD, MANIFEST_APPROVAL, SHARE_APPROVAL,
 		SHARE_POST,
@@ -26,7 +27,7 @@ fn ephemeral(hex: &str) -> EphemeralKeys {
 }
 
 fn operator(byte: u8) -> OperatorKeys {
-	let hex = qos_hex::encode(&[byte; 32]);
+	let hex = qos_encoding::hex::encode(&[byte; 32]);
 	OperatorKeys::from_seed(
 		OperatorSeed::from_file_contents(&format!("op-seed-v1:{hex}")).unwrap(),
 	)
@@ -333,12 +334,12 @@ fn the_decoder_refuses_cbor_outside_the_deterministic_profile() {
 		"8200",
 		"", // truncated
 	] {
-		let bytes = qos_hex::decode(bad).unwrap();
+		let bytes = qos_encoding::hex::decode(bad).unwrap();
 		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Cbor), "{bad}");
 	}
 
 	for valid in ["f4", "f5", "f6", "3b7fffffffffffffff", "c100"] {
-		let bytes = qos_hex::decode(valid).unwrap();
+		let bytes = qos_encoding::hex::decode(valid).unwrap();
 		assert_eq!(KeyId::from_cbor(&bytes), Err(Error::Schema), "{valid}");
 	}
 }
@@ -356,6 +357,6 @@ fn base64url_round_trips_every_tail_length_and_rejects_non_canonical_text() {
 	}
 
 	for text in ["A", "AB", "AAB", "AA==", "AA AA", "AA+/", "AAAA\n"] {
-		assert_eq!(base64url::decode(text), Err(Error::Base64Url), "{text:?}");
+		assert!(base64url::decode(text).is_err(), "{text:?}");
 	}
 }

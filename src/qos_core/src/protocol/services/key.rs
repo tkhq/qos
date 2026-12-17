@@ -16,10 +16,10 @@ use crate::protocol::{
 #[derive(BorshDeserialize, BorshSerialize, Serialize, Deserialize)]
 pub struct EncryptedQuorumKey {
 	/// The encrypted payload: a quorum key
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub encrypted_quorum_key: Vec<u8>,
 	/// Signature over the encrypted quorum key
-	#[serde(with = "qos_hex::serde")]
+	#[serde(with = "qos_encoding::hex::serde")]
 	pub signature: Vec<u8>,
 }
 
@@ -159,8 +159,12 @@ fn validate_manifest(
 		!= new_manifest.namespace().quorum_key
 	{
 		return Err(ProtocolError::DifferentQuorumKey {
-			expected: qos_hex::encode(&old_manifest.namespace().quorum_key),
-			actual: qos_hex::encode(&new_manifest.namespace().quorum_key),
+			expected: qos_encoding::hex::encode(
+				&old_manifest.namespace().quorum_key,
+			),
+			actual: qos_encoding::hex::encode(
+				&new_manifest.namespace().quorum_key,
+			),
 		});
 	}
 
@@ -189,8 +193,8 @@ fn validate_manifest(
 				members: new_members,
 			};
 			return Err(ProtocolError::DifferentManifestSet {
-				expected: qos_hex::encode(&old_set.qos_hash()),
-				actual: qos_hex::encode(&new_set.qos_hash()),
+				expected: qos_encoding::hex::encode(&old_set.qos_hash()),
+				actual: qos_encoding::hex::encode(&new_set.qos_hash()),
 			});
 		}
 	}
@@ -224,8 +228,8 @@ fn validate_manifest(
 		&& old_manifest.manifest_hash() != new_manifest.manifest_hash()
 	{
 		return Err(ProtocolError::DifferentManifest {
-			expected: qos_hex::encode(&old_manifest.manifest_hash()),
-			actual: qos_hex::encode(&new_manifest.manifest_hash()),
+			expected: qos_encoding::hex::encode(&old_manifest.manifest_hash()),
+			actual: qos_encoding::hex::encode(&new_manifest.manifest_hash()),
 		});
 	}
 
@@ -257,8 +261,8 @@ fn validate_manifest(
 	// enclaves.
 	if old_manifest.enclave().pcr3 != new_manifest.enclave().pcr3 {
 		return Err(ProtocolError::DifferentPcr3 {
-			expected: qos_hex::encode(&old_manifest.enclave().pcr3),
-			actual: qos_hex::encode(&new_manifest.enclave().pcr3),
+			expected: qos_encoding::hex::encode(&old_manifest.enclave().pcr3),
+			actual: qos_encoding::hex::encode(&new_manifest.enclave().pcr3),
 		});
 	}
 

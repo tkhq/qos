@@ -14,15 +14,13 @@ workspace = true
 
 [dependencies]
 aes-gcm = { workspace = true }
-base64ct = { workspace = true }
 chacha20 = { workspace = true }
 getrandom = { workspace = true, features = ["sys_rng"] }
 hkdf = { workspace = true }
 hpke = { workspace = true }
 ml-dsa = { workspace = true }
-qos_hex = { workspace = true }
+qos_encoding = { workspace = true }
 qos_p256 = { workspace = true }
-serde = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true, features = ["derive"] }

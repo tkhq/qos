@@ -180,7 +180,7 @@ fn write_mock_pcrs() -> PathWrapper<std::path::PathBuf> {
 	let mut pcr3_preimage = [0u8; 48].to_vec();
 	pcr3_preimage.extend_from_slice(role_arn.as_bytes());
 	let pcr3 = sha_384(&pcr3_preimage);
-	pcrs.push_str(&format!("{} PCR3\n", qos_hex::encode(&pcr3)));
+	pcrs.push_str(&format!("{} PCR3\n", qos_encoding::hex::encode(&pcr3)));
 
 	let pcrs_path = std::env::temp_dir()
 		.join(format!("key-fwd-e2e-mock-pcrs-{}.pcrs", std::process::id()));
@@ -454,6 +454,6 @@ fn personal_dir(user: &str) -> String {
 fn build_pivot_fingerprints() {
 	let pivot = fs::read(PIVOT_LOOP_PATH).unwrap();
 	let mock_pivot_hash = sha_256(&pivot);
-	let mock_pivot_hash_hex = qos_hex::encode(&mock_pivot_hash);
+	let mock_pivot_hash_hex = qos_encoding::hex::encode(&mock_pivot_hash);
 	std::fs::write(PIVOT_HASH_PATH, mock_pivot_hash_hex).unwrap();
 }

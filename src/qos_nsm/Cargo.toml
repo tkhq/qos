@@ -14,7 +14,7 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
-qos_hex = { workspace = true, features = ["serde"] }
+qos_encoding = { workspace = true, features = ["serde"] }
 qos_json = { workspace = true }
 qos_key_set = { path = "../qos_key_set", version = "0.17.0" }
 borsh = { workspace = true }

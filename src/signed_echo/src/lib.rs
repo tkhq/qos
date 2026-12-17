@@ -218,11 +218,13 @@ async fn boot_proof_route(
 	let attestation =
 		boot_proof.cache.latest().ok_or(AppError::NoAttestation)?;
 	Ok(Json(BootProofResponse {
-		attestation_doc_hex: qos_hex::encode(attestation.document()),
-		manifest_hex: qos_hex::encode(&boot_proof.manifest),
-		manifest_envelope_hex: qos_hex::encode(&boot_proof.manifest_envelope),
+		attestation_doc_hex: qos_encoding::hex::encode(attestation.document()),
+		manifest_hex: qos_encoding::hex::encode(&boot_proof.manifest),
+		manifest_envelope_hex: qos_encoding::hex::encode(
+			&boot_proof.manifest_envelope,
+		),
 		manifest_version: "v2".to_string(),
-		ephemeral_public_key_hex: qos_hex::encode(
+		ephemeral_public_key_hex: qos_encoding::hex::encode(
 			&boot_proof.ephemeral_public_key.to_bytes(),
 		),
 	}))
@@ -283,8 +285,10 @@ fn sign_json_payload(
 
 	Ok(EchoResponse {
 		signed_payload_json,
-		signature_hex: qos_hex::encode(&signature),
-		public_key_hex: qos_hex::encode(&quorum_key.public_key().to_bytes()),
+		signature_hex: qos_encoding::hex::encode(&signature),
+		public_key_hex: qos_encoding::hex::encode(
+			&quorum_key.public_key().to_bytes(),
+		),
 	})
 }
 
@@ -403,10 +407,11 @@ mod tests {
 		let signed_payload: SignedGetUrlPayload =
 			serde_json::from_str(&response.signed_payload_json).unwrap();
 		let public_key = P256Public::from_bytes(
-			&qos_hex::decode(&response.public_key_hex).unwrap(),
+			&qos_encoding::hex::decode(&response.public_key_hex).unwrap(),
 		)
 		.unwrap();
-		let signature = qos_hex::decode(&response.signature_hex).unwrap();
+		let signature =
+			qos_encoding::hex::decode(&response.signature_hex).unwrap();
 
 		assert_eq!(signed_payload, payload);
 		public_key

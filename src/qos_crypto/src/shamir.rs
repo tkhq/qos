@@ -108,16 +108,22 @@ mod test {
 		//  }
 		let shares = [
 			Zeroizing::new(
-				qos_hex::decode("01661fc0cc265daa4e7bde354c281dcc23a80c590249")
-					.unwrap(),
+				qos_encoding::hex::decode(
+					"01661fc0cc265daa4e7bde354c281dcc23a80c590249",
+				)
+				.unwrap(),
 			),
 			Zeroizing::new(
-				qos_hex::decode("027bb5fb26d326e0fc421cf604e495e3d3e4bd24ab0e")
-					.unwrap(),
+				qos_encoding::hex::decode(
+					"027bb5fb26d326e0fc421cf604e495e3d3e4bd24ab0e",
+				)
+				.unwrap(),
 			),
 			Zeroizing::new(
-				qos_hex::decode("0370d31b89800f2f9255abb73ca0ed0f8329d20fcc33")
-					.unwrap(),
+				qos_encoding::hex::decode(
+					"0370d31b89800f2f9255abb73ca0ed0f8329d20fcc33",
+				)
+				.unwrap(),
 			),
 		];
 

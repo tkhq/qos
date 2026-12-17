@@ -1731,7 +1731,7 @@ dependencies = [
  "qos_core 0.17.0",
  "qos_core 0.7.0",
  "qos_crypto 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_host",
  "qos_key_set",
  "qos_net",
@@ -2611,7 +2611,7 @@ dependencies = [
  "p256 0.13.2",
  "qos_core 0.17.0",
  "qos_crypto 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_json",
  "qos_nsm 0.17.0",
  "qos_p256 0.17.0",
@@ -2636,7 +2636,7 @@ dependencies = [
  "libc",
  "nix 0.30.1",
  "qos_crypto 0.7.0",
- "qos_hex 0.7.0",
+ "qos_hex",
  "qos_nsm 0.7.0",
  "qos_p256 0.7.0",
  "serde",
@@ -2657,7 +2657,7 @@ dependencies = [
  "libc",
  "nix 0.30.1",
  "qos_crypto 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_json",
  "qos_nsm 0.17.0",
  "qos_p256 0.17.0",
@@ -2690,7 +2690,7 @@ name = "qos_crypto"
 version = "0.17.0"
 dependencies = [
  "getrandom 0.4.1",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "rand 0.10.4",
  "sha2 0.11.3",
  "thiserror",
@@ -2709,17 +2709,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "qos_hex"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7657a5e191e7f3c46876d54648a405e9ff5364124874daf7756372903c64a562"
+name = "qos_encoding"
+version = "0.17.0"
 dependencies = [
+ "base64ct",
  "serde",
 ]
 
 [[package]]
 name = "qos_hex"
-version = "0.17.0"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7657a5e191e7f3c46876d54648a405e9ff5364124874daf7756372903c64a562"
 dependencies = [
  "serde",
 ]
@@ -2730,7 +2731,7 @@ version = "0.17.0"
 dependencies = [
  "axum",
  "qos_core 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_nsm 0.17.0",
  "serde",
  "serde_json",
@@ -2741,7 +2742,7 @@ dependencies = [
 name = "qos_json"
 version = "0.17.0"
 dependencies = [
- "qos_hex 0.17.0",
+ "qos_encoding",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2752,16 +2753,14 @@ name = "qos_key_set"
 version = "0.17.0"
 dependencies = [
  "aes-gcm 0.11.1",
- "base64ct",
  "chacha20",
  "getrandom 0.4.1",
  "hkdf 0.13.0",
  "hpke",
  "ml-dsa",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_key_set",
  "qos_p256 0.17.0",
- "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
@@ -2813,7 +2812,7 @@ dependencies = [
  "aws-nitro-enclaves-nsm-api",
  "borsh",
  "p384 0.13.1",
- "qos_hex 0.7.0",
+ "qos_hex",
  "serde_bytes",
  "sha2 0.10.9",
  "webpki",
@@ -2829,7 +2828,7 @@ dependencies = [
  "borsh",
  "hex-literal",
  "p384 0.14.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_json",
  "qos_key_set",
  "serde",
@@ -2844,7 +2843,7 @@ name = "qos_nsm_fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_nsm 0.17.0",
 ]
 
@@ -2859,7 +2858,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "p256 0.13.2",
- "qos_hex 0.7.0",
+ "qos_hex",
  "sha2 0.10.9",
  "zeroize",
 ]
@@ -2874,7 +2873,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "p256 0.14.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_test_primitives",
  "serde",
  "sha2 0.11.3",
@@ -2897,7 +2896,7 @@ version = "0.17.0"
 dependencies = [
  "qos_core 0.17.0",
  "qos_crypto 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_nsm 0.17.0",
  "qos_p256 0.17.0",
  "serde_json",
@@ -3516,7 +3515,7 @@ dependencies = [
  "axum",
  "qos_attestation",
  "qos_core 0.17.0",
- "qos_hex 0.17.0",
+ "qos_encoding",
  "qos_json",
  "qos_nsm 0.17.0",
  "qos_p256 0.17.0",

@@ -12,7 +12,7 @@ on:
       - "src/macros.mk"
       - "src/images/common/**"
       - "src/images/signed_echo/**"
-      - "src/qos_hex/**"
+      - "src/qos_encoding/**"
       - "src/qos_p256/**"
       - "src/signed_echo/**"
   workflow_dispatch:

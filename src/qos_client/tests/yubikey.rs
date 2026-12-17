@@ -257,7 +257,7 @@ fn provision_yubikey_works() {
 	// Check that public keys where written
 	{
 		let hex_bytes = std::fs::read(&*pub_path).unwrap();
-		let bytes = qos_hex::decode_from_vec(hex_bytes).unwrap();
+		let bytes = qos_encoding::hex::decode_from_vec(hex_bytes).unwrap();
 		assert!(P256Public::from_bytes(&bytes).is_ok());
 		P256Public::from_bytes(&bytes).unwrap();
 	}
@@ -303,7 +303,7 @@ fn advanced_provision_yubikey_works() {
 	// Check that public keys where written
 	let public = {
 		let hex_bytes = std::fs::read(&*pub_path).unwrap();
-		let bytes = qos_hex::decode_from_vec(hex_bytes).unwrap();
+		let bytes = qos_encoding::hex::decode_from_vec(hex_bytes).unwrap();
 		P256Public::from_bytes(&bytes).unwrap()
 	};
 
@@ -338,7 +338,7 @@ fn provision_sign_and_verify() {
 			.success()
 	);
 
-	let data_hex = qos_hex::encode(DATA);
+	let data_hex = qos_encoding::hex::encode(DATA);
 	let mut child = Command::new(QOS_CLIENT_PATH)
 		.arg("yubikey-sign")
 		.arg("--payload")

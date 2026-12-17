@@ -22,5 +22,5 @@ zeroize = { workspace = true, features = ["alloc"] }
 
 
 [dev-dependencies]
-qos_hex = { path = "../qos_hex" }
+qos_encoding = { path = "../qos_encoding" }
 rand = { workspace = true, features = ["thread_rng"] }

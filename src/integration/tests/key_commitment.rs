@@ -14,7 +14,7 @@ fn vectors() -> Value {
 }
 
 fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
+	qos_encoding::hex::decode(value.as_str().unwrap()).unwrap()
 }
 
 fn text(value: &Value) -> &str {

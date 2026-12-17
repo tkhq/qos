@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::{convert::Infallible, sync::LazyLock};
 
 fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
+	qos_encoding::hex::decode(value.as_str().unwrap()).unwrap()
 }
 
 fn kat(name: &str) -> &'static [Value] {

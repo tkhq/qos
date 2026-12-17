@@ -14,7 +14,7 @@ fn parse(
 	if !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
 		return Err(Error::SeedFile);
 	}
-	qos_hex::decode_to_buf(hex, out).map_err(|_| Error::SeedFile)
+	qos_encoding::hex::decode_to_buf(hex, out).map_err(|_| Error::SeedFile)
 }
 
 macro_rules! seed_type {
@@ -68,7 +68,7 @@ seed_type!(
 	/// # Errors
 	///
 	/// Returns an error if the contents do not match this seed format.
-	parse = |contents: &str, out| qos_hex::decode_to_buf(contents.trim(), out)
+	parse = |contents: &str, out| qos_encoding::hex::decode_to_buf(contents.trim(), out)
 		.map_err(|_| Error::SeedFile)
 );
 seed_type!(

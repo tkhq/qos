@@ -3,9 +3,10 @@
 mod common;
 
 use common::{SEED_HEX, quorum};
+use qos_encoding::base64url;
 use qos_key_set::{
 	CoseKey, EphemeralKeyId, EphemeralKeys, Error, KeyId, OperatorKeyId,
-	Signature, SignedTarget, TypedKeyId, VerifyingKey, base64url,
+	Signature, SignedTarget, TypedKeyId, VerifyingKey,
 	domain::{KEY_FORWARD, MANIFEST_APPROVAL, SHARE_POST},
 	legacy::P256KeyId,
 	seed::{EphemeralSeed, QuorumSeed},
@@ -22,7 +23,7 @@ fn text(value: &Value) -> &str {
 }
 
 fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(text(value)).unwrap()
+	qos_encoding::hex::decode(text(value)).unwrap()
 }
 
 fn auth_key() -> VerifyingKey<EphemeralKeyId> {
@@ -182,7 +183,9 @@ fn base64url_accepts_only_canonical_text() {
 		let decoded = base64url::decode(text(&case["input"])).ok();
 		assert_eq!(
 			decoded,
-			case["bytes"].as_str().map(|b| qos_hex::decode(b).unwrap())
+			case["bytes"]
+				.as_str()
+				.map(|b| qos_encoding::hex::decode(b).unwrap())
 		);
 	}
 }

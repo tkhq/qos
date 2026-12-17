@@ -96,10 +96,10 @@ pub enum P256Error {
 	CannotCoerceLenToU8,
 }
 
-impl From<qos_hex::HexError> for P256Error {
-	fn from(err: qos_hex::HexError) -> Self {
+impl From<qos_encoding::hex::HexError> for P256Error {
+	fn from(err: qos_encoding::hex::HexError) -> Self {
 		match err {
-			qos_hex::HexError::InvalidUtf8(_) => {
+			qos_encoding::hex::HexError::InvalidUtf8(_) => {
 				P256Error::MasterSeedInvalidUtf8
 			}
 			err => Self::QosHex(format!("{err:?}")),
@@ -293,7 +293,7 @@ impl P256Pair {
 	/// CAUTION: this is secret material and should be used with care.
 	#[must_use]
 	pub fn to_master_seed_hex(&self) -> Zeroizing<Vec<u8>> {
-		Zeroizing::new(qos_hex::encode_to_vec(&self.master_seed[..]))
+		Zeroizing::new(qos_encoding::hex::encode_to_vec(&self.master_seed[..]))
 	}
 
 	/// Write the raw master seed to file as hex encoded.
@@ -305,7 +305,8 @@ impl P256Pair {
 		&self,
 		path: P,
 	) -> Result<(), P256Error> {
-		let hex_string = Zeroizing::new(qos_hex::encode(&self.master_seed[..]));
+		let hex_string =
+			Zeroizing::new(qos_encoding::hex::encode(&self.master_seed[..]));
 		write_owner_only(path.as_ref(), hex_string.as_bytes()).map_err(|e| {
 			P256Error::IOError(format!(
 				"failed to write master secret to {}: {e}",
@@ -331,7 +332,7 @@ impl P256Pair {
 		let hex_str = std::str::from_utf8(&hex_bytes)
 			.map_err(|_| P256Error::InvalidMasterSeed)?;
 		let mut master_seed = SecretBytes::<MASTER_SEED_LEN>::zeroed();
-		qos_hex::decode_to_buf(hex_str.trim(), &mut master_seed[..])
+		qos_encoding::hex::decode_to_buf(hex_str.trim(), &mut master_seed[..])
 			.map_err(|_| P256Error::InvalidMasterSeed)?;
 		Self::from_master_seed(&master_seed)
 	}
@@ -448,7 +449,7 @@ impl P256Public {
 	/// Convert to hex bytes.
 	#[must_use]
 	pub fn to_hex_bytes(&self) -> Vec<u8> {
-		qos_hex::encode_to_vec(&self.to_bytes())
+		qos_encoding::hex::encode_to_vec(&self.to_bytes())
 	}
 
 	/// Write the public key to a file encoded as a hex string.
@@ -460,7 +461,7 @@ impl P256Public {
 		&self,
 		path: P,
 	) -> Result<(), P256Error> {
-		let hex_string = qos_hex::encode(&self.to_bytes());
+		let hex_string = qos_encoding::hex::encode(&self.to_bytes());
 		std::fs::write(&path, hex_string.as_bytes()).map_err(|e| {
 			P256Error::IOError(format!(
 				"failed to write public key bytes to {}: {e}",
@@ -483,8 +484,8 @@ impl P256Public {
 			))
 		})?;
 
-		let public_keys_bytes =
-			qos_hex::decode_from_vec(hex_bytes).map_err(P256Error::from)?;
+		let public_keys_bytes = qos_encoding::hex::decode_from_vec(hex_bytes)
+			.map_err(P256Error::from)?;
 
 		Self::from_bytes(&public_keys_bytes)
 	}

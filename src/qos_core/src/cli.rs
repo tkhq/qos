@@ -161,7 +161,7 @@ fn seed_mock_pcrs(
 					"malformed mock PCRs label (expected `PCR<index>`): {label}"
 				)
 			});
-		let value = qos_hex::decode(value_hex).unwrap_or_else(|e| {
+		let value = qos_encoding::hex::decode(value_hex).unwrap_or_else(|e| {
 			panic!("malformed mock PCRs hex value for {label}: {e:?}")
 		});
 
@@ -412,8 +412,8 @@ mod test {
 			pcrs_file.to_str().unwrap(),
 			format!(
 				"{} PCR0\n{} PCR3\n",
-				qos_hex::encode(&pcr0),
-				qos_hex::encode(&pcr3)
+				qos_encoding::hex::encode(&pcr0),
+				qos_encoding::hex::encode(&pcr3)
 			),
 		)
 		.unwrap();

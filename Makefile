@@ -155,7 +155,7 @@ out/qos_client/index.json: \
 		src/qos_client \
 		src/qos_p256 \
 		src/qos_nsm \
-		src/qos_hex \
+		src/qos_encoding \
 		src/qos_crypto \
 		src/qos_core \
 	)
@@ -169,7 +169,7 @@ out/qos_bridge/index.json: \
 		src/qos_bridge \
 		src/qos_host \
 		src/qos_core \
-		src/qos_hex \
+		src/qos_encoding \
 		src/qos_nsm \
 	)
 	$(call build,qos_bridge)
@@ -182,7 +182,7 @@ out/qos_bridge_qemu/index.json: \
 		src/qos_bridge \
 		src/qos_host \
 		src/qos_core \
-		src/qos_hex \
+		src/qos_encoding \
 		src/qos_nsm \
 	)
 	$(call build,qos_bridge_qemu)
@@ -195,7 +195,7 @@ out/qos_bridge_egress/index.json: \
 		src/qos_bridge \
 		src/qos_host \
 		src/qos_core \
-		src/qos_hex \
+		src/qos_encoding \
 		src/qos_nsm \
 	)
 	$(call build,qos_bridge_egress)
@@ -208,7 +208,7 @@ out/signed_echo/index.json: \
 		src/signed_echo \
 		src/qos_attestation \
 		src/qos_core \
-		src/qos_hex \
+		src/qos_encoding \
 		src/qos_json \
 		src/qos_nsm \
 		src/qos_p256 \

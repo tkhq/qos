@@ -60,7 +60,7 @@ base-10 integer strings and rejecting non-integer numbers.
   base64 strings, as specified by each signing object schema.
 - Each signing object schema MUST explicitly specify the binary encoding used
   by each byte field and keep it stable for compatibility.
-- Rust schemas SHOULD use `#[serde(with = "qos_hex::serde")]` for byte fields
+- Rust schemas SHOULD use `#[serde(with = "qos_encoding::hex::serde")]` for byte fields
   represented as hex. Base64-encoded byte fields SHOULD use an explicit serde
   adapter chosen by that schema.
 - Enums SHOULD use serde's
@@ -114,7 +114,7 @@ Schema:
 ```rust
 #[derive(serde::Serialize)]
 struct Example {
-    #[serde(with = "qos_hex::serde")]
+    #[serde(with = "qos_encoding::hex::serde")]
     data: Vec<u8>,
 }
 ```

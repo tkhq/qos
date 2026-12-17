@@ -126,7 +126,7 @@ pub enum Error {
 		error: String,
 	},
 	/// Failed to decode some hex
-	CouldNotDecodeHex(qos_hex::HexError),
+	CouldNotDecodeHex(qos_encoding::hex::HexError),
 	/// Failed to deserialize something from borsh or json
 	Deserialize(String),
 	FailedToReadDrKey(qos_p256::P256Error),
@@ -208,8 +208,8 @@ impl From<P256Error> for Error {
 	}
 }
 
-impl From<qos_hex::HexError> for Error {
-	fn from(err: qos_hex::HexError) -> Error {
+impl From<qos_encoding::hex::HexError> for Error {
+	fn from(err: qos_encoding::hex::HexError) -> Error {
 		Error::CouldNotDecodeHex(err)
 	}
 }
@@ -388,7 +388,7 @@ pub(crate) fn provision_yubikey<P: AsRef<Path>>(
 		.map_err(Error::GenerateEncrypt)?;
 
 	let public_key_bytes = crate::yubikey::pair_public_key(&mut yubikey)?;
-	let public_key_hex = qos_hex::encode(&public_key_bytes);
+	let public_key_hex = qos_encoding::hex::encode(&public_key_bytes);
 
 	// Explicitly drop the yubikey to disconnect the PCSC session.
 	drop(yubikey);
@@ -568,7 +568,7 @@ pub(crate) fn boot_genesis<P: AsRef<Path>>(
 		("test_message_signature", &genesis_output.test_message_signature),
 		("test_message", &genesis_output.test_message),
 	]
-	.map(|(k, v)| format!("{k} {}", qos_hex::encode(v)))
+	.map(|(k, v)| format!("{k} {}", qos_encoding::hex::encode(v)))
 	.join("\n");
 
 	// Write the dr artifacts.
@@ -1820,11 +1820,11 @@ pub(crate) fn post_share<P: AsRef<Path>>(
 
 #[cfg(feature = "smartcard")]
 pub(crate) fn yubikey_sign(hex_payload: &str) -> Result<(), Error> {
-	let bytes = qos_hex::decode(hex_payload)?;
+	let bytes = qos_encoding::hex::decode(hex_payload)?;
 
 	let mut pair = PairOrYubi::from_inputs(true, None, None)?;
 	let signature_bytes = pair.sign(&bytes)?;
-	let signature = qos_hex::encode(&signature_bytes);
+	let signature = qos_encoding::hex::encode(&signature_bytes);
 
 	println!("{signature}");
 
@@ -1836,7 +1836,7 @@ pub(crate) fn yubikey_public() -> Result<(), Error> {
 	let mut yubi = crate::yubikey::open_single()?;
 	let public = crate::yubikey::pair_public_key(&mut yubi)?;
 
-	let hex = qos_hex::encode(&public);
+	let hex = qos_encoding::hex::encode(&public);
 	println!("{hex}");
 
 	Ok(())
@@ -1853,7 +1853,7 @@ pub(crate) fn p256_verify<P: AsRef<Path>>(
 		let signature_hex = fs::read_to_string(signature_path)?;
 
 		let signature_hex = signature_hex.trim();
-		qos_hex::decode(signature_hex)?
+		qos_encoding::hex::decode(signature_hex)?
 	};
 
 	if let Err(e) = public.verify(&payload, &signature_bytes) {
@@ -1875,7 +1875,7 @@ pub(crate) fn p256_sign<P: AsRef<Path>>(
 
 	let signature = {
 		let signature = pair.sign(&payload)?;
-		qos_hex::encode(&signature)
+		qos_encoding::hex::encode(&signature)
 	};
 	write_with_msg(
 		signature_path.as_ref(),
@@ -1912,7 +1912,7 @@ pub(crate) fn p256_asymmetric_decrypt<P: AsRef<Path>>(
 
 	let plaintext = pair.decrypt(&ciphertext)?;
 	let file_contents: Zeroizing<Vec<u8>> = if output_hex {
-		Zeroizing::new(qos_hex::encode_to_vec(&plaintext))
+		Zeroizing::new(qos_encoding::hex::encode_to_vec(&plaintext))
 	} else {
 		plaintext
 	};
@@ -2533,7 +2533,7 @@ fn get_entry(
 ) -> Vec<u8> {
 	let [value, label] = &entries[index];
 	assert_eq!(label, expected_label, "Label of entry does not match");
-	qos_hex::decode(&value[..])
+	qos_encoding::hex::decode(&value[..])
 		.unwrap_or_else(|_| panic!("Invalid hex for {expected_label}"))
 }
 
@@ -2582,8 +2582,8 @@ fn check_pcr3_preimage_against_manifest(
 		Ok(())
 	} else {
 		Err(Error::Pcr3PreimageDoesNotMatchManifest {
-			manifest_pcr3: qos_hex::encode(manifest_pcr3),
-			file_pcr3: qos_hex::encode(&file_pcr3),
+			manifest_pcr3: qos_encoding::hex::encode(manifest_pcr3),
+			file_pcr3: qos_encoding::hex::encode(&file_pcr3),
 		})
 	}
 }
@@ -2596,7 +2596,8 @@ fn extract_pivot_hash<P: AsRef<Path>>(file_path: P) -> Vec<u8> {
 		.collect::<Result<Vec<_>, _>>()
 		.unwrap();
 
-	qos_hex::decode(&lines[0]).expect("Failed to decode pivot hash as hex")
+	qos_encoding::hex::decode(&lines[0])
+		.expect("Failed to decode pivot hash as hex")
 }
 
 /// Extract the attestation doc from a COSE Sign1 structure. Validates the cert
@@ -3746,7 +3747,7 @@ mod tests {
 		fn pcr3_from_preimage_derives_expected_pcr3() {
 			assert_eq!(
 				pcr3_from_preimage(ROLE_ARN),
-				qos_hex::decode(EXPECTED_PCR3_HEX).unwrap()
+				qos_encoding::hex::decode(EXPECTED_PCR3_HEX).unwrap()
 			);
 		}
 
@@ -3762,7 +3763,10 @@ mod tests {
 					manifest_pcr3,
 					file_pcr3,
 				}) => {
-					assert_eq!(manifest_pcr3, qos_hex::encode(&[4u8; 48]));
+					assert_eq!(
+						manifest_pcr3,
+						qos_encoding::hex::encode(&[4u8; 48])
+					);
 					assert_eq!(file_pcr3, EXPECTED_PCR3_HEX);
 				}
 				other => panic!("unexpected result: {other:?}"),
