@@ -313,7 +313,7 @@ impl Reaper {
 				std::process::exit(1);
 			}
 
-			if handles.quorum_key_exists()
+			if handles.provisioned()
 				&& handles.pivot_exists()
 				&& handles.manifest_envelope_exists()
 			{

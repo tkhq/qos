@@ -3,6 +3,7 @@ use super::{
 	error::ProtocolError,
 	msg::ProtocolMsg,
 	services::{
+		app_keys::AppPublicKey,
 		boot::{LiveKeys, SetupKeys},
 		key::KeyForwardTarget,
 		provision::{SecretBuilder, ShareTargets},
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::handles::Handles;
 use qos_nsm::NsmProvider;
+use qos_p256::P256Pair;
 
 /// Enclave phase
 #[derive(
@@ -123,6 +125,14 @@ impl ProtocolRoute {
 		)
 	}
 
+	pub fn app_keys(current_phase: ProtocolPhase) -> Self {
+		ProtocolRoute::new(
+			Box::new(handlers::app_keys),
+			current_phase,
+			current_phase,
+		)
+	}
+
 	pub fn live_attestation_doc(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::live_attestation_doc),
@@ -221,6 +231,11 @@ pub(crate) struct ProtocolState {
 	pub share_targets: Option<ShareTargets>,
 	pub key_forward_target: Option<KeyForwardTarget>,
 	pending_live_ephemeral_keys: Option<LiveKeys>,
+	/// The quorum key when the manifest declares app keys, so it stays out of
+	/// the pivot's file system.
+	pub(crate) quorum_key: Option<P256Pair>,
+	/// The public keys of the app keys the manifest declares.
+	pub(crate) app_public_keys: Option<Vec<AppPublicKey>>,
 	/// Whether a manifest may ask for a client bridge: the enclave has egress
 	/// support and its control socket is VSOCK.
 	pub client_bridges: bool,
@@ -251,9 +266,22 @@ impl ProtocolState {
 			share_targets: None,
 			key_forward_target: None,
 			pending_live_ephemeral_keys: None,
+			quorum_key: None,
+			app_public_keys: None,
 			client_bridges: cfg!(feature = "egress"),
 			phase: init_phase,
 			handles,
+		}
+	}
+
+	/// The quorum key, from memory when the manifest declares app keys and
+	/// otherwise from its file.
+	pub(crate) fn quorum_key(&self) -> Result<P256Pair, ProtocolError> {
+		match &self.quorum_key {
+			Some(pair) => {
+				Ok(P256Pair::from_master_seed(pair.to_master_seed())?)
+			}
+			None => self.handles.get_quorum_key(),
 		}
 	}
 
@@ -377,6 +405,7 @@ impl ProtocolState {
 					ProtocolRoute::manifest_envelope(self.phase),
 					// phase specific routes
 					ProtocolRoute::export_key(self.phase),
+					ProtocolRoute::app_keys(self.phase),
 				]
 			}
 			ProtocolPhase::WaitingForForwardedKey => {
@@ -623,6 +652,23 @@ mod handlers {
 				})
 				.map_err(ProtocolMsg::ProtocolErrorResponse);
 
+			Some(result)
+		} else {
+			None
+		}
+	}
+
+	pub(super) fn app_keys(
+		req: &ProtocolMsg,
+		state: &mut ProtocolState,
+	) -> ProtocolRouteResponse {
+		if let ProtocolMsg::AppKeysRequest = req {
+			let result = attestation::app_keys_attestation_doc(state)
+				.map(|(nsm_response, app_keys)| ProtocolMsg::AppKeysResponse {
+					nsm_response,
+					app_keys,
+				})
+				.map_err(ProtocolMsg::ProtocolErrorResponse);
 			Some(result)
 		} else {
 			None

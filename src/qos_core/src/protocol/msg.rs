@@ -9,6 +9,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::protocol::{
 	ProtocolError,
 	services::{
+		app_keys::AppPublicKey,
 		boot::{Approval, VersionedManifestEnvelope},
 		genesis::{GenesisOutput, GenesisSet},
 	},
@@ -367,6 +368,19 @@ pub enum ProtocolMsg {
 		/// ML-DSA-87 key, or a hex legacy P-256 signature.
 		signature: String,
 	},
+	/// Request the public keys of the app keys the manifest declares. The
+	/// response is [`Self::AppKeysResponse`].
+	AppKeysRequest,
+	/// Response to [`Self::AppKeysRequest`].
+	AppKeysResponse {
+		/// [`NsmResponse::Attestation`] whose `user_data` is the manifest
+		/// hash and whose `nonce` is
+		/// [`crate::protocol::services::app_keys::app_keys_commitment`] of
+		/// `app_keys`.
+		nsm_response: NsmResponse,
+		/// The app public keys in manifest order.
+		app_keys: Vec<AppPublicKey>,
+	},
 }
 
 impl ProtocolMsg {
@@ -577,6 +591,8 @@ impl std::fmt::Display for ProtocolMsg {
 			Self::SharePostAuthRequest { .. } => {
 				write!(f, "SharePostAuthRequest")
 			}
+			Self::AppKeysRequest => write!(f, "AppKeysRequest"),
+			Self::AppKeysResponse { .. } => write!(f, "AppKeysResponse"),
 			Self::VersionResponse { version, commit } => {
 				write!(
 					f,

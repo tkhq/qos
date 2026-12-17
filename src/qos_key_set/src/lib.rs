@@ -46,12 +46,13 @@ pub fn cbor_reencode(bytes: &[u8]) -> Option<Vec<u8>> {
 pub use cose_key::CoseKey;
 pub use envelope::Envelope;
 pub use key_id::{
-	EphemeralKeyId, KeyId, OneTimeTargetKeyId, OperatorKeyId, QuorumKeyId,
-	SigningKeyId, TypedKeyId,
+	AppEncryptionKeyId, AppKeyId, EphemeralKeyId, KeyId, OneTimeTargetKeyId,
+	OperatorKeyId, QuorumKeyId, SigningKeyId, TypedKeyId,
 };
 #[cfg(feature = "client")]
 pub use keys::OperatorKeys;
 pub use keys::{
+	AppDecryptionKey, AppEncryptionKey, AppKeyName, AppSigningKeys,
 	EphemeralKeys, OneTimeDecryptionKey, SignedTarget, VerifiedTarget,
 	VerifyingKey,
 };
@@ -97,6 +98,9 @@ pub enum Error {
 	/// CBOR schema mismatch.
 	#[error("CBOR object does not have exactly the labels of its type")]
 	Schema,
+	/// Invalid app key name.
+	#[error("invalid app key name")]
+	AppKeyName,
 	/// Unsupported CBOR object type.
 	#[error("CBOR object type {0} is not supported")]
 	UnknownType(u64),

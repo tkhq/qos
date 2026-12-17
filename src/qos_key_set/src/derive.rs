@@ -11,6 +11,11 @@ pub(crate) const EPHEMERAL_LABEL: &[u8] = b"qos_key_set/v1/ephemeral/ml-dsa-87";
 #[cfg(feature = "client")]
 pub(crate) const OPERATOR_LABEL: &[u8] = b"qos_key_set/v1/operator/ml-dsa-87";
 
+/// The label of an app key: `kind` is `ml-dsa-87` or `hpke`.
+pub(crate) fn app_label(name: &str, kind: &str) -> Vec<u8> {
+	format!("qos_key_set/v1/app/{name}/{kind}").into_bytes()
+}
+
 pub(crate) fn derive(
 	seed: &[u8; 32],
 	label: &[u8],

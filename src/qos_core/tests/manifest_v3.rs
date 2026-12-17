@@ -4,7 +4,7 @@
 use qos_core::protocol::{
 	ProtocolError,
 	services::boot::{
-		AnyKeyId, ApprovalV3, BridgeConfig, EnclaveMode, EnclaveV3,
+		AnyKeyId, AppKeyKind, ApprovalV3, BridgeConfig, EnclaveMode, EnclaveV3,
 		KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3,
 		ManifestV3, ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
 		RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
@@ -108,6 +108,7 @@ impl Fixture {
 			)
 			.unwrap(),
 			dns: None,
+			app_keys: vec![],
 		}
 	}
 
@@ -259,6 +260,42 @@ fn v3_bridges_are_strict_and_empty_lists_are_omitted() {
 		r#"[{"type":"server","port":443,"host":"0.0.0.0","extra":true}]"#;
 	assert!(ManifestV3::parse_bridges(extra).is_err());
 	assert!(serde_json::from_str::<Vec<BridgeConfig>>(extra).is_ok());
+}
+
+#[test]
+fn app_keys_are_sorted_unique_named_nodes_and_omitted_when_empty() {
+	let manifest = fixture().manifest();
+	let mut json = serde_json::to_value(&manifest).unwrap();
+	assert!(json.get("appKeys").is_none());
+
+	let key = |name: &str, kind: &str| json!({"type": "appKey", "name": name, "kind": kind});
+	json["appKeys"] = json!([]);
+	let empty: ManifestV3 = serde_json::from_value(json.clone()).unwrap();
+	assert_eq!(empty.manifest_hash(), manifest.manifest_hash());
+
+	json["appKeys"] = json!([
+		key("inbox", "signing"),
+		key("inbox", "encryption"),
+		key("signer", "signing")
+	]);
+	let declared: ManifestV3 = serde_json::from_value(json.clone()).unwrap();
+	assert_eq!(declared.app_keys.len(), 3);
+	assert_eq!(declared.app_keys[1].kind, AppKeyKind::Encryption);
+	assert_ne!(declared.manifest_hash(), manifest.manifest_hash());
+
+	for app_keys in [
+		json!([key("signer", "signing"), key("inbox", "signing")]),
+		json!([key("inbox", "signing"), key("inbox", "signing")]),
+		json!([key("Inbox", "signing")]),
+		json!([key("inbox", "verifying")]),
+		json!([{"name": "inbox", "kind": "signing"}]),
+	] {
+		json["appKeys"] = app_keys.clone();
+		assert!(
+			serde_json::from_value::<ManifestV3>(json.clone()).is_err(),
+			"{app_keys}"
+		);
+	}
 }
 
 #[test]

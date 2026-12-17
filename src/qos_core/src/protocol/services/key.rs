@@ -252,7 +252,7 @@ fn export_key_internal(
 		.ok_or(ProtocolError::MissingEphemeralKey)?;
 	let (p256_key, auth_key_id) = kinds.split_public_key(eph_key_bytes);
 
-	let quorum_key = state.handles.get_quorum_key()?;
+	let quorum_key = state.quorum_key()?;
 	let encrypted_quorum_key = match key_forward {
 		Transport::P256 {} => {
 			let eph_key = P256Public::from_bytes(p256_key)

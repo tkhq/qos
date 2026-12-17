@@ -149,6 +149,9 @@ mod sealed {
 	pub trait MlDsaKeyId {
 		fn from_ml_dsa(key: &ml_dsa::VerifyingKey) -> Self;
 	}
+
+	/// A signing role that may use `qos/` domains. App keys are not one.
+	pub trait QosSigningKeyId: super::SigningKeyId {}
 }
 
 macro_rules! typed_key_id {
@@ -212,6 +215,14 @@ typed_key_id!(
 	/// The id of a legacy `qos_p256` public key.
 	P256KeyId, LegacyP256
 );
+typed_key_id!(
+	/// The ML-DSA-87 signing key ID of an app.
+	AppKeyId, AppSigning
+);
+typed_key_id!(
+	/// The long-lived encryption key ID of an app.
+	AppEncryptionKeyId, AppEncryption
+);
 
 /// A key ID for a QOS signing role.
 pub trait SigningKeyId: TypedKeyId + sealed::MlDsaKeyId {}
@@ -228,9 +239,21 @@ macro_rules! signing_key_id {
 	)*};
 }
 
-signing_key_id!(QuorumKeyId, OperatorKeyId, EphemeralKeyId);
+signing_key_id!(QuorumKeyId, OperatorKeyId, EphemeralKeyId, AppKeyId);
+
+pub(crate) use sealed::QosSigningKeyId;
+
+impl QosSigningKeyId for QuorumKeyId {}
+impl QosSigningKeyId for OperatorKeyId {}
+impl QosSigningKeyId for EphemeralKeyId {}
 
 impl OneTimeTargetKeyId {
+	pub(crate) fn from_hpke(key: &hpke::EncapsulationKey) -> Self {
+		Self(KeyId::from_parts(Suite::MlKem1024P384Hpke, &key.to_bytes()))
+	}
+}
+
+impl AppEncryptionKeyId {
 	pub(crate) fn from_hpke(key: &hpke::EncapsulationKey) -> Self {
 		Self(KeyId::from_parts(Suite::MlKem1024P384Hpke, &key.to_bytes()))
 	}

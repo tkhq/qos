@@ -263,6 +263,8 @@ pub enum ProtocolError {
 	KeyForwardBootMismatch,
 	/// The manifest has a server bridge on a port the enclave cannot bridge.
 	BridgePortOutOfRange,
+	/// The manifest declares no app keys.
+	NoAppKeys,
 }
 
 impl From<std::io::Error> for ProtocolError {
@@ -563,6 +565,7 @@ impl std::fmt::Display for ProtocolError {
 				f,
 				"manifest has a server bridge port above 65533; use a lower port"
 			),
+			Self::NoAppKeys => write!(f, "the manifest declares no app keys"),
 		}
 	}
 }

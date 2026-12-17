@@ -37,10 +37,11 @@ pub use manifest::v2::{
 	DnsConfig, ManifestEnvelopeV2, ManifestV2, PivotConfigV2,
 };
 pub use manifest::v3::{
-	AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, EnvValue, EnvVar, EnvVars,
-	KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3,
-	ManifestV3, ManifestVersionV3, NamespaceV3, PivotConfigV3, ShareApprovalV3,
-	ShareSetMemberV3, ShareSetV3, Transport, WorkloadName, WorkloadsV3,
+	AnyKeyId, AppKeyKind, AppKeyV3, ApprovalV3, EnclaveMode, EnclaveV3,
+	EnvValue, EnvVar, EnvVars, KeyTableEntry, ManifestEnvelopeV3,
+	ManifestSetMemberV3, ManifestSetV3, ManifestV3, ManifestVersionV3,
+	NamespaceV3, PivotConfigV3, ShareApprovalV3, ShareSetMemberV3, ShareSetV3,
+	Transport, WorkloadName, WorkloadsV3,
 };
 pub use manifest::{
 	ManifestBuilder, ManifestBuilderError, ManifestVersion, VersionedManifest,
@@ -1047,6 +1048,7 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 		&*state.attestor,
 		setup_ephemeral_public_key,
 		manifest_hash.to_vec(),
+		None,
 	);
 
 	// 5. Return the NSM Response containing COSE Sign1 encoded attestation
@@ -1412,6 +1414,7 @@ mod test {
 			)
 			.unwrap(),
 			dns: None,
+			app_keys: vec![],
 		};
 		let signature = operator
 			.sign(MANIFEST_APPROVAL, &manifest.manifest_hash())

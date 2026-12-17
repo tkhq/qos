@@ -174,6 +174,43 @@ impl Handles {
 		)
 	}
 
+	/// The directory beside the quorum key file that holds the app key seed
+	/// files, named `app_keys`.
+	#[must_use]
+	pub fn app_keys_dir(&self) -> PathBuf {
+		Path::new(&self.quorum.quorum).with_file_name("app_keys")
+	}
+
+	/// Returns true once the pivot's keys are in place: the quorum key file,
+	/// or the app keys directory when the manifest declares app keys.
+	#[must_use]
+	pub fn provisioned(&self) -> bool {
+		self.quorum_key_exists() || self.app_keys_dir().exists()
+	}
+
+	/// Write the app key seed files, read only, into a fresh
+	/// [`Self::app_keys_dir`] that appears at once with every file.
+	pub(crate) fn put_app_keys<'a>(
+		&self,
+		files: impl IntoIterator<Item = (&'a str, &'a str)>,
+	) -> Result<(), ProtocolError> {
+		let dir = self.app_keys_dir();
+		if dir.exists() {
+			return Err(ProtocolError::CannotModifyPostPivotStatic);
+		}
+		let err = |_| ProtocolError::FailedToPutQuorumKey;
+		let tmp = dir.with_extension("tmp");
+		drop(fs::remove_dir_all(&tmp));
+		fs::create_dir_all(&tmp).map_err(err)?;
+		for (name, contents) in files {
+			let path = tmp.join(name);
+			fs::write(&path, contents).map_err(err)?;
+			fs::set_permissions(&path, fs::Permissions::from_mode(0o444))
+				.map_err(err)?;
+		}
+		fs::rename(&tmp, &dir).map_err(err)
+	}
+
 	/// Returns true if the Quorum Key file exists.
 	#[must_use]
 	pub fn quorum_key_exists(&self) -> bool {

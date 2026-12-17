@@ -1,17 +1,57 @@
-//! Signing and encryption domains for QOS key operations.
+//! Signing and encryption domains for QOS and app key operations.
+//!
+//! QOS domains start with `qos/` and only this crate defines them. Apps
+//! define their own domains, which start with `app/` and accept only app
+//! keys:
+//!
+//! ```
+//! use qos_key_set::{AppKeyId, domain::{AppEncryptionDomain, SigningDomain}};
+//!
+//! const RECEIPT: SigningDomain<AppKeyId> = SigningDomain::app("app/receipt/v1");
+//! const REQUEST: AppEncryptionDomain = AppEncryptionDomain::new("app/request/v1");
+//! ```
+//!
+//! A QOS domain does not accept an app key:
+//!
+//! ```compile_fail,E0308
+//! # use qos_key_set::{AppSigningKeys, domain::MANIFEST_APPROVAL};
+//! fn approve(app: &AppSigningKeys) {
+//!     app.sign(MANIFEST_APPROVAL, b"manifest hash");
+//! }
+//! ```
+//!
+//! and an app domain cannot be made for a QOS role:
+//!
+//! ```compile_fail,E0599
+//! # use qos_key_set::{OperatorKeyId, domain::SigningDomain};
+//! const FORGED: SigningDomain<OperatorKeyId> =
+//!     SigningDomain::app("app/manifest-approval/v1");
+//! ```
 
 use crate::{
-	EphemeralKeyId, ObjectType, OperatorKeyId, SigningKeyId, cbor::Value,
+	AppKeyId, EphemeralKeyId, ObjectType, OperatorKeyId, SigningKeyId,
+	cbor::Value, key_id::QosSigningKeyId,
 };
 use std::{
 	fmt::{self, Debug, Formatter},
 	marker::PhantomData,
 };
 
-const fn assert_qos_prefix(label: &str) {
+const fn starts_with(label: &[u8], prefix: &[u8]) -> bool {
+	match (label.split_first(), prefix.split_first()) {
+		(_, None) => true,
+		(Some((a, label)), Some((b, prefix))) => {
+			*a == *b && starts_with(label, prefix)
+		}
+		(None, Some(_)) => false,
+	}
+}
+
+const fn assert_prefix(label: &str, prefix: &str) {
 	assert!(
-		matches!(label.as_bytes(), [b'q', b'o', b's', b'/', ..]),
-		"QOS domain labels must start with qos/"
+		label.len() > prefix.len()
+			&& starts_with(label.as_bytes(), prefix.as_bytes()),
+		"domain label lacks its role prefix"
 	);
 }
 
@@ -20,6 +60,41 @@ const fn assert_qos_prefix(label: &str) {
 pub struct SigningDomain<Id: SigningKeyId> {
 	label: &'static str,
 	role: PhantomData<fn() -> Id>,
+}
+
+impl<Id: QosSigningKeyId> SigningDomain<Id> {
+	const fn qos(label: &'static str) -> Self {
+		assert_prefix(label, "qos/");
+		Self { label, role: PhantomData }
+	}
+}
+
+impl SigningDomain<AppKeyId> {
+	/// An app signing domain. Define it in a `const` so a bad label fails
+	/// the build.
+	///
+	/// # Panics
+	///
+	/// Panics unless `label` is `app/` followed by at least one byte.
+	#[must_use]
+	pub const fn app(label: &'static str) -> Self {
+		assert_prefix(label, "app/");
+		Self { label, role: PhantomData }
+	}
+}
+
+impl<Id: SigningKeyId> SigningDomain<Id> {
+	/// The domain label.
+	#[must_use]
+	pub const fn label(&self) -> &'static str {
+		self.label
+	}
+}
+
+impl<Id: SigningKeyId> Debug for SigningDomain<Id> {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("SigningDomain").field(&self.label).finish()
+	}
 }
 
 /// The purpose of a one-time encryption target.
@@ -38,28 +113,9 @@ pub(crate) fn domain_record(label: &'static str) -> Value<'static> {
 	Value::record(ObjectType::Domain, [Value::Text(label)])
 }
 
-impl<Id: SigningKeyId> SigningDomain<Id> {
-	const fn qos(label: &'static str) -> Self {
-		assert_qos_prefix(label);
-		Self { label, role: PhantomData }
-	}
-
-	/// The domain label.
-	#[must_use]
-	pub const fn label(&self) -> &'static str {
-		self.label
-	}
-}
-
-impl<Id: SigningKeyId> Debug for SigningDomain<Id> {
-	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-		f.debug_tuple("SigningDomain").field(&self.label).finish()
-	}
-}
-
 impl EncryptionDomain {
 	const fn qos(label: &'static str) -> Self {
-		assert_qos_prefix(label);
+		assert_prefix(label, "qos/");
 		Self { label }
 	}
 
@@ -73,6 +129,38 @@ impl EncryptionDomain {
 	#[must_use]
 	pub const fn label(&self) -> &'static str {
 		self.label
+	}
+}
+
+/// The purpose of an encryption to a long-lived app encryption key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AppEncryptionDomain {
+	label: &'static str,
+}
+
+impl AppEncryptionDomain {
+	/// An app encryption domain. Define it in a `const` so a bad label fails
+	/// the build.
+	///
+	/// # Panics
+	///
+	/// Panics unless `label` is `app/` followed by at least one byte.
+	#[must_use]
+	pub const fn new(label: &'static str) -> Self {
+		assert_prefix(label, "app/");
+		Self { label }
+	}
+
+	/// The domain label.
+	#[must_use]
+	pub const fn label(&self) -> &'static str {
+		self.label
+	}
+}
+
+impl Debug for AppEncryptionDomain {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("AppEncryptionDomain").field(&self.label).finish()
 	}
 }
 
