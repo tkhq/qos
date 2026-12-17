@@ -11,7 +11,7 @@ use qos_core::{
 	protocol::{
 		ProtocolPhase,
 		services::boot::{
-			Manifest, ManifestEnvelope, ManifestSet, Namespace, NitroConfig,
+			ManifestEnvelope, ManifestSet, ManifestV1, Namespace, NitroConfig,
 			PivotConfig, RestartPolicy, ShareSet,
 		},
 	},
@@ -30,7 +30,7 @@ async fn enclave_app_client_socket_stress() {
 	let _ = PathWrapper::from(TEST_TMP);
 	std::fs::create_dir_all(TEST_TMP).unwrap();
 
-	let manifest = Manifest {
+	let manifest = ManifestV1 {
 		namespace: Namespace {
 			name: String::default(),
 			nonce: 0,

@@ -9,8 +9,8 @@ use crate::protocol::{Hash256, ProtocolError, QosHash};
 use std::net::IpAddr;
 
 use super::{
-	Approval, BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0,
-	ManifestSet, ManifestV0, Namespace, NitroConfig, RestartPolicy, ShareSet,
+	Approval, BridgeConfig, ManifestEnvelope, ManifestEnvelopeV0, ManifestSet,
+	ManifestV0, ManifestV1, Namespace, NitroConfig, RestartPolicy, ShareSet,
 };
 
 mod builder;
@@ -75,7 +75,7 @@ pub enum VersionedManifest {
 	/// Explicitly versioned JSON manifest schema.
 	V2(ManifestV2),
 	/// Backwards-compatible manifest schema.
-	V1(Manifest),
+	V1(ManifestV1),
 	/// Legacy original manifest schema.
 	V0(ManifestV0),
 }
@@ -86,8 +86,8 @@ impl From<ManifestV2> for VersionedManifest {
 	}
 }
 
-impl From<Manifest> for VersionedManifest {
-	fn from(value: Manifest) -> Self {
+impl From<ManifestV1> for VersionedManifest {
+	fn from(value: ManifestV1) -> Self {
 		Self::V1(value)
 	}
 }
@@ -125,123 +125,220 @@ impl BorshDeserialize for VersionedManifest {
 	}
 }
 
-impl VersionedManifest {
-	/// Return the manifest hash using the encoding for the embedded schema.
+const V0_LABEL: &str = "v0";
+const V1_LABEL: &str = "v1";
+const V2_LABEL: &str = "v2";
+
+/// Read a manifest directly or through its envelope, preserving the schema's
+/// hashing rules and defaults for fields absent from older versions.
+pub trait Manifest {
+	/// Return the manifest hash using the encoding for this schema.
 	#[must_use]
-	pub fn manifest_hash(&self) -> Hash256 {
-		match self {
-			Self::V2(manifest) => canonical_json_hash(manifest),
-			Self::V1(manifest) => manifest.qos_hash(),
-			Self::V0(manifest) => manifest.qos_hash(),
-		}
-	}
+	fn manifest_hash(&self) -> Hash256;
 
 	/// Return the manifest namespace.
 	#[must_use]
-	pub fn namespace(&self) -> &Namespace {
-		match self {
-			Self::V2(manifest) => &manifest.namespace,
-			Self::V1(manifest) => &manifest.namespace,
-			Self::V0(manifest) => &manifest.namespace,
-		}
-	}
+	fn namespace(&self) -> &Namespace;
 
 	/// Return the manifest set authorized to approve manifest changes.
 	#[must_use]
-	pub fn manifest_set(&self) -> &ManifestSet {
-		match self {
-			Self::V2(manifest) => &manifest.manifest_set,
-			Self::V1(manifest) => &manifest.manifest_set,
-			Self::V0(manifest) => &manifest.manifest_set,
-		}
-	}
+	fn manifest_set(&self) -> &ManifestSet;
 
 	/// Return the share set authorized to approve share material.
 	#[must_use]
-	pub fn share_set(&self) -> &ShareSet {
-		match self {
-			Self::V2(manifest) => &manifest.share_set,
-			Self::V1(manifest) => &manifest.share_set,
-			Self::V0(manifest) => &manifest.share_set,
-		}
-	}
+	fn share_set(&self) -> &ShareSet;
 
 	/// Return the enclave configuration.
 	#[must_use]
-	pub fn enclave(&self) -> &NitroConfig {
-		match self {
-			Self::V2(manifest) => &manifest.enclave,
-			Self::V1(manifest) => &manifest.enclave,
-			Self::V0(manifest) => &manifest.enclave,
-		}
-	}
+	fn enclave(&self) -> &NitroConfig;
 
 	/// Return the expected pivot binary hash.
 	#[must_use]
-	pub fn pivot_hash(&self) -> &Hash256 {
-		match self {
-			Self::V2(manifest) => &manifest.pivot.hash,
-			Self::V1(manifest) => &manifest.pivot.hash,
-			Self::V0(manifest) => &manifest.pivot.hash,
-		}
-	}
+	fn pivot_hash(&self) -> &Hash256;
 
 	/// Return the pivot restart policy.
 	#[must_use]
-	pub fn restart(&self) -> RestartPolicy {
-		match self {
-			Self::V2(manifest) => manifest.pivot.restart,
-			Self::V1(manifest) => manifest.pivot.restart,
-			Self::V0(manifest) => manifest.pivot.restart,
-		}
-	}
+	fn restart(&self) -> RestartPolicy;
 
 	/// Return the pivot command-line arguments.
 	#[must_use]
-	pub fn args(&self) -> &[String] {
-		match self {
-			Self::V2(manifest) => &manifest.pivot.args,
-			Self::V1(manifest) => &manifest.pivot.args,
-			Self::V0(manifest) => &manifest.pivot.args,
-		}
-	}
+	fn args(&self) -> &[String];
 
-	/// Return bridge configuration entries, or an empty slice for v0 manifests.
+	/// Return bridge configuration entries, or an empty slice for V0.
 	#[must_use]
-	pub fn bridge_config(&self) -> &[BridgeConfig] {
-		match self {
-			Self::V2(manifest) => &manifest.pivot.bridge_config,
-			Self::V1(manifest) => &manifest.pivot.bridge_config,
-			Self::V0(_) => &[],
-		}
-	}
+	fn bridge_config(&self) -> &[BridgeConfig];
 
 	/// Return whether pivot debug mode is enabled.
 	#[must_use]
-	pub fn debug_mode(&self) -> bool {
-		match self {
-			Self::V2(manifest) => manifest.pivot.debug_mode,
-			Self::V1(manifest) => manifest.pivot.debug_mode,
-			Self::V0(_) => false,
-		}
-	}
+	fn debug_mode(&self) -> bool;
 
-	/// Return DNS resolver configuration for v2 manifests.
+	/// Return DNS resolver configuration for V2 manifests.
 	#[must_use]
-	pub fn dns_config(&self) -> Option<&DnsConfig> {
-		match self {
-			Self::V2(manifest) => manifest.dns.as_ref(),
-			Self::V1(_) | Self::V0(_) => None,
-		}
-	}
+	fn dns_config(&self) -> Option<&DnsConfig>;
 
 	/// Return the human readable schema version label for this manifest.
 	#[must_use]
+	fn version_label(&self) -> &'static str;
+}
+
+// The three schemas store these fields at the same paths.
+macro_rules! common_manifest_fields {
+	() => {
+		fn namespace(&self) -> &Namespace {
+			&self.namespace
+		}
+
+		fn manifest_set(&self) -> &ManifestSet {
+			&self.manifest_set
+		}
+
+		fn share_set(&self) -> &ShareSet {
+			&self.share_set
+		}
+
+		fn enclave(&self) -> &NitroConfig {
+			&self.enclave
+		}
+
+		fn pivot_hash(&self) -> &Hash256 {
+			&self.pivot.hash
+		}
+
+		fn restart(&self) -> RestartPolicy {
+			self.pivot.restart
+		}
+
+		fn args(&self) -> &[String] {
+			&self.pivot.args
+		}
+	};
+}
+
+impl Manifest for ManifestV0 {
+	common_manifest_fields!();
+
+	fn manifest_hash(&self) -> Hash256 {
+		self.qos_hash()
+	}
+
+	fn bridge_config(&self) -> &[BridgeConfig] {
+		&[]
+	}
+
+	fn debug_mode(&self) -> bool {
+		false
+	}
+
+	fn dns_config(&self) -> Option<&DnsConfig> {
+		None
+	}
+
+	fn version_label(&self) -> &'static str {
+		V0_LABEL
+	}
+}
+
+impl Manifest for ManifestV1 {
+	common_manifest_fields!();
+
+	fn manifest_hash(&self) -> Hash256 {
+		self.qos_hash()
+	}
+
+	fn bridge_config(&self) -> &[BridgeConfig] {
+		&self.pivot.bridge_config
+	}
+
+	fn debug_mode(&self) -> bool {
+		self.pivot.debug_mode
+	}
+
+	fn dns_config(&self) -> Option<&DnsConfig> {
+		None
+	}
+
+	fn version_label(&self) -> &'static str {
+		V1_LABEL
+	}
+}
+
+impl Manifest for ManifestV2 {
+	common_manifest_fields!();
+
+	fn manifest_hash(&self) -> Hash256 {
+		canonical_json_hash(self)
+	}
+
+	fn bridge_config(&self) -> &[BridgeConfig] {
+		&self.pivot.bridge_config
+	}
+
+	fn debug_mode(&self) -> bool {
+		self.pivot.debug_mode
+	}
+
+	fn dns_config(&self) -> Option<&DnsConfig> {
+		self.dns.as_ref()
+	}
+
+	fn version_label(&self) -> &'static str {
+		V2_LABEL
+	}
+}
+
+// Both enums delegate to the same concrete manifests. The envelope's
+// approvals never participate in the manifest hash.
+macro_rules! delegate_manifest {
+	($($method:ident -> $output:ty),+ $(,)?) => {
+		impl Manifest for VersionedManifest {
+			$(
+				fn $method(&self) -> $output {
+					match self {
+						Self::V2(manifest) => manifest.$method(),
+						Self::V1(manifest) => manifest.$method(),
+						Self::V0(manifest) => manifest.$method(),
+					}
+				}
+			)+
+		}
+
+		impl Manifest for VersionedManifestEnvelope {
+			$(
+				fn $method(&self) -> $output {
+					match self {
+						Self::V2(envelope) => envelope.manifest.$method(),
+						Self::V1(envelope) => envelope.manifest.$method(),
+						Self::V0(envelope) => envelope.manifest.$method(),
+					}
+				}
+			)+
+		}
+	};
+}
+
+delegate_manifest! {
+	manifest_hash -> Hash256,
+	namespace -> &Namespace,
+	manifest_set -> &ManifestSet,
+	share_set -> &ShareSet,
+	enclave -> &NitroConfig,
+	pivot_hash -> &Hash256,
+	restart -> RestartPolicy,
+	args -> &[String],
+	bridge_config -> &[BridgeConfig],
+	debug_mode -> bool,
+	dns_config -> Option<&DnsConfig>,
+	version_label -> &'static str,
+}
+
+impl VersionedManifest {
+	/// Return the schema label in const contexts as well as at runtime.
+	#[must_use]
 	pub const fn version_label(&self) -> &'static str {
 		match self {
-			Self::V2(_) => "v2",
-			Self::V1(_) => "v1",
-			Self::V0(_) => "v0",
+			Self::V2(_) => V2_LABEL,
+			Self::V1(_) => V1_LABEL,
+			Self::V0(_) => V0_LABEL,
 		}
 	}
 
@@ -262,7 +359,7 @@ impl VersionedManifest {
 				.map(Self::V2)
 				.map_err(|e| Error::other(e.to_string()));
 		}
-		if let Ok(manifest) = serde_json::from_slice::<Manifest>(buf) {
+		if let Ok(manifest) = serde_json::from_slice::<ManifestV1>(buf) {
 			return Ok(Self::V1(manifest));
 		}
 		if let Ok(manifest) = serde_json::from_slice::<ManifestV0>(buf) {
@@ -391,46 +488,6 @@ impl VersionedManifestEnvelope {
 			Self::V2(envelope) => &envelope.share_set_approvals,
 			Self::V1(envelope) => &envelope.share_set_approvals,
 			Self::V0(envelope) => &envelope.share_set_approvals,
-		}
-	}
-
-	/// Return the embedded manifest hash using its schema-specific encoding.
-	#[must_use]
-	pub fn manifest_hash(&self) -> Hash256 {
-		match self {
-			Self::V2(envelope) => canonical_json_hash(&envelope.manifest),
-			Self::V1(envelope) => envelope.manifest.qos_hash(),
-			Self::V0(envelope) => envelope.manifest.qos_hash(),
-		}
-	}
-
-	/// Return the embedded manifest set.
-	#[must_use]
-	pub fn manifest_set(&self) -> &ManifestSet {
-		match self {
-			Self::V2(envelope) => &envelope.manifest.manifest_set,
-			Self::V1(envelope) => &envelope.manifest.manifest_set,
-			Self::V0(envelope) => &envelope.manifest.manifest_set,
-		}
-	}
-
-	/// Return the expected pivot binary hash from the embedded manifest.
-	#[must_use]
-	pub fn pivot_hash(&self) -> &Hash256 {
-		match self {
-			Self::V2(envelope) => &envelope.manifest.pivot.hash,
-			Self::V1(envelope) => &envelope.manifest.pivot.hash,
-			Self::V0(envelope) => &envelope.manifest.pivot.hash,
-		}
-	}
-
-	/// Return the enclave configuration from the embedded manifest.
-	#[must_use]
-	pub fn enclave(&self) -> &NitroConfig {
-		match self {
-			Self::V2(e) => &e.manifest.enclave,
-			Self::V1(e) => &e.manifest.enclave,
-			Self::V0(e) => &e.manifest.enclave,
 		}
 	}
 
@@ -572,8 +629,8 @@ mod tests {
 		}
 	}
 
-	fn sample_v1_manifest(member: QuorumMember) -> Manifest {
-		Manifest {
+	fn sample_v1_manifest(member: QuorumMember) -> ManifestV1 {
+		ManifestV1 {
 			namespace: Namespace {
 				name: "test-namespace".to_string(),
 				nonce: 42,
@@ -912,7 +969,7 @@ mod tests {
 			VersionedManifestEnvelope::try_from_slice_compat(&envelope_bytes)
 				.is_err()
 		);
-		assert!(Manifest::try_from_slice(&bytes).is_ok());
+		assert!(ManifestV1::try_from_slice(&bytes).is_ok());
 		assert!(ManifestV0::try_from_slice(&bytes).is_ok());
 		assert!(VersionedManifest::try_from_slice_compat(&bytes).is_err());
 	}

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use qos_core::protocol::services::boot::VersionedManifestEnvelope;
+use qos_core::protocol::services::boot::{Manifest, VersionedManifestEnvelope};
 use qos_p256::P256Public;
 
 /// What an attestation document must bind to.

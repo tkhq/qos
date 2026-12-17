@@ -4,8 +4,8 @@ use std::{path::PathBuf, time::Duration};
 
 use qos_p256::P256Public;
 use qos_test_harness::{
-	BridgeConfig, BuildMode, DnsConfig, Pivot, RunningAppGuard, StartAppSpec,
-	TestRunner,
+	BridgeConfig, BuildMode, DnsConfig, Manifest, Pivot, RunningAppGuard,
+	StartAppSpec, TestRunner,
 };
 use support::preparation::{
 	DockerHostQemuNitroPreparation, PreparedDockerHostQemuNitro, QemuCiImages,

@@ -336,7 +336,7 @@ mod test {
 
 	use super::*;
 	use crate::protocol::services::boot::{
-		Manifest, ManifestEnvelope, ManifestSet, Namespace, NitroConfig,
+		ManifestEnvelope, ManifestSet, ManifestV1, Namespace, NitroConfig,
 		PatchSet, PivotConfig, RestartPolicy, ShareSet,
 	};
 
@@ -445,7 +445,7 @@ mod test {
 
 		let pivot = b"this is a pivot binary".to_vec();
 
-		let manifest = Manifest {
+		let manifest = ManifestV1 {
 			namespace: Namespace {
 				nonce: 420,
 				name: "vape lord".to_string(),

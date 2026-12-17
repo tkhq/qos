@@ -6,7 +6,7 @@ use qos_core::protocol::{
 	msg::ProtocolMsg as CurrentProtocolMsg,
 	services::{
 		boot::{
-			Approval, Manifest, ManifestEnvelope, ManifestSet, Namespace,
+			Approval, ManifestEnvelope, ManifestSet, ManifestV1, Namespace,
 			NitroConfig, PatchSet, PivotConfig, QuorumMember, RestartPolicy,
 			ShareSet,
 		},
@@ -28,8 +28,8 @@ use qos_core_legacy::protocol::{
 };
 use qos_nsm::types::NsmResponse;
 
-fn sample_manifest() -> Manifest {
-	Manifest {
+fn sample_manifest() -> ManifestV1 {
+	ManifestV1 {
 		namespace: Namespace {
 			name: "compat-ns".to_string(),
 			nonce: 7,

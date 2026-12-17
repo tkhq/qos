@@ -462,7 +462,7 @@ mod test {
 
 	use super::*;
 	use crate::protocol::services::boot::{
-		Manifest, ManifestEnvelope, ManifestEnvelopeV2, ManifestSet,
+		ManifestEnvelope, ManifestEnvelopeV2, ManifestSet, ManifestV1,
 		ManifestV2, ManifestVersion, Namespace, NitroConfig, PatchSet,
 		PivotConfig, PivotConfigV2, PivotEnv, RestartPolicy, ShareSet,
 	};
@@ -659,7 +659,7 @@ mod test {
 		let msg = ProtocolMsg::BootStandardRequest {
 			manifest_envelope: Box::new(VersionedManifestEnvelope::V1(
 				ManifestEnvelope {
-					manifest: Manifest {
+					manifest: ManifestV1 {
 						namespace: Namespace {
 							name: "test".to_string(),
 							nonce: 1,

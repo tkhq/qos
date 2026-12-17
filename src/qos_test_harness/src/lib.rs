@@ -25,7 +25,7 @@ pub use docker_qemu::{
 	DockerHostQemuNitroSpec, QemuRuntimeSpec,
 };
 pub use qos_core::protocol::services::boot::manifest::{
-	ManifestBuilder, ManifestBuilderError, VersionedManifest,
+	Manifest, ManifestBuilder, ManifestBuilderError, VersionedManifest,
 };
 pub use qos_core::protocol::services::boot::{BridgeConfig, DnsConfig};
 pub use runner::{

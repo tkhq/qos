@@ -9,8 +9,8 @@ use std::{
 
 use crate::{
 	ApprovingUserMaterial, BootClientFixture, BridgeConfig, DockerProgram,
-	DockerRunSpec, DockerVolumeSocket, Eif, ImageRef, MaterialFile, Pivot,
-	RunnerError, RunningApp, RunningAppGuard, StartAppSpec, TestRunner,
+	DockerRunSpec, DockerVolumeSocket, Eif, ImageRef, Manifest, MaterialFile,
+	Pivot, RunnerError, RunningApp, RunningAppGuard, StartAppSpec, TestRunner,
 	VersionedManifest,
 };
 

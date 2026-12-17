@@ -3,8 +3,9 @@
 use crate::protocol::{
 	Hash256,
 	services::boot::{
-		BridgeConfig, Manifest, ManifestSet, Namespace, NitroConfig, PatchSet,
-		PivotConfig, PivotConfigV2, PivotEnv, RestartPolicy, ShareSet,
+		BridgeConfig, ManifestSet, ManifestV1, Namespace, NitroConfig,
+		PatchSet, PivotConfig, PivotConfigV2, PivotEnv, RestartPolicy,
+		ShareSet,
 	},
 };
 
@@ -231,7 +232,7 @@ impl ManifestBuilder {
 					.patch_set
 					.ok_or(ManifestBuilderError::MissingPatchSet)?;
 
-				Ok(VersionedManifest::V1(Manifest {
+				Ok(VersionedManifest::V1(ManifestV1 {
 					namespace,
 					pivot: PivotConfig {
 						hash: pivot_hash,
