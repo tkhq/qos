@@ -1,20 +1,17 @@
-//! One-time key exchange bound to the receiver's ephemeral identity.
-use super::{EphemeralKeys, VerifyingKey};
+use super::{EphemeralKeys, VerifyingKey, sign};
 use crate::{
 	CoseKey, Envelope, EphemeralKeyId, Error, ObjectType, OneTimeTargetKeyId,
 	Signature, TypedKeyId,
 	cbor::{self, Value},
-	domain::{ENCRYPTION_TARGET, EncryptionDomain},
+	domain::{ENCRYPTION_TARGET, EncryptionDomain, domain_record},
 	envelope::hpke_info,
-	signature::signing_input,
 };
 use qos_crypto::hpke::{DecapsulationKey, EncapsulationKey};
-use std::fmt;
+use std::fmt::{self, Debug, Formatter};
 use zeroize::Zeroizing;
 
 impl EphemeralKeys {
-	/// Make a one-time encryption target for `domain`, tied to the 32-byte
-	/// `binding` and signed by the auth key.
+	/// Make a signed one-time target for `domain` and `binding`.
 	///
 	/// # Errors
 	///
@@ -25,25 +22,17 @@ impl EphemeralKeys {
 		binding: &[u8; 32],
 	) -> Result<(OneTimeDecryptionKey, SignedTarget), Error> {
 		let key = DecapsulationKey::generate().map_err(|_| Error::Crypto)?;
-		let public = CoseKey::MlKem1024P384Hpke(key.public_key());
-		let kid = OneTimeTargetKeyId::try_from(public.key_id())?;
-		let input = signing_input(
+		let public = key.public_key();
+		let kid = OneTimeTargetKeyId::from_hpke(&public);
+		let signature = sign(
+			&self.signing,
 			&self.public.id,
 			ENCRYPTION_TARGET,
 			&target_value(domain, &public, binding).encode(),
-		);
-		let signature = Signature::new(
-			&self.public.id,
-			self.signing.sign(&input).map_err(|_| Error::Crypto)?,
-		);
+		)?;
 		let aad = target_aad(binding, &self.public.id);
-		let target = SignedTarget {
-			domain,
-			key: public,
-			kid,
-			binding: *binding,
-			signature,
-		};
+		let target =
+			SignedTarget { domain, key: public, binding: *binding, signature };
 		Ok((OneTimeDecryptionKey::new(key, kid, domain, aad), target))
 	}
 }
@@ -67,8 +56,7 @@ impl VerifiedTarget {
 		self.kid
 	}
 
-	/// Encrypt for the verified domain, authenticating the target's binding
-	/// and the signer's key ID. Each attempt consumes this verified target.
+	/// Encrypt for the verified domain, binding and signer.
 	///
 	/// # Errors
 	///
@@ -84,8 +72,8 @@ impl VerifiedTarget {
 	}
 }
 
-impl fmt::Debug for VerifiedTarget {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for VerifiedTarget {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("VerifiedTarget").field(self.kid.key_id()).finish()
 	}
 }
@@ -93,7 +81,6 @@ impl fmt::Debug for VerifiedTarget {
 redacted_debug!(OneTimeDecryptionKey);
 
 /// A one-time decapsulation key for a single envelope and domain.
-/// It is never serialized, and decrypting consumes it.
 pub struct OneTimeDecryptionKey {
 	key: DecapsulationKey,
 	kid: OneTimeTargetKeyId,
@@ -131,20 +118,23 @@ impl OneTimeDecryptionKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedTarget {
 	domain: EncryptionDomain,
-	key: CoseKey,
-	kid: OneTimeTargetKeyId,
+	key: EncapsulationKey,
 	binding: [u8; 32],
 	signature: Signature,
 }
 
 fn target_value<'a>(
 	domain: EncryptionDomain,
-	key: &'a CoseKey,
+	key: &EncapsulationKey,
 	binding: &'a [u8; 32],
 ) -> Value<'a> {
 	Value::record(
 		ObjectType::Target,
-		[domain.record(), key.record(), Value::Bytes(binding)],
+		[
+			domain_record(domain.label()),
+			CoseKey::MlKem1024P384Hpke(key.clone()).record(),
+			Value::Bytes(binding),
+		],
 	)
 }
 
@@ -161,10 +151,11 @@ impl SignedTarget {
 		let [domain, key, binding] = target.as_record(ObjectType::Target)?;
 		let [label] = domain.as_record(ObjectType::Domain)?;
 		let Value::Text(label) = label else { return Err(Error::Target) };
-		let key = CoseKey::from_record(key)?;
+		let (CoseKey::MlKem1024P384Hpke(key), _) = CoseKey::from_record(key)?
+		else {
+			return Err(Error::Target);
+		};
 		Ok(Self {
-			kid: OneTimeTargetKeyId::try_from(key.key_id())
-				.map_err(|_| Error::Target)?,
 			domain: EncryptionDomain::from_label(label).ok_or(Error::Target)?,
 			key,
 			binding: binding.as_byte_array().ok_or(Error::Target)?,
@@ -179,14 +170,13 @@ impl SignedTarget {
 			ObjectType::SignedTarget,
 			[
 				target_value(self.domain, &self.key, &self.binding),
-				self.signature.record(&self.signature.protected_header()),
+				self.signature.record(),
 			],
 		)
 		.encode()
 	}
 
-	/// Check the target against the auth key that signed it, the domain the
-	/// sender intends and the binding it expects, and return the target key.
+	/// Check the signature, domain and binding.
 	///
 	/// # Errors
 	///
@@ -206,12 +196,9 @@ impl SignedTarget {
 		if self.domain != domain || self.binding != *binding {
 			return Err(Error::Target);
 		}
-		let CoseKey::MlKem1024P384Hpke(key) = &self.key else {
-			return Err(Error::Target);
-		};
 		Ok(VerifiedTarget {
-			key: key.clone(),
-			kid: self.kid,
+			key: self.key.clone(),
+			kid: OneTimeTargetKeyId::from_hpke(&self.key),
 			domain,
 			aad: target_aad(binding, &auth_key.id()),
 		})

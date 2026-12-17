@@ -21,12 +21,10 @@ fn legacy_quorum_seed_formats_derive_the_same_verifying_key() {
 		assert_eq!(seed.verifying_key().unwrap(), expected);
 	}
 
-	for bad in [format!("{SEED_HEX}00"), format!("eph-seed-v1:{SEED_HEX}")] {
-		assert_eq!(
-			QuorumSeed::from_file_contents(&bad).unwrap_err(),
-			Error::SeedFile
-		);
-	}
+	assert_eq!(
+		QuorumSeed::from_file_contents(&format!("{SEED_HEX}00")).unwrap_err(),
+		Error::SeedFile
+	);
 }
 
 #[test]

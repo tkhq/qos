@@ -28,6 +28,10 @@ macro_rules! seed_type {
 
 		impl $name {
 			$(#[$parse_doc])*
+			///
+			/// # Errors
+			///
+			/// Returns an error if the contents do not match this seed format.
 			pub fn from_file_contents(contents: &str) -> Result<Self, Error> {
 				let mut seed = Self([0u8; 32]);
 				$parse(contents, &mut seed.0)?;
@@ -49,7 +53,6 @@ macro_rules! seed_type {
 				Self::from_file_contents(contents)
 			}
 
-			/// The seed.
 			#[must_use]
 			pub(crate) fn as_bytes(&self) -> &[u8; 32] {
 				&self.0
@@ -64,10 +67,6 @@ seed_type!(
 	/// The quorum seed.
 	QuorumSeed,
 	/// Parse a quorum seed file compatible with `qos_p256`.
-	///
-	/// # Errors
-	///
-	/// Returns an error if the contents do not match this seed format.
 	parse = |contents: &str, out| qos_hex::decode_to_buf(contents.trim(), out)
 		.map_err(|_| Error::SeedFile)
 );
@@ -75,10 +74,6 @@ seed_type!(
 	/// A per-boot ephemeral seed.
 	EphemeralSeed,
 	/// Parse an ephemeral seed file.
-	///
-	/// # Errors
-	///
-	/// Returns an error if the contents do not match this seed format.
 	parse = |contents, out| parse(contents, "eph-seed-v1:", out)
 );
 #[cfg(feature = "client")]
@@ -86,9 +81,5 @@ seed_type!(
 	/// An operator seed.
 	OperatorSeed,
 	/// Parse an operator seed file.
-	///
-	/// # Errors
-	///
-	/// Returns an error if the contents do not match this seed format.
 	parse = |contents, out| parse(contents, "op-seed-v1:", out)
 );

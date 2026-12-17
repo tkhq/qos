@@ -27,16 +27,3 @@ pub fn decode_array<const N: usize>(text: &str) -> Result<[u8; N], Error> {
 	}
 	Ok(bytes)
 }
-
-/// Deserialize a base64url string into bytes.
-///
-/// # Errors
-/// Rejects non-string values and invalid encodings.
-#[cfg(feature = "serde")]
-pub fn deserialize<'de, D: serde::Deserializer<'de>>(
-	deserializer: D,
-) -> Result<Vec<u8>, D::Error> {
-	use serde::Deserialize;
-	let text = String::deserialize(deserializer)?;
-	decode(&text).map_err(serde::de::Error::custom)
-}

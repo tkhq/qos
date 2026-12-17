@@ -1,11 +1,11 @@
-use super::{DecapsulationKey, Error, SealedMessage};
+use super::{DecapsulationKey, EncapsulationKey, Error, SealedMessage};
 use ::hpke::rand_core::{TryCryptoRng, TryRng};
 use std::convert::Infallible;
 #[path = "../../tests/vectors/mod.rs"]
 mod vectors;
 use vectors::{hex, kat};
 
-/// From <https://github.com/hpkewg/hpke-pq/blob/11b5b9541e9976fc9ce25902011d20dacc089066/test-vectors.json>.
+// From <https://github.com/hpkewg/hpke-pq/blob/11b5b9541e9976fc9ce25902011d20dacc089066/test-vectors.json>.
 #[test]
 fn hpke_matches_the_draft_ietf_hpke_pq_vector() {
 	for test in kat("hpke_mlkem1024_p384") {
@@ -14,22 +14,24 @@ fn hpke_matches_the_draft_ietf_hpke_pq_vector() {
 		)
 		.unwrap();
 		let public_key = hex(&test["pkRm"]);
-		assert_eq!(key.public_key().as_bytes(), public_key);
+		assert_eq!(key.public_key().to_bytes().as_slice(), public_key);
 
 		let mut rng = FixedRng(hex(&test["ikmE"]).into_iter());
 		let info = hex(&test["info"]);
 		let aad = hex(&test["aad"]);
 		let plaintext = hex(&test["pt"]);
 
-		let sealed = key
-			.public_key()
+		let sealed = EncapsulationKey::from_bytes(&public_key)
+			.unwrap()
 			.seal_with_rng(&info, &aad, &plaintext, &mut rng)
 			.unwrap();
 		let enc = sealed.enc();
 		let ciphertext = sealed.ciphertext();
 		assert_eq!(enc, hex(&test["enc"]));
 		assert_eq!(ciphertext, hex(&test["ct"]));
-		let opened = key.open(&info, &aad, &sealed).unwrap();
+		let received =
+			SealedMessage::from_parts(enc, ciphertext.to_vec()).unwrap();
+		let opened = key.open(&info, &aad, &received).unwrap();
 		assert_eq!(opened.as_slice(), plaintext);
 		for (field, enc, info, aad, ciphertext) in [
 			("enc", &enc[1..], &info[..], &aad[..], ciphertext),
@@ -38,7 +40,7 @@ fn hpke_matches_the_draft_ietf_hpke_pq_vector() {
 			("ciphertext", enc, &info, &aad, &ciphertext[1..]),
 		] {
 			assert_eq!(
-				SealedMessage::from_parts(enc, ciphertext)
+				SealedMessage::from_parts(enc, ciphertext.to_vec())
 					.and_then(|message| key.open(info, aad, &message)),
 				Err(Error::Decryption),
 				"truncated {field}"

@@ -1,5 +1,3 @@
-//! Seed derivation with HKDF-SHA512.
-
 use crate::Error;
 use hkdf::Hkdf;
 use sha2::Sha512;
@@ -8,7 +6,6 @@ use zeroize::Zeroizing;
 const SALT: &[u8] = b"qos_key_set/v1";
 const INFO: &[u8] = b"qos_key_set/v1/info";
 
-/// Derive the signing seed for this role with HKDF-SHA512.
 pub(crate) fn derive(
 	seed: &[u8; 32],
 	label: &[u8],

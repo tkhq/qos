@@ -2,7 +2,7 @@ use crate::{
 	Error, ObjectType, SigningKeyId,
 	alg::Suite,
 	cbor::{self, Value},
-	domain::SigningDomain,
+	domain::{SigningDomain, domain_record},
 };
 use qos_crypto::ml_dsa;
 
@@ -31,7 +31,7 @@ pub(crate) fn signing_input<Id: SigningKeyId>(
 	msg: &[u8],
 ) -> Vec<u8> {
 	let protected = protected_header(kid.key_id().digest());
-	let external_aad = domain.record().encode();
+	let external_aad = domain_record(domain.label()).encode();
 	Value::Array(vec![
 		Value::Text("Signature1"),
 		Value::Bytes(&protected),
@@ -59,20 +59,16 @@ impl Signature {
 		Ok(&self.signature)
 	}
 
-	pub(crate) fn protected_header(&self) -> Vec<u8> {
-		protected_header(&self.kid)
-	}
-
-	pub(crate) fn record<'a>(&'a self, protected: &'a [u8]) -> Value<'a> {
+	pub(crate) fn record(&self) -> Value<'_> {
 		Value::record(
 			ObjectType::Signature,
 			[Value::Tag(
 				TAG_COSE_SIGN1,
 				Box::new(Value::Array(vec![
-					Value::Bytes(protected),
+					Value::OwnedBytes(protected_header(&self.kid)),
 					Value::Map(Vec::new()),
 					Value::Null,
-					Value::Bytes(self.signature.as_bytes()),
+					Value::OwnedBytes(self.signature.to_bytes().to_vec()),
 				])),
 			)],
 		)
@@ -106,7 +102,7 @@ impl Signature {
 	/// The signature record in deterministic CBOR.
 	#[must_use]
 	pub fn to_cbor(&self) -> Vec<u8> {
-		self.record(&self.protected_header()).encode()
+		self.record().encode()
 	}
 
 	/// Parse a signature record.

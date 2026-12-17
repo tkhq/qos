@@ -1,21 +1,11 @@
 //! ML-DSA-87 signing (FIPS 204), with an empty context string.
-#![cfg_attr(
-	not(test),
-	deny(
-		clippy::unwrap_used,
-		clippy::expect_used,
-		clippy::panic,
-		clippy::unreachable,
-		clippy::todo,
-		clippy::unimplemented,
-		clippy::indexing_slicing,
-		clippy::arithmetic_side_effects
-	)
-)]
 
 use ::ml_dsa::{ExpandedSigningKey, KeyInit, MlDsa87, Verifier};
 use getrandom::SysRng;
-use std::sync::Arc;
+use std::{
+	fmt::{self, Debug, Formatter},
+	sync::Arc,
+};
 
 /// Failure to load a key, sign a message or verify a signature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -31,30 +21,34 @@ pub enum Error {
 	Crypto,
 }
 
-/// Size of an encoded ML-DSA-87 signature.
-pub const SIGNATURE_LEN: usize = 4627;
+const SIGNATURE_LEN: usize = 4627;
+const VERIFYING_KEY_LEN: usize = 2592;
 
-/// An encoded signature. Verification checks its contents against a message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signature(Box<[u8; SIGNATURE_LEN]>);
+/// A decoded ML-DSA-87 signature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signature(Box<::ml_dsa::Signature<MlDsa87>>);
+
+impl Eq for Signature {}
 
 impl Signature {
-	/// Read a fixed-length signature.
+	/// Decode a signature.
 	///
 	/// # Errors
-	/// Rejects a signature of the wrong size.
+	/// Rejects a malformed signature encoding.
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-		Ok(Self(bytes.try_into().map(Box::new).map_err(|_| Error::Signature)?))
+		::ml_dsa::Signature::try_from(bytes)
+			.map(|sig| Self(Box::new(sig)))
+			.map_err(|_| Error::Signature)
 	}
 
-	/// Borrow the signature encoding.
+	/// The signature encoding.
 	#[must_use]
-	pub fn as_bytes(&self) -> &[u8; SIGNATURE_LEN] {
-		&self.0
+	pub fn to_bytes(&self) -> [u8; SIGNATURE_LEN] {
+		self.0.encode().into()
 	}
 }
 
-/// An ML-DSA-87 signing key. The expanded key exists only in memory.
+/// An ML-DSA-87 signing key.
 pub struct SigningKey(Box<ExpandedSigningKey<MlDsa87>>);
 
 impl SigningKey {
@@ -67,7 +61,7 @@ impl SigningKey {
 	/// Return the public key corresponding to this secret.
 	#[must_use]
 	pub fn verifying_key(&self) -> VerifyingKey {
-		VerifyingKey::new(self.0.verifying_key())
+		VerifyingKey(Arc::new(self.0.verifying_key()))
 	}
 
 	/// Sign a message with hedged randomness.
@@ -76,76 +70,61 @@ impl SigningKey {
 	///
 	/// Returns an error if OS randomness is unavailable or signing fails.
 	pub fn sign(&self, msg: &[u8]) -> Result<Signature, Error> {
-		let sig = self
-			.0
+		self.0
 			.sign_randomized(msg, b"", &mut SysRng)
-			.map_err(|_| Error::Crypto)?;
-		Ok(Signature(Box::new(sig.encode().into())))
+			.map(|sig| Signature(Box::new(sig)))
+			.map_err(|_| Error::Crypto)
 	}
 }
 
-impl std::fmt::Debug for SigningKey {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SigningKey {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.write_str("SigningKey(..)")
 	}
 }
 
-/// A public key with cached verification parameters and its raw encoding.
+/// A validated ML-DSA-87 verification key.
 #[derive(Clone)]
-pub struct VerifyingKey {
-	key: Arc<::ml_dsa::VerifyingKey<MlDsa87>>,
-	bytes: Arc<[u8]>,
-}
+pub struct VerifyingKey(Arc<::ml_dsa::VerifyingKey<MlDsa87>>);
 
 impl PartialEq for VerifyingKey {
 	fn eq(&self, other: &Self) -> bool {
-		self.bytes == other.bytes
+		self.0 == other.0
 	}
 }
 
 impl Eq for VerifyingKey {}
 
-impl std::fmt::Debug for VerifyingKey {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_tuple("VerifyingKey").field(&self.sha256_fingerprint()).finish()
+impl Debug for VerifyingKey {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		f.debug_tuple("VerifyingKey")
+			.field(&crate::sha_256(&self.to_bytes()))
+			.finish()
 	}
 }
 
 impl VerifyingKey {
-	fn new(key: ::ml_dsa::VerifyingKey<MlDsa87>) -> Self {
-		Self { bytes: Arc::from(key.encode().as_slice()), key: Arc::new(key) }
-	}
-
 	/// Load a raw ML-DSA-87 public key.
 	///
 	/// # Errors
 	/// Rejects an invalid key encoding.
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
 		::ml_dsa::VerifyingKey::new_from_slice(bytes)
-			.map(Self::new)
+			.map(|key| Self(Arc::new(key)))
 			.map_err(|_| Error::PublicKey)
 	}
 
-	/// Borrow the raw public key.
+	/// The raw public key.
 	#[must_use]
-	pub fn as_bytes(&self) -> &[u8] {
-		&self.bytes
-	}
-
-	/// Hash the raw public key without any protocol metadata.
-	#[must_use]
-	pub fn sha256_fingerprint(&self) -> [u8; 32] {
-		crate::sha_256(self.as_bytes())
+	pub fn to_bytes(&self) -> [u8; VERIFYING_KEY_LEN] {
+		self.0.encode().into()
 	}
 
 	/// Verify a message using an empty context.
 	///
 	/// # Errors
-	/// Rejects malformed signatures and signatures that do not verify.
+	/// Rejects signatures that do not verify.
 	pub fn verify(&self, msg: &[u8], sig: &Signature) -> Result<(), Error> {
-		let sig =
-			::ml_dsa::Signature::<MlDsa87>::try_from(sig.as_bytes().as_slice())
-				.map_err(|_| Error::Signature)?;
-		self.key.verify(msg, &sig).map_err(|_| Error::Signature)
+		self.0.verify(msg, &sig.0).map_err(|_| Error::Signature)
 	}
 }

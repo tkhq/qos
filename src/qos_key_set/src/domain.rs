@@ -3,7 +3,10 @@
 use crate::{
 	EphemeralKeyId, ObjectType, OperatorKeyId, SigningKeyId, cbor::Value,
 };
-use std::{fmt, marker::PhantomData};
+use std::{
+	fmt::{self, Debug, Formatter},
+	marker::PhantomData,
+};
 
 const fn assert_qos_prefix(label: &str) {
 	assert!(
@@ -13,7 +16,7 @@ const fn assert_qos_prefix(label: &str) {
 }
 
 /// A signing domain restricted to keys with the given ID type.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct SigningDomain<Id: SigningKeyId> {
 	label: &'static str,
 	role: PhantomData<fn() -> Id>,
@@ -25,20 +28,20 @@ pub struct EncryptionDomain {
 	label: &'static str,
 }
 
-impl fmt::Debug for EncryptionDomain {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Debug for EncryptionDomain {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("EncryptionDomain").field(&self.label).finish()
 	}
+}
+
+pub(crate) fn domain_record(label: &'static str) -> Value<'static> {
+	Value::record(ObjectType::Domain, [Value::Text(label)])
 }
 
 impl<Id: SigningKeyId> SigningDomain<Id> {
 	const fn qos(label: &'static str) -> Self {
 		assert_qos_prefix(label);
 		Self { label, role: PhantomData }
-	}
-
-	pub(crate) fn record(self) -> Value<'static> {
-		Value::record(ObjectType::Domain, [Value::Text(self.label)])
 	}
 
 	/// The domain label.
@@ -48,8 +51,8 @@ impl<Id: SigningKeyId> SigningDomain<Id> {
 	}
 }
 
-impl<Id: SigningKeyId> fmt::Debug for SigningDomain<Id> {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<Id: SigningKeyId> Debug for SigningDomain<Id> {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("SigningDomain").field(&self.label).finish()
 	}
 }
@@ -64,10 +67,6 @@ impl EncryptionDomain {
 		[KEY_FORWARD, SHARE_POST]
 			.into_iter()
 			.find(|domain| domain.label() == label)
-	}
-
-	pub(crate) fn record(self) -> Value<'static> {
-		Value::record(ObjectType::Domain, [Value::Text(self.label)])
 	}
 
 	/// The domain label.

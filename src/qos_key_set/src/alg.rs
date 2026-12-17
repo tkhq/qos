@@ -18,7 +18,6 @@ pub enum Suite {
 	P256Legacy,
 }
 
-/// Uses permitted by the protocol. Each suite opts into its roles explicitly.
 #[derive(Clone, Copy)]
 pub(crate) enum KeyUse {
 	QuorumSigning,
@@ -55,9 +54,7 @@ impl Suite {
 		}
 	}
 
-	/// The COSE `alg` value.
-	#[must_use]
-	pub const fn alg(self) -> i64 {
+	pub(crate) const fn alg(self) -> i64 {
 		match self {
 			Self::MlDsa87 => -50,
 			Self::MlKem1024P384Hpke => -65538,

@@ -1,16 +1,14 @@
-//! Deterministic CBOR encoding and decoding for QOS key-set records.
-
 use crate::Error;
 
 const MAX_DEPTH: usize = 16;
 
-/// A decoded or to-be-encoded CBOR data item of the profile.
 #[derive(PartialEq)]
 pub(crate) enum Value<'a> {
 	Uint(u64),
-	/// The negative integer `-1 - n`.
+	// The negative integer -1 - n.
 	Nint(u64),
 	Bytes(&'a [u8]),
+	OwnedBytes(Vec<u8>),
 	Text(&'a str),
 	Array(Vec<Value<'a>>),
 	Map(Vec<(Value<'a>, Value<'a>)>),
@@ -55,17 +53,15 @@ impl<'a> Value<'a> {
 		self.as_bytes()?.try_into().ok()
 	}
 
-	/// The values of `entries` when their keys are exactly `labels`, in order.
 	pub(crate) fn values<'v, const N: usize>(
 		entries: &'v [Entry<'a>],
 		labels: impl IntoIterator<Item = i64>,
 	) -> Option<[&'v Self; N]> {
 		let entries: &[Entry<'a>; N] = entries.try_into().ok()?;
+		let mut labels = labels.into_iter();
 		let mut out = [&Self::Null; N];
-		for ((slot, (key, value)), label) in
-			out.iter_mut().zip(entries).zip(labels)
-		{
-			if key.as_int() != Some(label) {
+		for (slot, (key, value)) in out.iter_mut().zip(entries) {
+			if key.as_int() != Some(labels.next()?) {
 				return None;
 			}
 			*slot = value;
@@ -73,8 +69,6 @@ impl<'a> Value<'a> {
 		Some(out)
 	}
 
-	/// The values of a map whose keys are exactly `labels`, given in
-	/// deterministic order.
 	pub(crate) fn fields<const N: usize>(
 		&self,
 		labels: [i64; N],
@@ -93,6 +87,7 @@ impl<'a> Value<'a> {
 		match self {
 			Self::Uint(n) => head(out, 0, *n),
 			Self::Nint(n) => head(out, 1, *n),
+			Self::OwnedBytes(bytes) => Value::Bytes(bytes).encode_into(out),
 			Self::Bytes(bytes) => {
 				head(out, 2, len(bytes.len()));
 				out.extend_from_slice(bytes);
@@ -154,7 +149,6 @@ fn head(out: &mut Vec<u8>, major: u8, arg: u64) {
 	}
 }
 
-/// Decode exactly one data item that is already in deterministic form.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Value<'_>, Error> {
 	let mut reader = Reader { rest: bytes };
 	let value = reader.item(0)?;

@@ -1,5 +1,5 @@
 //! Strict base64url encoding and decoding.
-use qos_hex::base64url;
+use qos_hex::base64url::{self, Error};
 
 #[test]
 fn base64url_round_trips_every_tail_length_and_rejects_non_canonical_text() {
@@ -14,23 +14,17 @@ fn base64url_round_trips_every_tail_length_and_rejects_non_canonical_text() {
 	}
 
 	for text in ["A", "AB", "AAB", "AA==", "AA AA", "AA+/", "AAAA\n"] {
-		assert!(base64url::decode(text).is_err(), "{text:?}");
+		assert_eq!(
+			base64url::decode(text),
+			Err(Error::InvalidEncoding),
+			"{text:?}"
+		);
 	}
 }
 
 #[test]
 fn fixed_size_fields_require_exact_length() {
-	assert_eq!(base64url::decode_array::<2>("-_8").unwrap(), [251, 255]);
-	assert!(base64url::decode_array::<1>("-_8").is_err());
-	assert!(base64url::decode_array::<3>("-_8").is_err());
-}
-
-#[cfg(feature = "serde")]
-#[test]
-fn deserialize_requires_a_canonical_string() {
-	use serde::de::value::{Error, StrDeserializer};
-	let decode =
-		|text| base64url::deserialize(StrDeserializer::<Error>::new(text));
-	assert_eq!(decode("Zg").unwrap(), b"f");
-	assert!(decode("Zg==").is_err());
+	assert_eq!(base64url::decode_array::<2>("-_8"), Ok([251, 255]));
+	assert_eq!(base64url::decode_array::<1>("-_8"), Err(Error::InvalidLength));
+	assert_eq!(base64url::decode_array::<3>("-_8"), Err(Error::InvalidLength));
 }

@@ -1,21 +1,16 @@
-//! QOS envelope vector with a fixed recipient seed.
-
 use crate::{
 	CoseKey, Envelope, Error, OneTimeDecryptionKey, OneTimeTargetKeyId,
 	TypedKeyId,
 	domain::{KEY_FORWARD, SHARE_POST},
 };
 use qos_crypto::hpke::DecapsulationKey;
-use serde_json::Value;
-
-fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(value.as_str().unwrap()).unwrap()
-}
+#[path = "../tests/vectors/mod.rs"]
+mod vectors;
+use vectors::{VECTORS, hex};
 
 #[test]
 fn qos_envelope_matches_the_spec() {
-	let v: Value =
-		serde_json::from_str(include_str!("../vectors.json")).unwrap();
+	let v = &*VECTORS;
 	let target = &v["one_time_target_key"];
 	let seed = hex(&target["seed"]).try_into().unwrap();
 	let kid = OneTimeTargetKeyId::from_cbor(&hex(&target["key_id"])).unwrap();

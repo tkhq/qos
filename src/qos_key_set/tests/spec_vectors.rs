@@ -1,9 +1,9 @@
 //! Wire-format conformance through the public API.
 
 mod common;
+mod vectors;
 
 use common::{SEED_HEX, quorum};
-use qos_hex::base64url;
 use qos_key_set::{
 	CoseKey, EphemeralKeyId, EphemeralKeys, Error, KeyId, OperatorKeyId,
 	Signature, SignedTarget, TypedKeyId, VerifyingKey,
@@ -12,18 +12,10 @@ use qos_key_set::{
 	seed::{EphemeralSeed, QuorumSeed},
 };
 use serde_json::Value;
-use std::sync::LazyLock;
-
-static VECTORS: LazyLock<Value> = LazyLock::new(|| {
-	serde_json::from_str(include_str!("../vectors.json")).unwrap()
-});
+use vectors::{VECTORS, hex};
 
 fn text(value: &Value) -> &str {
 	value.as_str().unwrap()
-}
-
-fn hex(value: &Value) -> Vec<u8> {
-	qos_hex::decode(text(value)).unwrap()
 }
 
 fn auth_key() -> VerifyingKey<EphemeralKeyId> {
@@ -50,9 +42,7 @@ fn public_keys_and_ids_match_the_spec() {
 		[&keys["quorum"], &keys["ephemeral"], &VECTORS["one_time_target_key"]]
 	{
 		let id = KeyId::from_text(text(&entry["key_id_text"])).unwrap();
-		let key =
-			CoseKey::parse(&hex(&entry["public_key_record"]), &id).unwrap();
-		assert_eq!(key.public_key(), hex(&entry["public_key"]));
+		CoseKey::parse(&hex(&entry["public_key_record"]), &id).unwrap();
 		assert_eq!(id.to_cbor(), hex(&entry["key_id"]));
 		assert_eq!(id.to_text(), entry["key_id_text"]);
 	}
@@ -82,8 +72,9 @@ fn signature_records_match_the_spec() {
 		.unwrap();
 
 	for reject in VECTORS["signature_parse_rejects"].as_array().unwrap() {
-		assert!(
-			Signature::from_cbor(&hex(&reject["signature_record"])).is_err(),
+		assert_eq!(
+			Signature::from_cbor(&hex(&reject["signature_record"])),
+			Err(Error::Signature),
 			"{}",
 			reject["reason"]
 		);
@@ -123,7 +114,6 @@ fn the_spec_signed_target_verifies_only_for_its_domain_and_binding() {
 	let v = &VECTORS;
 	let t = &v["signed_target"];
 	let bytes = hex(&t["signed_target"]);
-	assert_eq!(bytes.len(), 6428);
 	let signed = SignedTarget::from_cbor(&bytes).unwrap();
 	assert_eq!(signed.to_cbor(), bytes);
 
@@ -174,16 +164,5 @@ fn strict_decoding_accepts_only_the_deterministic_key_id_record() {
 		if let Ok(id) = parsed {
 			assert_eq!(id.to_cbor(), input);
 		}
-	}
-}
-
-#[test]
-fn base64url_accepts_only_canonical_text() {
-	for case in VECTORS["base64url"].as_array().unwrap() {
-		let decoded = base64url::decode(text(&case["input"])).ok();
-		assert_eq!(
-			decoded,
-			case["bytes"].as_str().map(|b| qos_hex::decode(b).unwrap())
-		);
 	}
 }

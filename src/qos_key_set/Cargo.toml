@@ -13,7 +13,7 @@ categories = ["cryptography"]
 workspace = true
 
 [dependencies]
-getrandom = { workspace = true, features = ["sys_rng"] }
+getrandom = { workspace = true }
 hkdf = { workspace = true }
 qos_crypto = { workspace = true, features = ["ml-dsa", "hpke"] }
 qos_hex = { workspace = true }

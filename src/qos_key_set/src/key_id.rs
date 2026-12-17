@@ -1,20 +1,19 @@
-//! Key ids and their role-specific wrappers.
-
 use crate::{
-	CoseKey, Error, ObjectType,
+	Error, ObjectType,
 	alg::{KeyUse, Suite},
 	cbor::{self, Value},
+	cose_key::cose_key_map,
 };
+use qos_crypto::{hpke, ml_dsa};
 use qos_hex::base64url;
+use qos_p256::P256Public;
 use sha2::{Digest, Sha256};
-use std::{fmt, str::FromStr};
+use std::{
+	fmt::{self, Display, Formatter},
+	str::FromStr,
+};
 
-/// A QOS identity used to pin a public key and its algorithm.
-///
-/// For ML-DSA and hybrid HPKE, the digest covers the deterministic
-/// `COSE_Key`. The raw key fingerprint from `qos_crypto` covers only the
-/// public key bytes. Legacy P-256 IDs use that raw fingerprint.
-/// Compare the complete ID when checking a pin.
+/// A QOS identity that pins a public key and its algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyId {
 	suite: Suite,
@@ -22,11 +21,9 @@ pub struct KeyId {
 }
 
 impl KeyId {
-	pub(crate) fn from_cose_key(key: &CoseKey) -> Self {
-		Self {
-			suite: key.suite(),
-			digest: Sha256::digest(key.cose_key().encode()).into(),
-		}
+	pub(crate) fn from_parts(suite: Suite, public_key: &[u8]) -> Self {
+		let cose_key = cose_key_map(suite, Value::Bytes(public_key));
+		Self { suite, digest: Sha256::digest(cose_key.encode()).into() }
 	}
 
 	/// The suite the id names.
@@ -35,42 +32,20 @@ impl KeyId {
 		self.suite
 	}
 
-	/// The digest, which a signature's protected header or an envelope
-	/// carries as `kid`.
+	/// The SHA-256 digest the id pins.
 	#[must_use]
 	pub fn digest(&self) -> &[u8; 32] {
 		&self.digest
 	}
 
-	pub(crate) fn record(&self) -> Value<'_> {
+	/// The key id record in deterministic CBOR.
+	#[must_use]
+	pub fn to_cbor(&self) -> Vec<u8> {
 		Value::record(
 			self.suite.key_id_type(),
 			[Value::int(self.suite.alg()), Value::Bytes(&self.digest)],
 		)
-	}
-
-	pub(crate) fn from_record(record: &Value<'_>) -> Result<Self, Error> {
-		let ty = record.object_type()?;
-		if !matches!(
-			ty,
-			ObjectType::ThumbprintKeyId | ObjectType::P256LegacyKeyId
-		) {
-			return Err(Error::KeyId);
-		}
-		let [alg, digest] = record.as_record(ty)?;
-		let suite =
-			alg.as_int().and_then(Suite::from_alg).ok_or(Error::KeyId)?;
-		if suite.key_id_type() != ty {
-			return Err(Error::KeyId);
-		}
-		let digest = digest.as_byte_array().ok_or(Error::KeyId)?;
-		Ok(Self { suite, digest })
-	}
-
-	/// The key id record in deterministic CBOR. Its length depends on the suite.
-	#[must_use]
-	pub fn to_cbor(&self) -> Vec<u8> {
-		self.record().encode()
+		.encode()
 	}
 
 	/// Parse a key id record.
@@ -80,17 +55,28 @@ impl KeyId {
 	/// Returns an error if the key ID record is malformed or uses an
 	/// unsupported suite.
 	pub fn from_cbor(bytes: &[u8]) -> Result<Self, Error> {
-		Self::from_record(&cbor::decode(bytes)?)
+		let record = cbor::decode(bytes)?;
+		let (ty, entries) = record.type_and_entries()?;
+		if !matches!(
+			ty,
+			ObjectType::ThumbprintKeyId | ObjectType::P256LegacyKeyId
+		) {
+			return Err(Error::KeyId);
+		}
+		let [alg, digest] = Value::values(entries, 1..).ok_or(Error::Schema)?;
+		let suite =
+			alg.as_int().and_then(Suite::from_alg).ok_or(Error::KeyId)?;
+		if suite.key_id_type() != ty {
+			return Err(Error::KeyId);
+		}
+		let digest = digest.as_byte_array().ok_or(Error::KeyId)?;
+		Ok(Self { suite, digest })
 	}
 
 	/// The text form, as `ml-dsa-87:ZpCJ…`.
 	#[must_use]
 	pub fn to_text(&self) -> String {
-		format!(
-			"{}:{}",
-			self.suite.text_name(),
-			base64url::encode(&self.digest)
-		)
+		self.to_string()
 	}
 
 	/// Parse the text form.
@@ -108,9 +94,14 @@ impl KeyId {
 	}
 }
 
-impl fmt::Display for KeyId {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(&self.to_text())
+impl Display for KeyId {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		write!(
+			f,
+			"{}:{}",
+			self.suite.text_name(),
+			base64url::encode(&self.digest)
+		)
 	}
 }
 
@@ -125,7 +116,7 @@ impl FromStr for KeyId {
 /// A key id whose type restricts the allowed suites.
 pub trait TypedKeyId:
 	sealed::Sealed
-	+ fmt::Display
+	+ Display
 	+ FromStr<Err = Error>
 	+ TryFrom<KeyId, Error = Error>
 	+ Copy
@@ -151,7 +142,13 @@ pub trait TypedKeyId:
 }
 
 mod sealed {
+	use qos_crypto::ml_dsa;
+
 	pub trait Sealed {}
+
+	pub trait MlDsaKeyId {
+		fn from_ml_dsa(key: &ml_dsa::VerifyingKey) -> Self;
+	}
 }
 
 macro_rules! typed_key_id {
@@ -168,8 +165,8 @@ macro_rules! typed_key_id {
 			}
 		}
 
-		impl fmt::Display for $name {
-			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		impl Display for $name {
+			fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 				self.0.fmt(f)
 			}
 		}
@@ -217,16 +214,32 @@ typed_key_id!(
 );
 
 /// A key ID for a QOS signing role.
-pub trait SigningKeyId: TypedKeyId {}
+pub trait SigningKeyId: TypedKeyId + sealed::MlDsaKeyId {}
 
-impl SigningKeyId for QuorumKeyId {}
-impl SigningKeyId for OperatorKeyId {}
-impl SigningKeyId for EphemeralKeyId {}
+macro_rules! signing_key_id {
+	($($name:ident),*) => {$(
+		impl SigningKeyId for $name {}
+
+		impl sealed::MlDsaKeyId for $name {
+			fn from_ml_dsa(key: &ml_dsa::VerifyingKey) -> Self {
+				Self(KeyId::from_parts(Suite::MlDsa87, &key.to_bytes()))
+			}
+		}
+	)*};
+}
+
+signing_key_id!(QuorumKeyId, OperatorKeyId, EphemeralKeyId);
+
+impl OneTimeTargetKeyId {
+	pub(crate) fn from_hpke(key: &hpke::EncapsulationKey) -> Self {
+		Self(KeyId::from_parts(Suite::MlKem1024P384Hpke, &key.to_bytes()))
+	}
+}
 
 impl P256KeyId {
 	/// Compute the ID of a legacy `qos_p256` public key.
 	#[must_use]
-	pub fn from_public_key(key: &qos_p256::P256Public) -> Self {
+	pub fn from_public_key(key: &P256Public) -> Self {
 		Self(KeyId {
 			suite: Suite::P256Legacy,
 			digest: Sha256::digest(key.to_bytes()).into(),

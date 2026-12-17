@@ -286,27 +286,5 @@
    "accept": false,
    "reason": "unknown alg -49"
   }
- ],
- "base64url": [
-  {
-   "input": "AAECAw",
-   "bytes": "00010203"
-  },
-  {
-   "input": "AAECAw==",
-   "bytes": null
-  },
-  {
-   "input": "AAECAx",
-   "bytes": null
-  },
-  {
-   "input": "AA+CAw",
-   "bytes": null
-  },
-  {
-   "input": "AAEC Aw",
-   "bytes": null
-  }
  ]
 }

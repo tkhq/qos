@@ -2,7 +2,7 @@ use crate::{
 	Error, ObjectType, OneTimeTargetKeyId, TypedKeyId,
 	alg::Suite,
 	cbor::{self, Value},
-	domain::EncryptionDomain,
+	domain::{EncryptionDomain, domain_record},
 };
 use qos_crypto::hpke::SealedMessage;
 
@@ -23,7 +23,11 @@ pub(crate) fn hpke_info(
 ) -> Vec<u8> {
 	Value::record(
 		ObjectType::EnvelopeInfo,
-		[alg(), Value::Bytes(kid.key_id().digest()), domain.record()],
+		[
+			alg(),
+			Value::Bytes(kid.key_id().digest()),
+			domain_record(domain.label()),
+		],
 	)
 	.encode()
 }
@@ -61,7 +65,7 @@ impl Envelope {
 			kid: kid.as_byte_array().ok_or(Error::Envelope)?,
 			sealed: SealedMessage::from_parts(
 				enc.as_bytes().ok_or(Error::Envelope)?,
-				ciphertext,
+				ciphertext.to_vec(),
 			)
 			.map_err(|_| Error::Envelope)?,
 		})

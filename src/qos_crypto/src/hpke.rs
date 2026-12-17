@@ -1,18 +1,5 @@
 //! HPKE base mode (RFC 9180) with ML-KEM-1024+P-384,
 //! HKDF-SHA384 and AES-256-GCM. One seal per encapsulation.
-#![cfg_attr(
-	not(test),
-	deny(
-		clippy::unwrap_used,
-		clippy::expect_used,
-		clippy::panic,
-		clippy::unreachable,
-		clippy::todo,
-		clippy::unimplemented,
-		clippy::indexing_slicing,
-		clippy::arithmetic_side_effects
-	)
-)]
 
 use chacha20::ChaCha20Rng;
 use getrandom::SysRng;
@@ -24,7 +11,10 @@ use hpke::{
 	kem::MlKem1024P384,
 	rand_core::{CryptoRng, SeedableRng},
 };
-use std::sync::Arc;
+use std::{
+	fmt::{self, Debug, Formatter},
+	sync::Arc,
+};
 use zeroize::Zeroizing;
 
 type PublicKey = <MlKem1024P384 as Kem>::PublicKey;
@@ -46,6 +36,7 @@ pub enum Error {
 }
 
 const ENC_LEN: usize = 1665;
+const PUBLIC_KEY_LEN: usize = 1665;
 
 /// An encapsulation and its authenticated ciphertext.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,17 +46,17 @@ pub struct SealedMessage {
 }
 
 impl SealedMessage {
-	/// Load the two transmitted parts. Opening authenticates their contents.
+	/// Load a transmitted encapsulation and ciphertext.
 	///
 	/// # Errors
 	/// Rejects a malformed length or a missing authentication tag.
-	pub fn from_parts(enc: &[u8], ciphertext: &[u8]) -> Result<Self, Error> {
+	pub fn from_parts(enc: &[u8], ciphertext: Vec<u8>) -> Result<Self, Error> {
 		if ciphertext.len() < AeadTag::<AesGcm256>::size() {
 			return Err(Error::Decryption);
 		}
 		Ok(Self {
 			enc: Box::new(enc.try_into().map_err(|_| Error::Decryption)?),
-			ciphertext: ciphertext.to_vec(),
+			ciphertext,
 		})
 	}
 
@@ -84,56 +75,43 @@ impl SealedMessage {
 
 /// A validated hybrid recipient public key.
 #[derive(Clone)]
-pub struct EncapsulationKey {
-	key: Arc<PublicKey>,
-	bytes: Arc<[u8]>,
-}
+pub struct EncapsulationKey(Arc<PublicKey>);
 
 impl PartialEq for EncapsulationKey {
 	fn eq(&self, other: &Self) -> bool {
-		self.bytes == other.bytes
+		self.0 == other.0
 	}
 }
 
 impl Eq for EncapsulationKey {}
 
-impl std::fmt::Debug for EncapsulationKey {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for EncapsulationKey {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("EncapsulationKey")
-			.field(&self.sha256_fingerprint())
+			.field(&crate::sha_256(&self.to_bytes()))
 			.finish()
 	}
 }
 
 impl EncapsulationKey {
-	fn new(key: PublicKey) -> Self {
-		Self { bytes: Arc::from(key.to_bytes().as_slice()), key: Arc::new(key) }
-	}
-
 	/// Validate both components of a hybrid recipient key.
 	///
 	/// # Errors
 	/// Rejects invalid ML-KEM keys or P-384 points.
 	pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
 		PublicKey::from_bytes(bytes)
-			.map(Self::new)
+			.map(|key| Self(Arc::new(key)))
 			.map_err(|_| Error::PublicKey)
 	}
 
-	/// Borrow the raw hybrid public key.
+	/// The raw hybrid public key.
 	#[must_use]
-	pub fn as_bytes(&self) -> &[u8] {
-		&self.bytes
-	}
-
-	/// Hash the raw public key without any protocol metadata.
-	#[must_use]
-	pub fn sha256_fingerprint(&self) -> [u8; 32] {
-		crate::sha_256(self.as_bytes())
+	pub fn to_bytes(&self) -> [u8; PUBLIC_KEY_LEN] {
+		self.0.to_bytes().into()
 	}
 }
 
-/// An ML-KEM-1024+P-384 decapsulation key. It exists only in memory.
+/// An ML-KEM-1024+P-384 decapsulation key.
 pub struct DecapsulationKey(PrivateKey);
 
 impl DecapsulationKey {
@@ -160,7 +138,7 @@ impl DecapsulationKey {
 	/// Derive the corresponding recipient key.
 	#[must_use]
 	pub fn public_key(&self) -> EncapsulationKey {
-		EncapsulationKey::new(MlKem1024P384::sk_to_pk(&self.0))
+		EncapsulationKey(Arc::new(MlKem1024P384::sk_to_pk(&self.0)))
 	}
 
 	/// Open a sealed message with the expected context and associated data.
@@ -188,8 +166,8 @@ impl DecapsulationKey {
 	}
 }
 
-impl std::fmt::Debug for DecapsulationKey {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for DecapsulationKey {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.write_str("DecapsulationKey(..)")
 	}
 }
@@ -224,7 +202,7 @@ impl EncapsulationKey {
 			AesGcm256,
 			HkdfSha384,
 			MlKem1024P384,
-		>(&OpModeS::Base, &self.key, info, rng)
+		>(&OpModeS::Base, &self.0, info, rng)
 		.map_err(|_| Error::Crypto)?;
 		let mut buf = Zeroizing::new(Vec::new());
 		buf.try_reserve_exact(

@@ -1,4 +1,4 @@
-#![doc = include_str!("../SPEC.md")]
+#![doc = include_str!("../README.md")]
 #![cfg_attr(
 	not(test),
 	deny(
@@ -38,8 +38,6 @@ mod signature;
 #[cfg(test)]
 mod tests;
 
-/// Decode `bytes` with the strict CBOR decoder and encode the result again.
-/// For the fuzz targets only.
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 #[must_use]

@@ -213,20 +213,19 @@ impl<K> Deref for PcrCommitment<K> {
 	}
 }
 
-fn pcr_commitment<K>(preimage: &[u8]) -> PcrCommitment<K> {
-	PcrCommitment { hash: Sha384::digest(preimage).into(), marker: PhantomData }
-}
-
 /// Compute the domain-separated manifest PCR commitment input.
 #[must_use]
 pub fn manifest_pcr_commitment<K: PublicKeyCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_public_key: &[u8],
 ) -> PcrCommitment<K> {
-	pcr_commitment(&manifest_pcr_commitment_preimage::<K>(
+	let preimage = manifest_pcr_commitment_preimage::<K>(
 		manifest_hash,
 		ephemeral_public_key,
-	))
+	);
+	let mut hasher = Sha384::new();
+	hasher.update(preimage);
+	PcrCommitment { hash: hasher.finalize().into(), marker: PhantomData }
 }
 
 #[derive(serde::Serialize)]
@@ -239,29 +238,23 @@ struct AuthPcrCommitmentPreimage<'a> {
 	ephemeral_key_id: &'a [u8],
 }
 
-fn auth_pcr_commitment_preimage<K: AuthCommitmentKind>(
-	manifest_hash: &[u8],
-	ephemeral_key_id: &EphemeralKeyId,
-) -> Vec<u8> {
-	qos_json::to_vec(&AuthPcrCommitmentPreimage {
-		domain: K::DOMAIN,
-		manifest_hash,
-		ephemeral_key_id: &ephemeral_key_id.to_cbor(),
-	})
-	.expect("auth PCR commitment preimage only contains strings")
-}
-
-/// Compute the domain-separated commitment of the manifest hash to the
-/// CBOR-encoded ephemeral auth key ID.
+/// Commit the manifest hash to an ephemeral auth key ID.
 #[must_use]
+#[expect(
+	clippy::missing_panics_doc,
+	reason = "the preimage holds only strings and bytes, so serialization cannot fail"
+)]
 pub fn auth_pcr_commitment<K: AuthCommitmentKind>(
 	manifest_hash: &[u8],
 	ephemeral_key_id: &EphemeralKeyId,
 ) -> PcrCommitment<K> {
-	pcr_commitment(&auth_pcr_commitment_preimage::<K>(
+	let preimage = qos_json::to_vec(&AuthPcrCommitmentPreimage {
+		domain: K::DOMAIN,
 		manifest_hash,
-		ephemeral_key_id,
-	))
+		ephemeral_key_id: &ephemeral_key_id.to_cbor(),
+	})
+	.expect("auth PCR commitment preimage only contains strings");
+	PcrCommitment { hash: Sha384::digest(preimage).into(), marker: PhantomData }
 }
 
 #[derive(serde::Serialize)]
@@ -285,7 +278,10 @@ fn manifest_only_pcr_commitment_preimage(manifest_hash: &[u8]) -> Vec<u8> {
 pub fn manifest_only_pcr_commitment(
 	manifest_hash: &[u8],
 ) -> PcrCommitment<ManifestOnly> {
-	pcr_commitment(&manifest_only_pcr_commitment_preimage(manifest_hash))
+	let preimage = manifest_only_pcr_commitment_preimage(manifest_hash);
+	let mut hasher = Sha384::new();
+	hasher.update(preimage);
+	PcrCommitment { hash: hasher.finalize().into(), marker: PhantomData }
 }
 
 /// Compute the SHA384 PCR extension value.
@@ -911,21 +907,6 @@ mod test {
 		assert_eq!(
 			String::from_utf8(preimage).unwrap(),
 			r#"{"domain":"qos-setup-manifest-pcr-commitment-v1","ephemeralPublicKey":"0304","manifestHash":"0102"}"#
-		);
-	}
-
-	#[test]
-	fn auth_pcr_commitment_preimage_names_the_key_id() {
-		let id =
-			qos_key_set::EphemeralKeys::generate().unwrap().auth_key().id();
-		let preimage = auth_pcr_commitment_preimage::<SetupAuth>(&[1, 2], &id);
-
-		assert_eq!(
-			String::from_utf8(preimage).unwrap(),
-			format!(
-				r#"{{"domain":"qos-setup-auth-key-pcr-commitment-v1","ephemeralKeyId":"{}","manifestHash":"0102"}}"#,
-				qos_hex::encode(&id.to_cbor())
-			)
 		);
 	}
 

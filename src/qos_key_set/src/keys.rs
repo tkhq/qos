@@ -1,5 +1,3 @@
-#[cfg(feature = "client")]
-use crate::OperatorKeyId;
 use crate::{
 	CoseKey, Error, Signature,
 	alg::KeyUse,
@@ -9,8 +7,10 @@ use crate::{
 	seed::{EphemeralSeed, QuorumSeed},
 	signature::signing_input,
 };
+#[cfg(feature = "client")]
+use crate::{OperatorKeyId, seed::OperatorSeed};
 use qos_crypto::ml_dsa::{self, SigningKey};
-use std::fmt;
+use std::fmt::{self, Debug, Formatter};
 use zeroize::Zeroizing;
 
 mod target;
@@ -24,13 +24,17 @@ pub struct VerifyingKey<Id: SigningKeyId> {
 }
 
 impl<Id: SigningKeyId> VerifyingKey<Id> {
-	fn from_signing_key(signing: &SigningKey) -> Result<Self, Error> {
+	fn derive(
+		seed: &[u8; 32],
+		label: &[u8],
+	) -> Result<(SigningKey, Self), Error> {
+		let signing = SigningKey::from_seed(&*derive(seed, label)?);
 		let key = signing.verifying_key();
-		let id = Id::try_from(CoseKey::MlDsa87(key.clone()).key_id())?;
-		Ok(Self { key, id })
+		let id = Id::from_ml_dsa(&key);
+		Ok((signing, Self { key, id }))
 	}
 
-	/// Load a key against a trusted ID. The ID type determines the signing role.
+	/// Load a key that must match the trusted `id`.
 	///
 	/// # Errors
 	///
@@ -84,16 +88,19 @@ impl<Id: SigningKeyId> PartialEq for VerifyingKey<Id> {
 
 impl<Id: SigningKeyId> Eq for VerifyingKey<Id> {}
 
-impl<Id: SigningKeyId> fmt::Debug for VerifyingKey<Id> {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl<Id: SigningKeyId> Debug for VerifyingKey<Id> {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		f.debug_tuple("VerifyingKey").field(self.id.key_id()).finish()
 	}
 }
 
 impl QuorumSeed {
 	fn derive_public(&self) -> Result<VerifyingKey<QuorumKeyId>, Error> {
-		let seed = derive(self.as_bytes(), b"qos_key_set/v1/quorum/ml-dsa-87")?;
-		VerifyingKey::from_signing_key(&SigningKey::from_seed(&seed))
+		VerifyingKey::derive(
+			self.as_bytes(),
+			b"qos_key_set/v1/quorum/ml-dsa-87",
+		)
+		.map(|(_, public)| public)
 	}
 
 	/// Derive the quorum verification key and zeroize the seed.
@@ -105,16 +112,15 @@ impl QuorumSeed {
 		self.derive_public()
 	}
 
-	/// Check that the seed derives the quorum key with the `expected` ID,
-	/// such as a forwarded seed against the ID pinned in the manifest.
+	/// Return the seed if it derives the quorum key with the `expected` ID.
 	///
 	/// # Errors
 	///
 	/// Returns [`Error::KeyId`] if the seed derives a different key, or an
 	/// error if key derivation fails.
-	pub fn check_id(&self, expected: &QuorumKeyId) -> Result<(), Error> {
+	pub fn verify_id(self, expected: &QuorumKeyId) -> Result<Self, Error> {
 		if self.derive_public()?.id() == *expected {
-			Ok(())
+			Ok(self)
 		} else {
 			Err(Error::KeyId)
 		}
@@ -153,9 +159,8 @@ impl EphemeralKeys {
 	}
 
 	fn derive(seed: &[u8; 32]) -> Result<Self, Error> {
-		let signing_seed = derive(seed, b"qos_key_set/v1/ephemeral/ml-dsa-87")?;
-		let signing = SigningKey::from_seed(&signing_seed);
-		let public = VerifyingKey::from_signing_key(&signing)?;
+		let (signing, public) =
+			VerifyingKey::derive(seed, b"qos_key_set/v1/ephemeral/ml-dsa-87")?;
 		Ok(Self { signing, public })
 	}
 
@@ -184,11 +189,11 @@ impl OperatorKeys {
 		clippy::needless_pass_by_value,
 		reason = "taking the seed drops and zeroizes it once the key is derived"
 	)]
-	pub fn from_seed(seed: crate::seed::OperatorSeed) -> Result<Self, Error> {
-		let signing_seed =
-			derive(seed.as_bytes(), b"qos_key_set/v1/operator/ml-dsa-87")?;
-		let signing = SigningKey::from_seed(&signing_seed);
-		let public = VerifyingKey::from_signing_key(&signing)?;
+	pub fn from_seed(seed: OperatorSeed) -> Result<Self, Error> {
+		let (signing, public) = VerifyingKey::derive(
+			seed.as_bytes(),
+			b"qos_key_set/v1/operator/ml-dsa-87",
+		)?;
 		Ok(Self { signing, public })
 	}
 
@@ -208,12 +213,18 @@ impl OperatorKeys {
 		domain: SigningDomain<OperatorKeyId>,
 		msg: &[u8],
 	) -> Result<Signature, Error> {
-		let input = signing_input(&self.public.id, domain, msg);
-		Ok(Signature::new(
-			&self.public.id,
-			self.signing.sign(&input).map_err(|_| Error::Crypto)?,
-		))
+		sign(&self.signing, &self.public.id, domain, msg)
 	}
+}
+
+fn sign<Id: SigningKeyId>(
+	signing: &SigningKey,
+	id: &Id,
+	domain: SigningDomain<Id>,
+	msg: &[u8],
+) -> Result<Signature, Error> {
+	let input = signing_input(id, domain, msg);
+	Ok(Signature::new(id, signing.sign(&input).map_err(|_| Error::Crypto)?))
 }
 
 redacted_debug!(EphemeralKeys);
