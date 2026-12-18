@@ -11,6 +11,17 @@ pub mod services;
 mod state;
 
 pub use error::ProtocolError;
+use services::{
+	boot::{
+		Approval, BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0,
+		ManifestSet, ManifestV0, MemberPubKey, Namespace, NitroConfig,
+		PatchSet, PivotConfig, PivotConfigV0, QuorumMember, RestartPolicy,
+		ShareSet,
+	},
+	genesis::{
+		GenesisMemberOutput, GenesisOutput, GenesisSet, RecoveredPermutation,
+	},
+};
 pub use state::ProtocolPhase;
 pub(crate) use state::ProtocolState;
 
@@ -34,9 +45,8 @@ pub trait QosHash: BorshSerialize {
 	}
 }
 
-// Only types whose Borsh encoding cannot fail get the legacy hash. The
-// versioned manifest types refuse to Borsh encode a v2 or v3 manifest, so they
-// hash with `manifest_hash` instead.
+// Versioned manifest types refuse to Borsh encode v2 and v3, so they hash
+// with `manifest_hash` instead.
 macro_rules! impl_qos_hash {
 	($($ty:ty),* $(,)?) => {
 		$(impl QosHash for $ty {})*
@@ -44,26 +54,26 @@ macro_rules! impl_qos_hash {
 }
 
 impl_qos_hash!(
-	services::boot::Approval,
-	services::boot::BridgeConfig,
-	services::boot::Manifest,
-	services::boot::ManifestEnvelope,
-	services::boot::ManifestEnvelopeV0,
-	services::boot::ManifestSet,
-	services::boot::ManifestV0,
-	services::boot::MemberPubKey,
-	services::boot::Namespace,
-	services::boot::NitroConfig,
-	services::boot::PatchSet,
-	services::boot::PivotConfig,
-	services::boot::PivotConfigV0,
-	services::boot::QuorumMember,
-	services::boot::RestartPolicy,
-	services::boot::ShareSet,
-	services::genesis::GenesisMemberOutput,
-	services::genesis::GenesisOutput,
-	services::genesis::GenesisSet,
-	services::genesis::RecoveredPermutation,
+	Approval,
+	BridgeConfig,
+	Manifest,
+	ManifestEnvelope,
+	ManifestEnvelopeV0,
+	ManifestSet,
+	ManifestV0,
+	MemberPubKey,
+	Namespace,
+	NitroConfig,
+	PatchSet,
+	PivotConfig,
+	PivotConfigV0,
+	QuorumMember,
+	RestartPolicy,
+	ShareSet,
+	GenesisMemberOutput,
+	GenesisOutput,
+	GenesisSet,
+	RecoveredPermutation,
 );
 
 /// Helper type to keep `ProtocolState` shared using `Arc<Mutex<ProtocolState>>`

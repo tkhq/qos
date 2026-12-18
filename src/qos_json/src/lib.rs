@@ -45,21 +45,19 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
 	serde_json::from_slice(bytes)
 }
 
-/// Check that no JSON object in `json` repeats a member name.
-///
-/// Deserializing through `serde_json::Value` or a map keeps only the last of
-/// repeated members, so run this on the raw input before typed parsing when a
-/// document must have exactly one meaning.
+/// Deserialize JSON, rejecting any object that repeats a member name.
 ///
 /// # Errors
 ///
-/// Returns an error if `json` is not valid JSON or an object repeats a member
-/// name.
-pub fn reject_duplicate_members(json: &[u8]) -> serde_json::Result<()> {
+/// Returns an error if `json` is not valid JSON for `T` or an object repeats
+/// a member name.
+pub fn from_slice_unique<T: DeserializeOwned>(
+	json: &[u8],
+) -> serde_json::Result<T> {
 	use serde::de::{
 		Deserialize, Deserializer, Error as _, MapAccess, SeqAccess, Visitor,
 	};
-	use std::collections::HashSet;
+	use std::{collections::HashSet, fmt};
 
 	struct Unique;
 
@@ -74,10 +72,7 @@ pub fn reject_duplicate_members(json: &[u8]) -> serde_json::Result<()> {
 	impl<'de> Visitor<'de> for Unique {
 		type Value = Self;
 
-		fn expecting(
-			&self,
-			formatter: &mut std::fmt::Formatter<'_>,
-		) -> std::fmt::Result {
+		fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
 			formatter.write_str("JSON without duplicate member names")
 		}
 
@@ -128,7 +123,8 @@ pub fn reject_duplicate_members(json: &[u8]) -> serde_json::Result<()> {
 		}
 	}
 
-	serde_json::from_slice::<Unique>(json).map(|_| ())
+	serde_json::from_slice::<Unique>(json)?;
+	serde_json::from_slice(json)
 }
 
 /// Hash a typed value after QOS canonical JSON serialization.
@@ -427,15 +423,19 @@ mod tests {
 	}
 
 	#[test]
-	fn reject_duplicate_members_finds_repeats_at_any_depth() {
-		assert!(reject_duplicate_members(br#"{"a":1,"b":[{"c":2}]}"#).is_ok());
+	fn from_slice_unique_rejects_repeats_at_any_depth() {
+		assert_eq!(
+			from_slice_unique::<serde_json::Value>(br#"{"a":1,"b":[{"c":2}]}"#)
+				.unwrap(),
+			serde_json::json!({"a":1,"b":[{"c":2}]})
+		);
 		for json in [
 			&br#"{"a":1,"a":2}"#[..],
 			br#"{"x":{"a":1,"a":1}}"#,
 			br#"[{"b":true},{"a":1,"a":null}]"#,
 			br#"{"a":1"#,
 		] {
-			assert!(reject_duplicate_members(json).is_err());
+			assert!(from_slice_unique::<serde_json::Value>(json).is_err());
 		}
 	}
 

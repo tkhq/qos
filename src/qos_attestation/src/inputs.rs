@@ -20,6 +20,7 @@ pub struct AttestationInputs {
 	pub pcr2: Vec<u8>,
 	/// Expected PCR3, from the manifest.
 	pub pcr3: Vec<u8>,
+	pub(crate) live_auth: bool,
 }
 
 impl fmt::Debug for AttestationInputs {
@@ -34,6 +35,7 @@ impl fmt::Debug for AttestationInputs {
 			.field("pcr1", &self.pcr1)
 			.field("pcr2", &self.pcr2)
 			.field("pcr3", &self.pcr3)
+			.field("live_auth", &self.live_auth)
 			.finish()
 	}
 }
@@ -53,6 +55,7 @@ impl AttestationInputs {
 			pcr1: enclave.pcr1.clone(),
 			pcr2: enclave.pcr2.clone(),
 			pcr3: enclave.pcr3.clone(),
+			live_auth: matches!(envelope, VersionedManifestEnvelope::V3(_)),
 		}
 	}
 }

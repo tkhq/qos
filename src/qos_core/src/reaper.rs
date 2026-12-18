@@ -5,7 +5,7 @@
 //! The pivot is an executable the enclave runs to initialize the secure
 //! applications.
 use std::{
-	fs,
+	fs, io,
 	net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
 	process::Stdio,
 	sync::{Arc, RwLock},
@@ -92,16 +92,13 @@ fn run_bridges(
 	for bc in bridges {
 		match bc {
 			BridgeConfig::Server { port, host: _ } => {
-				let app_socket =
-					core_socket.with_port(*port).map_err(PivotError::Bridge)?;
+				let app_socket = core_socket.with_port(*port)?;
 				let host_addr: SocketAddr =
 					SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port).into();
-				let app_pool = StreamPool::single(app_socket)
-					.map_err(PivotError::Bridge)?;
+				let app_pool = StreamPool::single(app_socket)?;
 				servers.push(
 					HostBridge::new(app_pool, host_addr)
-						.and_then(HostBridge::listen)
-						.map_err(PivotError::Bridge)?,
+						.and_then(HostBridge::listen)?,
 				);
 			}
 			// only run one instance as it covers ALL ports, the others are for firewalls
@@ -127,7 +124,7 @@ fn run_egress_bridge(_core_socket: &SocketAddress) -> Result<(), PivotError> {
 // run the transparent host egress
 #[cfg(feature = "egress")]
 fn run_egress_bridge(core_socket: &SocketAddress) -> Result<(), PivotError> {
-	let cid = core_socket.vsock().map_err(PivotError::Bridge)?.cid();
+	let cid = core_socket.vsock()?.cid();
 
 	crate::egress::run_looping(
 		"/egress",
@@ -183,90 +180,31 @@ fn write_resolv_conf(resolvers: &[IpAddr]) -> std::io::Result<()> {
 }
 
 /// Why the reaper could not start or wait on the pivot after boot.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum PivotError {
 	/// The booted manifest could not be read.
+	#[error("failed to read manifest: {0}")]
 	Manifest(ProtocolError),
 	/// The manifest's DNS resolvers could not be written.
-	ResolvConf(std::io::Error),
+	#[error("failed to write {RESOLV_CONF_PATH}: {0}")]
+	ResolvConf(io::Error),
 	/// A bridge the manifest asks for could not start.
+	#[error("failed to start bridge: {0:?}")]
 	Bridge(IOError),
-	/// The manifest asks for a client bridge on an enclave built without
-	/// egress support.
+	/// The manifest asks for a client bridge without egress support.
+	#[error("client bridge needs an enclave built with egress")]
 	EgressNotSupported,
 	/// The pivot binary could not be started.
-	Spawn(std::io::Error),
+	#[error("failed to spawn pivot: {0}")]
+	Spawn(io::Error),
 	/// The pivot could not be waited on.
-	Wait(std::io::Error),
+	#[error("failed to wait on pivot: {0}")]
+	Wait(io::Error),
 }
 
-impl std::error::Error for PivotError {}
-
-impl std::fmt::Display for PivotError {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		match self {
-			Self::Manifest(e) => write!(f, "failed to read manifest: {e}"),
-			Self::ResolvConf(e) => {
-				write!(f, "failed to write {RESOLV_CONF_PATH}: {e}")
-			}
-			Self::Bridge(e) => write!(f, "failed to start bridge: {e:?}"),
-			Self::EgressNotSupported => {
-				write!(f, "client bridge needs an enclave built with egress")
-			}
-			Self::Spawn(e) => write!(f, "failed to spawn pivot: {e}"),
-			Self::Wait(e) => write!(f, "failed to wait on pivot: {e}"),
-		}
-	}
-}
-
-async fn run_pivot(
-	handles: &Handles,
-	core_socket: &SocketAddress,
-) -> Result<(), PivotError> {
-	let manifest = handles
-		.get_manifest_envelope()
-		.map_err(PivotError::Manifest)?
-		.manifest();
-	let restart = manifest.restart();
-
-	if let Some(dns_config) = manifest.dns_config() {
-		write_resolv_conf(&dns_config.resolvers)
-			.map_err(PivotError::ResolvConf)?;
-	}
-
-	// if the app indicates the need for the VSOCK -> TCP bridge, run it as another task
-	run_bridges(core_socket, manifest.bridge_config())?;
-
-	let mut pivot = Command::new(handles.pivot_path());
-	pivot.env_clear();
-	pivot.args(manifest.args());
-	// Only pipe pivot output when it will be drained below.
-	if manifest.debug_mode() {
-		pivot.stdout(Stdio::piped()).stderr(Stdio::piped());
-	} else {
-		pivot.stdout(Stdio::null()).stderr(Stdio::null());
-	}
-
-	loop {
-		let mut child = pivot.spawn().map_err(PivotError::Spawn)?;
-		// print pivot stderr and stdout if in debug mode
-		// *NOTE*: this requires `DEBUG` and `LOGS` env vars set when booting the enclave itself. If not, nothing will be visible
-		if manifest.debug_mode() {
-			reprint_pivot_output(&mut child);
-		}
-
-		let status = child.wait().await.map_err(PivotError::Wait)?;
-
-		println!("Pivot exited with status: {status}");
-		// pause to ensure OS has enough time to clean up resources
-		// before restarting
-		tokio::time::sleep(REAPER_RESTART_DELAY).await;
-
-		match restart {
-			RestartPolicy::Always => {}
-			RestartPolicy::Never => return Ok(()),
-		}
-		println!("Restarting pivot ...");
+impl From<IOError> for PivotError {
+	fn from(e: IOError) -> Self {
+		Self::Bridge(e)
 	}
 }
 
@@ -328,7 +266,54 @@ impl Reaper {
 
 		println!("Reaper::execute about to spawn pivot");
 
-		let pivot = run_pivot(handles, &core_socket).await;
+		let pivot: Result<(), PivotError> = async {
+			let manifest = handles
+				.get_manifest_envelope()
+				.map_err(PivotError::Manifest)?
+				.manifest();
+			let restart = manifest.restart();
+
+			if let Some(dns_config) = manifest.dns_config() {
+				write_resolv_conf(&dns_config.resolvers)
+					.map_err(PivotError::ResolvConf)?;
+			}
+
+			// if the app indicates the need for the VSOCK -> TCP bridge, run it as another task
+			run_bridges(&core_socket, manifest.bridge_config())?;
+
+			let mut pivot = Command::new(handles.pivot_path());
+			pivot.env_clear();
+			pivot.args(manifest.args());
+			// Only pipe pivot output when it will be drained below.
+			if manifest.debug_mode() {
+				pivot.stdout(Stdio::piped()).stderr(Stdio::piped());
+			} else {
+				pivot.stdout(Stdio::null()).stderr(Stdio::null());
+			}
+
+			loop {
+				let mut child = pivot.spawn().map_err(PivotError::Spawn)?;
+				// print pivot stderr and stdout if in debug mode
+				// *NOTE*: this requires `DEBUG` and `LOGS` env vars set when booting the enclave itself. If not, nothing will be visible
+				if manifest.debug_mode() {
+					reprint_pivot_output(&mut child);
+				}
+
+				let status = child.wait().await.map_err(PivotError::Wait)?;
+
+				println!("Pivot exited with status: {status}");
+				// pause to ensure OS has enough time to clean up resources
+				// before restarting
+				tokio::time::sleep(REAPER_RESTART_DELAY).await;
+
+				match restart {
+					RestartPolicy::Always => {}
+					RestartPolicy::Never => return Ok(()),
+				}
+				println!("Restarting pivot ...");
+			}
+		}
+		.await;
 
 		*inter_state.write().unwrap() = InterState::Quitting;
 

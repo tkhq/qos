@@ -1,10 +1,4 @@
-//! Post-quantum JSON manifest schema (v3). The manifest names
-//! keys only by typed id; the envelope carries the keys in a key table.
-//!
-//! Every JSON object except the `entries` map inside `workloads` is a typed
-//! node: it has a required `type` member, and a parser rejects a missing or
-//! unknown type and every unknown member. The `entries` map is keyed by
-//! signed workload names.
+//! Post-quantum JSON manifest schema (v3), with keys named by typed id.
 #![cfg_attr(
 	not(test),
 	deny(
@@ -21,70 +15,61 @@
 
 use std::{
 	collections::{BTreeMap, HashSet},
-	fmt,
+	fmt, iter,
 	str::FromStr,
 };
 
 use qos_key_set::{
-	KeyId, OperatorKeyId, QuorumKeyId, Signature, SigningKeyId, TypedKeyId,
-	VerifyingKey, domain::MANIFEST_APPROVAL, legacy::P256KeyId,
+	Error as KeySetError, KeyId, OperatorKeyId, QuorumKeyId, Signature,
+	SigningKeyId, TypedKeyId, VerifyingKey, domain::MANIFEST_APPROVAL,
+	legacy::P256KeyId,
 };
 use serde::{
 	Deserialize, Deserializer, Serialize, Serializer, de::Error as _,
 	ser::Error as _,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::{DnsConfig, canonical_json_hash};
 use crate::protocol::{
 	Hash256, ProtocolError,
 	services::boot::{BridgeConfig, NitroConfig, RestartPolicy},
 };
-pub(crate) use key_table::KeyTable;
+use key_table::KeyTable;
 
 mod key_table;
 
-/// The `version` of a [`ManifestV3`]: always `"v3"`.
-#[derive(
-	PartialEq, Eq, Debug, Clone, Copy, serde::Serialize, serde::Deserialize,
-)]
+/// The `version` of a [`ManifestV3`].
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum ManifestVersionV3 {
 	/// `"v3"`.
 	#[serde(rename = "v3")]
 	V3,
 }
 
-/// The encryption scheme the enclave accepts for a posted share or a
-/// forwarded quorum key, and the kind of ephemeral key the boot commits to.
-/// A manifest of an older version means [`Self::P256`] for both.
+/// The encryption for a posted share or forwarded quorum key.
 #[non_exhaustive]
-#[derive(
-	PartialEq, Eq, Debug, Clone, Copy, serde::Serialize, serde::Deserialize,
-)]
+#[derive(PartialEq, Eq, Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum Transport {
-	/// The `qos_p256` envelope to the P-256 ephemeral key, as before v3.
+	/// The `qos_p256` envelope to the P-256 ephemeral key.
 	#[serde(rename = "hpkeP256EphP256")]
 	P256 {},
-	/// HPKE with ML-KEM-1024+P-384 to a one-time target signed by the ML-DSA-87
-	/// ephemeral auth key.
+	/// HPKE ML-KEM-1024+P-384 to a one-time target signed by the auth key.
 	#[serde(rename = "hpkeMlKem1024EphMlDsa87")]
 	MlKem1024P384 {},
 }
 
 /// An entry of a manifest envelope's key table.
 #[non_exhaustive]
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum KeyTableEntry {
 	/// An ML-DSA-87 key record.
 	#[serde(rename = "coseKey")]
 	CoseKey {
 		/// The id of the key.
-		#[serde(
-			serialize_with = "key_id_node::serialize_key_id",
-			deserialize_with = "key_id_node::deserialize"
-		)]
+		#[serde(with = "key_id_node")]
 		id: KeyId,
 		/// The key record's CBOR bytes.
 		#[serde(with = "base64url")]
@@ -94,13 +79,9 @@ pub enum KeyTableEntry {
 	#[serde(rename = "p256LegacyKey")]
 	P256LegacyKey {
 		/// The id of the key.
-		#[serde(
-			serialize_with = "key_id_node::serialize_key_id",
-			deserialize_with = "key_id_node::deserialize"
-		)]
+		#[serde(with = "key_id_node")]
 		id: KeyId,
-		/// The `qos_p256` public key bytes, in hex like the legacy
-		/// `namespace.quorumKey`.
+		/// Hex `qos_p256` public key bytes.
 		#[serde(with = "qos_hex::serde")]
 		key: Vec<u8>,
 	},
@@ -122,17 +103,33 @@ impl KeyTableEntry {
 	}
 }
 
-/// The environment of a pivot (v3): its variables sorted bytewise by name,
-/// each name once.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// A pivot environment (v3), sorted bytewise by unique name.
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvVars {
+	#[serde(deserialize_with = "sorted_env_vars")]
+	vars: Vec<EnvVar>,
+}
+
+impl EnvVars {
+	/// The environment, or `None` unless names are unique and sorted bytewise.
+	#[must_use]
+	pub fn new(vars: Vec<EnvVar>) -> Option<Self> {
+		vars.iter()
+			.zip(vars.iter().skip(1))
+			.all(|(previous, next)| previous.name < next.name)
+			.then_some(Self { vars })
+	}
+
 	/// The variables.
-	pub vars: Vec<EnvVar>,
+	#[must_use]
+	pub fn vars(&self) -> &[EnvVar] {
+		&self.vars
+	}
 }
 
 /// A pivot environment variable (v3).
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvVar {
 	/// The variable name.
@@ -143,7 +140,7 @@ pub struct EnvVar {
 
 /// The value of a pivot environment variable (v3).
 #[non_exhaustive]
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum EnvValue {
 	/// A value given in the manifest.
@@ -172,21 +169,18 @@ fn deserialize_node<'de, D: Deserializer<'de>, T>(
 	deserializer: D,
 	fields: impl FnOnce(Value) -> Result<T, serde_json::Error>,
 ) -> Result<T, D::Error> {
-	let mut members =
-		serde_json::Map::<String, Value>::deserialize(deserializer)?;
+	let mut members = Map::<String, Value>::deserialize(deserializer)?;
 	match members.remove("type") {
 		Some(Value::String(found)) if found == tag => {
 			fields(Value::Object(members)).map_err(D::Error::custom)
 		}
-		Some(found) => Err(D::Error::custom(format_args!(
-			"expected a node of type {tag}, found {found}"
-		))),
+		Some(_) => {
+			Err(D::Error::custom(format_args!("expected a node of type {tag}")))
+		}
 		None => Err(D::Error::missing_field("type")),
 	}
 }
 
-/// Implement serde for a struct whose fields derive with `remote = "Self"`,
-/// as a JSON object of those fields and the member `"type": $tag`.
 macro_rules! typed_node {
 	($ty:ty, $tag:literal) => {
 		impl Serialize for $ty {
@@ -212,6 +206,7 @@ macro_rules! typed_node {
 	};
 }
 
+typed_node!(EnvVars, "envVars");
 typed_node!(EnvVar, "envVar");
 typed_node!(NamespaceV3, "namespace");
 typed_node!(ManifestSetMemberV3, "operator");
@@ -224,42 +219,17 @@ typed_node!(ManifestV3, "manifest");
 typed_node!(ApprovalV3, "approval");
 typed_node!(ManifestEnvelopeV3, "manifestEnvelope");
 
-impl Serialize for EnvVars {
-	fn serialize<S: Serializer>(
-		&self,
-		serializer: S,
-	) -> Result<S::Ok, S::Error> {
-		serialize_node(
-			"envVars",
-			Self::serialize(self, serde_json::value::Serializer),
-			serializer,
-		)
-	}
+fn sorted_env_vars<'de, D: Deserializer<'de>>(
+	deserializer: D,
+) -> Result<Vec<EnvVar>, D::Error> {
+	EnvVars::new(Vec::<EnvVar>::deserialize(deserializer)?)
+		.map(|env| env.vars)
+		.ok_or_else(|| {
+			D::Error::custom("envVars names must be unique and sorted bytewise")
+		})
 }
 
-impl<'de> Deserialize<'de> for EnvVars {
-	fn deserialize<D: Deserializer<'de>>(
-		deserializer: D,
-	) -> Result<Self, D::Error> {
-		let env = deserialize_node("envVars", deserializer, Self::deserialize)?;
-		let sorted = env
-			.vars
-			.iter()
-			.zip(env.vars.iter().skip(1))
-			.all(|(previous, next)| previous.name < next.name);
-		if sorted {
-			Ok(env)
-		} else {
-			Err(D::Error::custom(
-				"envVars names must be unique and sorted bytewise",
-			))
-		}
-	}
-}
-
-/// A key id as a typed node: the type names the suite and `id` is the
-/// base64url digest.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", deny_unknown_fields)]
 enum KeyIdNode {
 	#[serde(rename = "mlDsa87KeyId")]
@@ -270,9 +240,14 @@ enum KeyIdNode {
 	P256 { id: String },
 }
 
-/// A typed key id whose suite fixes its [`KeyIdNode`] variant.
 trait ToKeyIdNode {
 	fn node_key_id(&self) -> &KeyId;
+}
+
+impl ToKeyIdNode for KeyId {
+	fn node_key_id(&self) -> &KeyId {
+		self
+	}
 }
 
 impl ToKeyIdNode for OperatorKeyId {
@@ -306,7 +281,7 @@ impl<R: SigningKeyId> fmt::Display for AnyKeyId<R> {
 }
 
 impl<R: SigningKeyId> FromStr for AnyKeyId<R> {
-	type Err = qos_key_set::Error;
+	type Err = KeySetError;
 
 	fn from_str(text: &str) -> Result<Self, Self::Err> {
 		let id: KeyId = text.parse()?;
@@ -328,7 +303,7 @@ impl<R: SigningKeyId> ToKeyIdNode for AnyKeyId<R> {
 mod key_id_node {
 	use std::{fmt::Display, str::FromStr};
 
-	use qos_key_set::{KeyId, alg::Suite};
+	use qos_key_set::alg::Suite;
 	use serde::{
 		Deserialize, Deserializer, Serialize, Serializer, de::Error as _,
 		ser::Error as _,
@@ -340,13 +315,7 @@ mod key_id_node {
 		value: &T,
 		serializer: S,
 	) -> Result<S::Ok, S::Error> {
-		serialize_key_id(value.node_key_id(), serializer)
-	}
-
-	pub(super) fn serialize_key_id<S: Serializer>(
-		value: &KeyId,
-		serializer: S,
-	) -> Result<S::Ok, S::Error> {
+		let value = value.node_key_id();
 		let id = qos_hex::base64url::encode(value.digest());
 		let node = match value.suite() {
 			Suite::MlDsa87 => KeyIdNode::MlDsa87 { id },
@@ -393,9 +362,11 @@ mod base64url {
 mod cose_sign1 {
 	use super::base64url;
 	use qos_key_set::Signature;
-	use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
+	use serde::{
+		Deserialize, Deserializer, Serialize, Serializer, de::Error as _,
+	};
 
-	#[derive(serde::Serialize, serde::Deserialize)]
+	#[derive(Serialize, Deserialize)]
 	#[serde(deny_unknown_fields)]
 	struct Fields {
 		#[serde(with = "base64url")]
@@ -428,7 +399,7 @@ mod dns_node {
 
 	use super::DnsConfig;
 
-	#[allow(clippy::ref_option, reason = "serde's serialize_with signature")]
+	#[expect(clippy::ref_option, reason = "serde's serialize_with signature")]
 	pub(super) fn serialize<S: Serializer>(
 		dns: &Option<DnsConfig>,
 		serializer: S,
@@ -456,13 +427,12 @@ mod dns_node {
 }
 
 /// A namespace and its nonce (v3).
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct NamespaceV3 {
 	/// The namespace name.
 	pub name: String,
-	/// A monotonically increasing value that orders the manifests of this
-	/// namespace.
+	/// Orders the manifests of this namespace; raised on every change.
 	#[serde(with = "qos_json::string_or_numeric")]
 	pub nonce: u32,
 	/// The quorum key id: legacy P-256 or ML-DSA-87.
@@ -470,8 +440,8 @@ pub struct NamespaceV3 {
 	pub quorum_key: AnyKeyId<QuorumKeyId>,
 }
 
-/// A manifest-set member (v3): an alias and an ML-DSA-87 operator key id.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// A manifest-set member (v3).
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManifestSetMemberV3 {
 	/// A human readable alias. It is not authenticated.
@@ -481,9 +451,8 @@ pub struct ManifestSetMemberV3 {
 	pub key_id: OperatorKeyId,
 }
 
-/// A share-set member (v3): an alias and an operator key id, which may be a
-/// legacy P-256 id until a post-quantum genesis.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// A share-set member (v3), legacy P-256 or ML-DSA-87.
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShareSetMemberV3 {
 	/// A human readable alias. It is not authenticated.
@@ -494,7 +463,7 @@ pub struct ShareSetMemberV3 {
 }
 
 /// The manifest set (v3): the members who approve manifests.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManifestSetV3 {
 	/// The number of member approvals a manifest needs.
@@ -505,7 +474,7 @@ pub struct ManifestSetV3 {
 }
 
 /// The share set (v3): the members who hold quorum key shares.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShareSetV3 {
 	/// The number of shares that reconstruct the quorum seed.
@@ -546,18 +515,14 @@ impl TryFrom<String> for WorkloadName {
 	}
 }
 
-/// The execution configuration for one named workload.
-#[non_exhaustive]
 #[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-pub enum WorkloadV3 {
-	/// A binary launched directly by QOS.
+enum WorkloadV3 {
 	Pivot(PivotConfigV3),
 }
 
-/// The manifest's workloads, as a `namedWorkloads` node whose `entries` map
-/// is keyed by signed workload names. This release requires exactly one pivot.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+/// The manifest's workloads: exactly one pivot, keyed by signed name.
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkloadsV3 {
 	entries: WorkloadEntries,
@@ -627,7 +592,7 @@ enum RestartV3 {
 }
 
 /// Pivot binary configuration (v3).
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PivotConfigV3 {
 	/// Hash of the pivot binary.
@@ -784,7 +749,6 @@ impl From<EnclaveV3> for NitroConfigV3 {
 	}
 }
 
-// The shared BridgeConfig already writes the same wire format.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum BridgeConfigV3 {
@@ -809,9 +773,7 @@ fn bridges_v3<'de, D: Deserializer<'de>>(
 		.map(|bridge| match bridge {
 			BridgeConfigV3::Server { port, host } => {
 				if !servers.insert(port) {
-					return Err(D::Error::custom(format_args!(
-						"duplicate server port: {port}"
-					)));
+					return Err(D::Error::custom("duplicate server port"));
 				}
 				Ok(BridgeConfig::Server { port, host })
 			}
@@ -823,7 +785,7 @@ fn bridges_v3<'de, D: Deserializer<'de>>(
 }
 
 /// Post-quantum JSON manifest (v3).
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManifestV3 {
 	/// Manifest schema version.
@@ -864,8 +826,14 @@ impl ManifestV3 {
 	/// # Errors
 	/// Rejects unknown fields, duplicate members and repeated server ports.
 	pub fn parse_bridges(json: &str) -> serde_json::Result<Vec<BridgeConfig>> {
-		qos_json::reject_duplicate_members(json.as_bytes())?;
-		bridges_v3(&mut serde_json::Deserializer::from_str(json))
+		#[derive(Deserialize)]
+		#[serde(transparent)]
+		struct Bridges(
+			#[serde(deserialize_with = "bridges_v3")] Vec<BridgeConfig>,
+		);
+
+		qos_json::from_slice_unique(json.as_bytes())
+			.map(|Bridges(bridges)| bridges)
 	}
 
 	/// The SHA-256 of the manifest in QOS canonical JSON.
@@ -874,16 +842,7 @@ impl ManifestV3 {
 		canonical_json_hash(self)
 	}
 
-	/// Check that the share set can provision a standard boot: its threshold
-	/// is at least one and at most the number of distinct members the share
-	/// post transport accepts shares from. A [`Transport::P256 {}`] boot takes
-	/// shares only from legacy P-256 members.
-	///
-	/// # Errors
-	///
-	/// Returns [`ProtocolError::InvalidShareSetThreshold`] if the threshold is
-	/// zero or exceeds the distinct eligible members.
-	pub(crate) fn check_share_set(&self) -> Result<(), ProtocolError> {
+	pub(crate) fn check_share_set(&self) -> Result<usize, ProtocolError> {
 		let mut eligible = HashSet::new();
 		for member in &self.share_set.members {
 			let accepted = match self.share_post_transport {
@@ -900,90 +859,47 @@ impl ManifestV3 {
 			.ok_or(ProtocolError::InvalidShareSetThreshold)
 	}
 
-	/// Check that the pivot has no environment variables: the enclave does
-	/// not yet pass them to the pivot, so a manifest must not sign values the
-	/// pivot never receives.
-	///
-	/// # Errors
-	///
-	/// Returns [`ProtocolError::PivotEnvNotSupported`] if the pivot workload's
-	/// `env` has a variable.
-	pub(crate) fn check_pivot_env(&self) -> Result<(), ProtocolError> {
-		if self
-			.workloads
-			.pivot()
-			.env
-			.as_ref()
-			.is_none_or(|env| env.vars.is_empty())
-		{
-			Ok(())
-		} else {
-			Err(ProtocolError::PivotEnvNotSupported)
-		}
-	}
-
-	/// `entries` as a key table, checked against the keys this manifest
-	/// names.
 	fn key_table<'a>(
 		&self,
 		entries: &'a [KeyTableEntry],
 	) -> Result<KeyTable<'a>, ProtocolError> {
-		let quorum_key_id = match self.namespace.quorum_key {
-			AnyKeyId::MlDsa87(id) => Ok(id),
-			AnyKeyId::P256(id) => QuorumKeyId::try_from(*id.key_id()),
-		};
 		let quorum_key_id =
-			quorum_key_id.map_err(|_| ProtocolError::InvalidKeyTable)?;
-		KeyTable::new(entries, &self.table_key_ids(), &quorum_key_id)
-	}
-
-	/// The ids of every key the key table must hold: the quorum key and the
-	/// ML-DSA-87 member keys. A legacy P-256 quorum key has a `p256LegacyKey` entry instead.
-	fn table_key_ids(&self) -> Vec<KeyId> {
-		fn ml_dsa_id<R: SigningKeyId>(id: &AnyKeyId<R>) -> Option<KeyId> {
-			match id {
-				AnyKeyId::MlDsa87(id) => Some(*id.key_id()),
-				AnyKeyId::P256(_) => None,
-			}
-		}
-		std::iter::once(*self.namespace.quorum_key.node_key_id())
+			QuorumKeyId::try_from(*self.namespace.quorum_key.node_key_id())
+				.map_err(|_| ProtocolError::InvalidKeyTable)?;
+		let ids = iter::once(*quorum_key_id.key_id())
 			.chain(self.manifest_set.members.iter().map(|m| *m.key_id.key_id()))
-			.chain(
-				self.share_set
-					.members
-					.iter()
-					.filter_map(|m| ml_dsa_id(&m.key_id)),
-			)
-			.collect()
+			.chain(self.share_set.members.iter().filter_map(
+				|m| match &m.key_id {
+					AnyKeyId::MlDsa87(id) => Some(*id.key_id()),
+					AnyKeyId::P256(_) => None,
+				},
+			));
+		KeyTable::new(entries, ids, &quorum_key_id)
 	}
 }
 
-/// `Some` if `threshold` is at least one and at most `members`.
-fn check_threshold(threshold: u32, members: usize) -> Option<()> {
+fn check_threshold(threshold: u32, members: usize) -> Option<usize> {
 	let threshold = usize::try_from(threshold).ok()?;
-	(1..=members).contains(&threshold).then_some(())
+	(1..=members).contains(&threshold).then_some(threshold)
 }
 
 /// A manifest-set member's ML-DSA-87 approval of a [`ManifestV3`].
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApprovalV3 {
 	/// The approving member.
 	pub member: ManifestSetMemberV3,
-	/// The member's signature over the manifest hash, for
-	/// `qos/manifest-approval/v1`.
+	/// The member's `qos/manifest-approval/v1` signature of the manifest hash.
 	#[serde(with = "cose_sign1")]
 	pub signature: Signature,
 }
 
-/// A share-set member's approval of the share it gave a boot of a
-/// [`ManifestV3`], which the Node records as it takes the share.
+/// A share-set member's approval of the share it gave a [`ManifestV3`] boot.
 #[non_exhaustive]
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum ShareApprovalV3 {
-	/// The `Approval` a P-256 member sends with a share to a
-	/// `hpkeP256EphP256` boot.
+	/// A P-256 member's `Approval` sent with a share to `hpkeP256EphP256`.
 	#[serde(rename = "p256Approval")]
 	P256 {
 		/// The approving member.
@@ -995,9 +911,7 @@ pub enum ShareApprovalV3 {
 		#[serde(with = "qos_hex::serde")]
 		signature: Vec<u8>,
 	},
-	/// A share posted to a one-time target of a `hpkeMlKem1024EphMlDsa87`
-	/// boot: the share-post record the member signed, which names the
-	/// manifest hash, with the member key and signature as posted.
+	/// A share posted to a one-time target, as signed and posted.
 	#[serde(rename = "sharePost")]
 	SharePost {
 		/// The posting member.
@@ -1012,43 +926,26 @@ pub enum ShareApprovalV3 {
 }
 
 /// A [`ManifestV3`] with its key table and approvals.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManifestEnvelopeV3 {
 	/// Encapsulated manifest.
 	pub manifest: ManifestV3,
-	/// The keys the manifest names, sorted by key id. It is outside the
-	/// manifest hash: an entry is trusted only because the manifest holds its
-	/// id.
+	/// The manifest's keys, sorted by id; trusted only through its ids.
 	pub key_table: Vec<KeyTableEntry>,
 	/// Approvals for [`Self::manifest`] from the manifest set.
 	pub manifest_set_approvals: Vec<ApprovalV3>,
-	/// Approvals for [`Self::manifest`] from the share set, which the Node
-	/// records as it takes shares. A boot refuses an envelope that holds any.
+	/// Share-set approvals the Node records as it takes shares.
 	pub share_set_approvals: Vec<ShareApprovalV3>,
 }
 
 impl ManifestEnvelopeV3 {
-	/// The key table, checked against the keys the manifest names.
-	pub(crate) fn key_table(&self) -> Result<KeyTable<'_>, ProtocolError> {
-		self.manifest.key_table(&self.key_table)
-	}
-
-	/// Check the key table against the manifest and verify that at least the
-	/// threshold of manifest-set members approved the manifest.
+	/// Check the key table and the manifest-set approval threshold.
 	///
 	/// # Errors
 	///
-	/// Returns [`ProtocolError::DuplicateQuorumMember`] if two manifest-set
-	/// members share an alias or a key,
-	/// [`ProtocolError::InvalidManifestSetThreshold`] if the threshold is zero
-	/// or exceeds the members, [`ProtocolError::InvalidKeyTable`] if the key
-	/// table is not sorted or does not hold exactly the keys the manifest
-	/// names, [`ProtocolError::NotManifestSetMember`] if an approver
-	/// is not in the manifest set, [`ProtocolError::InvalidManifestApprovalSignature`]
-	/// if an approval does not verify, [`ProtocolError::DuplicateApproval`] if
-	/// a member approved twice, or [`ProtocolError::NotEnoughApprovals`] if
-	/// fewer than the threshold of members approved.
+	/// Returns [`ProtocolError`] if the key table, the manifest set or an
+	/// approval is invalid, or too few members approved.
 	pub fn check_approvals(&self) -> Result<(), ProtocolError> {
 		let manifest_set = &self.manifest.manifest_set;
 		let mut aliases = HashSet::new();
@@ -1058,10 +955,11 @@ impl ManifestEnvelopeV3 {
 				return Err(ProtocolError::DuplicateQuorumMember);
 			}
 		}
-		check_threshold(manifest_set.threshold, manifest_set.members.len())
-			.ok_or(ProtocolError::InvalidManifestSetThreshold)?;
+		let threshold =
+			check_threshold(manifest_set.threshold, manifest_set.members.len())
+				.ok_or(ProtocolError::InvalidManifestSetThreshold)?;
 
-		let table = self.key_table()?;
+		let table = self.manifest.key_table(&self.key_table)?;
 
 		let manifest_hash = self.manifest.manifest_hash();
 		let mut approvers = HashSet::new();
@@ -1075,20 +973,18 @@ impl ManifestEnvelopeV3 {
 			}
 		}
 
-		if approvers.len() < manifest_set.threshold as usize {
+		if approvers.len() < threshold {
 			return Err(ProtocolError::NotEnoughApprovals);
 		}
 		Ok(())
 	}
 
-	/// Keep only the approvals by manifest-set members that verify for this
-	/// manifest, so approvals of other manifests in the same directory are
-	/// ignored.
+	/// Drop approvals that do not verify for this manifest.
 	///
 	/// # Errors
 	///
 	/// Returns [`ProtocolError::InvalidKeyTable`] if the key table does not
-	/// hold exactly the keys the manifest names.
+	/// match the manifest.
 	pub fn retain_valid_approvals(&mut self) -> Result<(), ProtocolError> {
 		let table = self.manifest.key_table(&self.key_table)?;
 		let manifest_hash = self.manifest.manifest_hash();
@@ -1108,7 +1004,7 @@ fn verify_approval(
 ) -> Result<(), ProtocolError> {
 	table
 		.key(approval.member.key_id.key_id())
-		.ok_or(qos_key_set::Error::KeyId)
+		.ok_or(KeySetError::KeyId)
 		.and_then(|key| VerifyingKey::from_pinned(&approval.member.key_id, key))
 		.and_then(|key| {
 			key.verify(MANIFEST_APPROVAL, manifest_hash, &approval.signature)

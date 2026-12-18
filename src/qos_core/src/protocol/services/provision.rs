@@ -3,7 +3,7 @@ use qos_hex::base64url;
 use qos_key_set::{
 	Envelope, EphemeralKeys, OneTimeDecryptionKey, OperatorKeyId, QuorumKeyId,
 	Signature, SignedTarget, VerifyingKey,
-	domain::{SHARE_APPROVAL, SHARE_POST},
+	domain::{EncryptionDomain, SHARE_APPROVAL, SHARE_POST},
 	legacy::P256KeyId,
 	seed::QuorumSeed,
 };
@@ -17,22 +17,18 @@ use crate::protocol::{
 		attestation,
 		boot::{
 			AnyKeyId, Approval, ManifestV3, ShareApprovalV3, ShareSetMemberV3,
-			Transport, VersionedManifestEnvelope, encode_auth_key,
+			Transport, VersionedManifestEnvelope,
 		},
 	},
 };
 
-/// How long the enclave holds an unused one-time target's key after issuing
-/// it, by enclave time.
-pub(super) const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
+/// How long an unused one-time target's key lives, by enclave time.
+pub const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
 
-/// The most one-time share-post targets open at once. A new target beyond
-/// it evicts the oldest open target.
-const MAX_OPEN_TARGETS: usize = 32;
+/// The most open share-post targets; a new one evicts the oldest.
+pub const MAX_OPEN_TARGETS: usize = 32;
 
-/// The record a share-set member signs to post `envelope` to `target` for
-/// the manifest with hash `manifest_hash`. An ML-DSA-87 member signs it for
-/// `qos/share-approval/v1`; a legacy P-256 member signs it as is.
+/// The record a share-set member signs to post `envelope` to `target`.
 #[must_use]
 pub fn share_post_auth_record(
 	manifest_hash: &[u8; 32],
@@ -60,11 +56,6 @@ fn encoded_share_post_auth_record(
 	)
 }
 
-/// The one-time share-post targets of a boot whose manifest sets
-/// `share_post_transport` to `hpkeMlKem1024EphMlDsa87`.
-/// Each share-set member has at most one open target, and at most
-/// [`MAX_OPEN_TARGETS`] are open at once. A target opens one envelope and
-/// expires [`TARGET_LIFETIME_MS`] after it is issued.
 pub(crate) struct ShareTargets {
 	quorum_key: AnyKeyId<QuorumKeyId>,
 	threshold: usize,
@@ -75,22 +66,44 @@ pub(crate) struct ShareTargets {
 
 enum Slot {
 	Unissued,
-	Open(Box<OpenTarget>),
+	Open(Box<OneTimeTarget>, u64),
 	Posted,
 }
 
-struct OpenTarget {
-	key: OneTimeDecryptionKey,
-	encoded: String,
+pub(crate) struct OneTimeTarget {
+	pub(super) key: OneTimeDecryptionKey,
+	pub(super) encoded: String,
 	expires_at_ms: u64,
-	serial: u64,
+}
+
+impl OneTimeTarget {
+	pub(super) fn new(
+		auth: &EphemeralKeys,
+		domain: EncryptionDomain,
+		manifest_hash: &[u8; 32],
+		now_ms: u64,
+	) -> Result<Self, ProtocolError> {
+		let (key, signed) = auth
+			.new_target(domain, manifest_hash)
+			.map_err(|_| ProtocolError::KeySetCrypto)?;
+		Ok(Self {
+			key,
+			encoded: base64url::encode(&signed.to_cbor()),
+			expires_at_ms: now_ms.saturating_add(TARGET_LIFETIME_MS),
+		})
+	}
+
+	pub(in crate::protocol) fn usable_at(&self, now_ms: u64) -> bool {
+		now_ms < self.expires_at_ms
+	}
 }
 
 impl ShareTargets {
-	/// The targets for the share set of `manifest`, whose hash is
-	/// `manifest_hash`.
-	#[must_use]
-	pub(crate) fn new(manifest: &ManifestV3, manifest_hash: [u8; 32]) -> Self {
+	pub(crate) fn new(
+		manifest: &ManifestV3,
+		threshold: usize,
+		manifest_hash: [u8; 32],
+	) -> Self {
 		let slots = manifest
 			.share_set
 			.members
@@ -99,18 +112,17 @@ impl ShareTargets {
 			.collect();
 		Self {
 			quorum_key: manifest.namespace.quorum_key,
-			threshold: manifest.share_set.threshold as usize,
+			threshold,
 			manifest_hash,
 			slots,
 			issued: 0,
 		}
 	}
 
-	/// Drop every open target whose deadline is at or before `now_ms`.
 	pub(in crate::protocol) fn drop_expired(&mut self, now_ms: u64) {
 		for (_, slot) in &mut self.slots {
-			if let Slot::Open(target) = slot
-				&& now_ms >= target.expires_at_ms
+			if let Slot::Open(target, _) = slot
+				&& !target.usable_at(now_ms)
 			{
 				*slot = Slot::Unissued;
 			}
@@ -127,15 +139,6 @@ impl ShareTargets {
 			.ok_or(ProtocolError::NotShareSetMember)
 	}
 
-	/// The base64url CBOR signed target of `member`: the member's open target,
-	/// or a new one if it has none.
-	/// Issuing evicts the oldest open target past [`MAX_OPEN_TARGETS`].
-	///
-	/// # Errors
-	///
-	/// Returns [`ProtocolError::NotShareSetMember`] if `member` is not in
-	/// the share set and [`ProtocolError::SharePosted`] if the member's
-	/// share already opened.
 	fn issue(
 		&mut self,
 		auth: &EphemeralKeys,
@@ -145,63 +148,47 @@ impl ShareTargets {
 		let (_, slot) = Self::slot(&mut self.slots, member)?;
 		match slot {
 			Slot::Posted => return Err(ProtocolError::SharePosted),
-			Slot::Open(open) => return Ok(open.encoded.clone()),
+			Slot::Open(open, _) => return Ok(open.encoded.clone()),
 			Slot::Unissued => {}
 		}
-		let (key, signed) = auth
-			.new_target(SHARE_POST, &self.manifest_hash)
-			.map_err(|_| ProtocolError::KeySetCrypto)?;
-		let target = base64url::encode(&signed.to_cbor());
-		let serial = self.issued;
+		let target =
+			OneTimeTarget::new(auth, SHARE_POST, &self.manifest_hash, now_ms)?;
+		let encoded = target.encoded.clone();
+		*slot = Slot::Open(Box::new(target), self.issued);
 		self.issued = self.issued.saturating_add(1);
-		*slot = Slot::Open(Box::new(OpenTarget {
-			key,
-			encoded: target.clone(),
-			expires_at_ms: now_ms.saturating_add(TARGET_LIFETIME_MS),
-			serial,
-		}));
 
 		let open = self
 			.slots
 			.iter()
-			.filter(|(_, slot)| matches!(slot, Slot::Open(_)))
+			.filter(|(_, slot)| matches!(slot, Slot::Open(..)))
 			.count();
 		if open > MAX_OPEN_TARGETS
 			&& let Some((_, oldest)) = self
 				.slots
 				.iter_mut()
 				.filter_map(|(_, slot)| match slot {
-					Slot::Open(target) => Some((target.serial, slot)),
+					Slot::Open(_, serial) => Some((*serial, slot)),
 					_ => None,
 				})
 				.min_by_key(|(serial, _)| *serial)
 		{
 			*oldest = Slot::Unissued;
 		}
-		Ok(target)
+		Ok(encoded)
 	}
 
-	/// Open the share `member` posted to their target, once `signature` by
-	/// `member_key` over [`share_post_auth_record`] verifies, and return it
-	/// with the member's approval of it. Any post uses up the target, and a
-	/// member whose share opened gets no new target.
-	///
-	/// # Errors
-	///
-	/// Returns [`ProtocolError::NotShareSetMember`] if `member` is not in
-	/// the share set, [`ProtocolError::NoShareTarget`] if the member holds no
-	/// unused target, [`ProtocolError::ShareHolderUnauthenticated`] if the
-	/// signature does not verify, and [`ProtocolError::DecryptionFailed`] if
-	/// the envelope is not for the target, the share-post context, the
-	/// manifest hash and the auth key id.
 	fn open(
 		&mut self,
 		member: &AnyKeyId<OperatorKeyId>,
 		post: &SharePost<'_>,
 	) -> Result<(Share, ShareApprovalV3), ProtocolError> {
+		fn unauthenticated<E>(_: E) -> ProtocolError {
+			ProtocolError::ShareHolderUnauthenticated
+		}
 		let (holder, slot) = Self::slot(&mut self.slots, member)?;
+		// Any post uses up the target, even one that fails verification.
 		let open = match std::mem::replace(slot, Slot::Unissued) {
-			Slot::Open(open) => open,
+			Slot::Open(open, _) => open,
 			unopened => {
 				*slot = unopened;
 				return Err(ProtocolError::NoShareTarget);
@@ -212,7 +199,38 @@ impl ShareTargets {
 			&open.encoded,
 			post.envelope,
 		);
-		verify_share_holder(member, post, record.as_bytes())?;
+		match member {
+			AnyKeyId::P256(id) => {
+				let key = P256Public::from_bytes(
+					&qos_hex::decode(post.member_key)
+						.map_err(unauthenticated)?,
+				)
+				.map_err(unauthenticated)?;
+				if P256KeyId::from_public_key(&key) != *id {
+					return Err(ProtocolError::ShareHolderUnauthenticated);
+				}
+				let signature =
+					qos_hex::decode(post.signature).map_err(unauthenticated)?;
+				key.verify(record.as_bytes(), &signature)
+					.map_err(unauthenticated)
+			}
+			AnyKeyId::MlDsa87(id) => {
+				let key = base64url::decode(post.member_key)
+					.map_err(unauthenticated)
+					.and_then(|key| {
+						VerifyingKey::from_pinned(id, &key)
+							.map_err(unauthenticated)
+					})?;
+				let signature = base64url::decode(post.signature)
+					.map_err(unauthenticated)
+					.and_then(|signature| {
+						Signature::from_cbor(&signature)
+							.map_err(unauthenticated)
+					})?;
+				key.verify(SHARE_APPROVAL, record.as_bytes(), &signature)
+					.map_err(unauthenticated)
+			}
+		}?;
 		let envelope = base64url::decode(post.envelope)
 			.ok()
 			.and_then(|envelope| Envelope::from_cbor(&envelope).ok())
@@ -238,46 +256,6 @@ pub(in crate::protocol) struct SharePost<'a> {
 	pub signature: &'a str,
 }
 
-/// Check that `post.member_key` is the key of `member` and that
-/// `post.signature` is its signature over `record`.
-fn verify_share_holder(
-	member: &AnyKeyId<OperatorKeyId>,
-	post: &SharePost<'_>,
-	record: &[u8],
-) -> Result<(), ProtocolError> {
-	fn unauthenticated<E>(_: E) -> ProtocolError {
-		ProtocolError::ShareHolderUnauthenticated
-	}
-	match member {
-		AnyKeyId::P256(id) => {
-			let key = P256Public::from_bytes(
-				&qos_hex::decode(post.member_key).map_err(unauthenticated)?,
-			)
-			.map_err(unauthenticated)?;
-			if P256KeyId::from_public_key(&key) != *id {
-				return Err(ProtocolError::ShareHolderUnauthenticated);
-			}
-			let signature =
-				qos_hex::decode(post.signature).map_err(unauthenticated)?;
-			key.verify(record, &signature).map_err(unauthenticated)
-		}
-		AnyKeyId::MlDsa87(id) => {
-			let key = base64url::decode(post.member_key)
-				.map_err(unauthenticated)
-				.and_then(|key| {
-					VerifyingKey::from_pinned(id, &key).map_err(unauthenticated)
-				})?;
-			let signature = base64url::decode(post.signature)
-				.map_err(unauthenticated)
-				.and_then(|signature| {
-					Signature::from_cbor(&signature).map_err(unauthenticated)
-				})?;
-			key.verify(SHARE_APPROVAL, record, &signature)
-				.map_err(unauthenticated)
-		}
-	}
-}
-
 type Secret = Zeroizing<Vec<u8>>;
 type Share = Zeroizing<Vec<u8>>;
 type Shares = Vec<Share>;
@@ -285,7 +263,7 @@ type Shares = Vec<Share>;
 /// Shamir Secret builder.
 pub(crate) struct SecretBuilder {
 	shares: Shares,
-	members: Vec<AnyKeyId<OperatorKeyId>>,
+	members: Vec<P256KeyId>,
 }
 
 impl SecretBuilder {
@@ -394,12 +372,6 @@ pub(in crate::protocol) fn provision(
 	})
 }
 
-/// Provision a v3 manifest whose `share_post_transport` is
-/// `hpkeP256EphP256`: the approval's P-256 key must be a share-set
-/// member's key id, and the rebuilt seed must derive `namespace.quorum_key`.
-/// The approval of each share taken is recorded in the envelope.
-/// A member's share counts once; a retry after it is in returns `false`
-/// without decrypting.
 fn provision_v3(
 	encrypted_share: &[u8],
 	approval: Approval,
@@ -410,12 +382,15 @@ fn provision_v3(
 		return Err(ProtocolError::ShareTransportNotP256);
 	}
 	let public = approval.verify(&manifest.manifest_hash())?;
-	let key_id = AnyKeyId::P256(P256KeyId::from_public_key(&public));
-	let member = ShareSetMemberV3 { alias: approval.member.alias, key_id };
+	let id = P256KeyId::from_public_key(&public);
+	let member = ShareSetMemberV3 {
+		alias: approval.member.alias,
+		key_id: AnyKeyId::P256(id),
+	};
 	if !manifest.share_set.members.contains(&member) {
 		return Err(ProtocolError::NotShareSetMember);
 	}
-	if state.provisioner.members.contains(&key_id) {
+	if state.provisioner.members.contains(&id) {
 		return Ok(false);
 	}
 
@@ -431,35 +406,28 @@ fn provision_v3(
 			signature: approval.signature,
 		},
 	)?;
-	state.provisioner.members.push(key_id);
+	state.provisioner.members.push(id);
 	let quorum_key = manifest.namespace.quorum_key;
-	add_share(state, share, manifest.share_set.threshold as usize, |pair| {
+	let threshold = usize::try_from(manifest.share_set.threshold)
+		.map_err(|_| ProtocolError::InvalidShareSetThreshold)?;
+	add_share(state, share, threshold, |pair| {
 		derives_quorum_key(pair, quorum_key)
 	})
 }
 
-/// Return `member`'s one-time share-post target, issued at the time of the
-/// setup attestation document returned beside it, with the auth key as
-/// base64url of a CBOR COSE key record.
 pub(in crate::protocol) fn share_target(
 	member: &str,
 	state: &mut ProtocolState,
 ) -> Result<(NsmResponse, String, String), ProtocolError> {
 	let member =
 		member.parse().map_err(|_| ProtocolError::NotShareSetMember)?;
-	if state.share_targets.is_none() {
-		return Err(ProtocolError::NoShareTargets);
-	}
-	let (nsm_response, ..) = attestation::current_attestation_doc(state)?;
+	let (nsm_response, ephemeral_auth_key, _) =
+		attestation::current_attestation_doc(state)?;
 	let now_ms = match &nsm_response {
 		NsmResponse::Attestation { document } => {
 			unsafe_attestation_doc_from_der(document)?.timestamp
 		}
-		response => {
-			return Err(ProtocolError::QosAttestError(format!(
-				"unexpected NSM response: {response:?}"
-			)));
-		}
+		response => return Err(attestation::unexpected_nsm_response(response)),
 	};
 	let targets =
 		state.share_targets.as_mut().ok_or(ProtocolError::NoShareTargets)?;
@@ -469,13 +437,11 @@ pub(in crate::protocol) fn share_target(
 		.and_then(|keys| keys.auth())
 		.ok_or(ProtocolError::MissingEphemeralKey)?;
 	let target = targets.issue(auth, &member, now_ms)?;
-	Ok((nsm_response, encode_auth_key(auth.auth_key()), target))
+	let ephemeral_auth_key =
+		ephemeral_auth_key.ok_or(ProtocolError::MissingEphemeralKey)?;
+	Ok((nsm_response, ephemeral_auth_key, target))
 }
 
-/// Open the share `member` posted to their target and record its approval in
-/// the envelope. Once the threshold of shares is in, rebuild the quorum seed
-/// and check that its quorum key id is `namespace.quorum_key` before writing
-/// the quorum key.
 pub(in crate::protocol) fn post_share(
 	member: &str,
 	post: &SharePost<'_>,
@@ -505,9 +471,6 @@ fn record_share_approval(
 	})
 }
 
-/// Add an opened share. Once `threshold` shares are in, rebuild the quorum
-/// seed, check with `is_quorum_key` that it derives the quorum key and write
-/// the quorum key.
 fn add_share(
 	state: &mut ProtocolState,
 	share: Zeroizing<Vec<u8>>,
@@ -519,7 +482,14 @@ fn add_share(
 		return Ok(false);
 	}
 
-	let pair = rebuild_quorum_key(state)?;
+	let master_seed = state.provisioner.build()?;
+	state.provisioner.clear();
+	let master_seed =
+		qos_p256::SecretBytes::<{ qos_p256::MASTER_SEED_LEN }>::try_from(
+			&master_seed[..],
+		)
+		.map_err(|_| ProtocolError::IncorrectSecretLen)?;
+	let pair = P256Pair::from_master_seed(&master_seed)?;
 	if !is_quorum_key(&pair)? {
 		return Err(ProtocolError::ReconstructionErrorIncorrectPubKey);
 	}
@@ -528,8 +498,6 @@ fn add_share(
 	Ok(true)
 }
 
-/// Whether the seed of `pair` derives `quorum_key`, compared as a key id
-/// of the same type.
 pub(super) fn derives_quorum_key(
 	pair: &P256Pair,
 	quorum_key: AnyKeyId<QuorumKeyId>,
@@ -547,22 +515,6 @@ pub(super) fn derives_quorum_key(
 			key.id() == id
 		}
 	})
-}
-
-/// Rebuild the quorum seed from the shares collected so far, which are
-/// cleared, and derive its legacy P-256 key pair.
-fn rebuild_quorum_key(
-	state: &mut ProtocolState,
-) -> Result<P256Pair, ProtocolError> {
-	let master_seed = state.provisioner.build()?;
-	state.provisioner.clear();
-
-	let master_seed =
-		qos_p256::SecretBytes::<{ qos_p256::MASTER_SEED_LEN }>::try_from(
-			&master_seed[..],
-		)
-		.map_err(|_| ProtocolError::IncorrectSecretLen)?;
-	Ok(P256Pair::from_master_seed(&master_seed)?)
 }
 
 pub(super) fn put_quorum_key(
@@ -600,7 +552,8 @@ mod test {
 				boot::{
 					Approval, Manifest, ManifestEnvelope, ManifestSet,
 					Namespace, NitroConfig, PatchSet, PivotConfig,
-					QuorumMember, RestartPolicy, ShareSet,
+					QuorumMember, RestartPolicy, SetupKeys, ShareSet,
+					VersionedManifestEnvelope,
 				},
 				provision::provision,
 			},
@@ -627,10 +580,8 @@ mod test {
 			manifest_file.display().to_string(),
 			"pivot".to_string(),
 		);
-		// 1) Generate independent setup and live keys
 		let eph_pair = P256Pair::generate().unwrap();
 		let live_eph_pair = P256Pair::generate().unwrap();
-
 		// 2) Create and write manifest with threshold and quorum key
 		let quorum_pair = P256Pair::generate().unwrap();
 		let threshold = 3usize;
@@ -704,8 +655,7 @@ mod test {
 		// 3) Create state with eph key and manifest
 		let mut state =
 			ProtocolState::new(Box::new(MockNsm::new()), handles, None);
-		state.setup_keys =
-			Some(super::super::boot::SetupKeys::P256(eph_pair.clone()));
+		state.setup_keys = Some(SetupKeys::P256(eph_pair.clone()));
 		state.set_pending_live_ephemeral_key(live_eph_pair.clone());
 		state.transition(ProtocolPhase::WaitingForQuorumShards).unwrap();
 
@@ -769,22 +719,17 @@ mod test {
 		// Make sure the EK is persisted
 		assert!(Path::new(&*eph_file).exists());
 
-		// Only the precommitted live key reaches disk.
 		let new_eph_key = std::fs::read(&*eph_file).unwrap();
 		assert!(state.setup_keys.is_none());
 		assert_eq!(new_eph_key, live_eph_pair.to_master_seed_hex().as_slice());
 
 		// The share set approvals were recorded in the manifest envelope
-		assert_eq!(
-			state
-				.handles
-				.get_manifest_envelope()
-				.unwrap()
-				.share_set_approvals()
-				.unwrap()
-				.len(),
-			threshold
-		);
+		let VersionedManifestEnvelope::V1(envelope) =
+			state.handles.get_manifest_envelope().unwrap()
+		else {
+			panic!("expected a v1 manifest envelope")
+		};
+		assert_eq!(envelope.share_set_approvals.len(), threshold);
 	}
 
 	#[test]

@@ -74,6 +74,7 @@ mod tests {
 			pcr1: pcr(1),
 			pcr2: pcr(2),
 			pcr3: pcr(3),
+			live_auth: false,
 		}
 	}
 

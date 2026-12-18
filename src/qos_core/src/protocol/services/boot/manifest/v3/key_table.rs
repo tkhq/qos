@@ -7,26 +7,17 @@ use qos_key_set::{
 use super::KeyTableEntry;
 use crate::protocol::ProtocolError;
 
-/// The keys of a manifest envelope's key table, each checked against the id
-/// it is listed under. An entry is trusted only because the manifest holds
-/// its id.
 pub(crate) struct KeyTable<'a> {
 	keys: Vec<(KeyId, &'a [u8])>,
 }
 
 impl<'a> KeyTable<'a> {
-	/// Require a sorted table with exactly one matching key per manifest ID.
-	/// Only the quorum key can use a legacy P-256 entry.
-	///
-	/// # Errors
-	///
-	/// Returns [`ProtocolError::InvalidKeyTable`] if any check fails.
 	pub(crate) fn new(
 		entries: &'a [KeyTableEntry],
-		ids: &[KeyId],
+		ids: impl IntoIterator<Item = KeyId>,
 		quorum_key_id: &QuorumKeyId,
 	) -> Result<Self, ProtocolError> {
-		let mut missing: HashSet<&KeyId> = ids.iter().collect();
+		let mut missing: HashSet<KeyId> = ids.into_iter().collect();
 		let mut keys = Vec::with_capacity(entries.len());
 		let mut previous: Option<String> = None;
 		for entry in entries {
@@ -61,8 +52,6 @@ impl<'a> KeyTable<'a> {
 		Ok(Self { keys })
 	}
 
-	/// The key that `id` names: an ML-DSA-87 key record, or the 130-byte
-	/// legacy P-256 quorum key.
 	pub(crate) fn key(&self, id: &KeyId) -> Option<&'a [u8]> {
 		self.keys.iter().find(|(key, _)| key == id).map(|(_, key)| *key)
 	}
@@ -71,7 +60,7 @@ impl<'a> KeyTable<'a> {
 #[cfg(test)]
 mod tests {
 	use qos_key_set::{
-		EphemeralKeys, Error, OperatorKeys, QuorumKeyId, VerifyingKey,
+		EphemeralKeys, OperatorKeys, QuorumKeyId, VerifyingKey,
 		seed::{EphemeralSeed, OperatorSeed, QuorumSeed},
 	};
 	use serde_json::{Value, json};
@@ -85,17 +74,6 @@ mod tests {
 		QuorumSeed::from_file_contents(SEED_HEX)
 			.and_then(QuorumSeed::verifying_key)
 			.unwrap()
-	}
-
-	fn cose_entry(record: Vec<u8>, id: KeyId) -> KeyTableEntry {
-		KeyTableEntry::CoseKey { id, key: record }
-	}
-
-	fn vectors() -> Value {
-		serde_json::from_str(include_str!(
-			"../../../../../../../qos_key_set/vectors.json"
-		))
-		.unwrap()
 	}
 
 	fn text(value: &Value) -> &str {
@@ -120,17 +98,14 @@ mod tests {
 		let quorum_id = quorum.id();
 		let auth_id = auth.auth_key().id();
 		let mut entries = [
-			cose_entry(quorum.to_cbor(), *quorum_id.key_id()),
-			cose_entry(auth.auth_key().to_cbor(), *auth_id.key_id()),
+			KeyTableEntry::from(&quorum),
+			KeyTableEntry::from(auth.auth_key()),
 		];
-		entries.sort_by_key(|entry| match entry {
-			KeyTableEntry::CoseKey { id, .. }
-			| KeyTableEntry::P256LegacyKey { id, .. } => {
-				qos_hex::base64url::encode(id.digest())
-			}
+		entries.sort_by_key(|entry| {
+			qos_hex::base64url::encode(entry.id().digest())
 		});
 		let ids = [*quorum_id.key_id(), *auth_id.key_id()];
-		let table = KeyTable::new(&entries, &ids, &quorum_id).unwrap();
+		let table = KeyTable::new(&entries, ids, &quorum_id).unwrap();
 		let key = table.key(quorum_id.key_id()).unwrap();
 		assert_eq!(VerifyingKey::from_pinned(&quorum_id, key).unwrap(), quorum);
 		assert_eq!(
@@ -142,10 +117,6 @@ mod tests {
 			auth.auth_key()
 		);
 		assert_eq!(table.key(operator.auth_key().id().key_id()), None);
-		assert_eq!(
-			legacy::quorum_key_p256(&quorum_id, key).err(),
-			Some(Error::WrongSuite)
-		);
 	}
 
 	#[test]
@@ -169,7 +140,8 @@ mod tests {
 			.unwrap();
 			let entries: Vec<KeyTableEntry> =
 				serde_json::from_str(table).map_err(|_| ())?;
-			KeyTable::new(&entries, &ids, &quorum).map_err(|_| ())?;
+			KeyTable::new(&entries, ids.iter().copied(), &quorum)
+				.map_err(|_| ())?;
 			Ok::<_, ()>((entries, ids, quorum))
 		};
 		let entries: Value = serde_json::from_str(text(&v["table"])).unwrap();
@@ -192,15 +164,19 @@ mod tests {
 		}
 		let (table_entries, ids, quorum_id) =
 			load(v, text(&v["table"])).unwrap();
-		let table = KeyTable::new(&table_entries, &ids, &quorum_id).unwrap();
+		let table = KeyTable::new(&table_entries, ids, &quorum_id).unwrap();
 		let p256 = legacy::quorum_key_p256(
 			&quorum_id,
 			table.key(quorum_id.key_id()).unwrap(),
 		)
 		.unwrap();
+		let vectors: Value = serde_json::from_str(include_str!(
+			"../../../../../../../qos_key_set/vectors.json"
+		))
+		.unwrap();
 		assert_eq!(
 			p256.to_bytes(),
-			qos_hex::decode(text(&vectors()["p256_key_id"]["public_key"]))
+			qos_hex::decode(text(&vectors["p256_key_id"]["public_key"]))
 				.unwrap()
 		);
 		let quorum = quorum();

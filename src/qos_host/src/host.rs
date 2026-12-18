@@ -31,7 +31,7 @@ use qos_core::{
 		services::boot::VersionedManifestEnvelope,
 	},
 };
-use qos_nsm::types::NsmResponse;
+use qos_nsm::{nitro::P256_PUBLIC_LEN, types::NsmResponse};
 
 use crate::{
 	ENCLAVE_HEALTH, ENCLAVE_INFO, EnclaveInfo, EnclaveVitalStats, Error,
@@ -283,7 +283,7 @@ async fn get_eph_key_from_attestation_doc(
 	let attestation_doc =
 		qos_nsm::nitro::unsafe_attestation_doc_from_der(&document).ok()?;
 	let public_key = attestation_doc.public_key?;
-	let p256 = public_key.get(..qos_nsm::nitro::P256_PUBLIC_LEN)?;
+	let p256 = public_key.get(..P256_PUBLIC_LEN)?;
 	Some(qos_hex::encode(p256))
 }
 

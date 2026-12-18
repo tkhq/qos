@@ -1,5 +1,5 @@
-//! A standard boot rejects a v3 manifest that could never provision or run
-//! its pivot before it commits to the manifest.
+//! A standard boot rejects a v3 manifest that could never provision or
+//! run its pivot.
 
 use integration::hosted_enclave::{
 	HostedEnclave, PIVOT, approve, operator, p256_quorum_key_id, v3_manifest,
@@ -16,8 +16,7 @@ use qos_nsm::mock::MockNsm;
 
 const QUORUM_SEED: [u8; 32] = [5; 32];
 
-/// A manifest whose share set holds `operator(1..=3)`, so the approval's key
-/// table names exactly the manifest's keys.
+// Share set `operator(1..=3)`, so the key table names exactly its keys.
 fn manifest(share_post_transport: Transport) -> ManifestV3 {
 	v3_manifest(
 		p256_quorum_key_id(QUORUM_SEED),
@@ -28,10 +27,6 @@ fn manifest(share_post_transport: Transport) -> ManifestV3 {
 		share_post_transport,
 		Transport::MlKem1024P384 {},
 	)
-}
-
-fn p256_member(byte: u8) -> AnyKeyId<qos_key_set::OperatorKeyId> {
-	p256_quorum_key_id([byte; 32]).to_string().parse().unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -52,7 +47,8 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 
 	// A P-256 share post takes shares only from P-256 members.
 	let mut too_few_p256_members = manifest(Transport::P256 {});
-	too_few_p256_members.share_set.members[0].key_id = p256_member(7);
+	too_few_p256_members.share_set.members[0].key_id =
+		p256_quorum_key_id([7; 32]).to_string().parse().unwrap();
 
 	// A repeated key id gets one share-post slot.
 	let mut too_few_distinct_slots = manifest(Transport::MlKem1024P384 {});
@@ -62,12 +58,10 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 
 	let mut pivot_env = manifest(Transport::MlKem1024P384 {});
 	let mut pivot = pivot_env.workloads.pivot().clone();
-	pivot.env = Some(EnvVars {
-		vars: vec![EnvVar {
-			name: "FOO".to_string(),
-			value: EnvValue::Plain { value: "bar".to_string() },
-		}],
-	});
+	pivot.env = EnvVars::new(vec![EnvVar {
+		name: "FOO".to_string(),
+		value: EnvValue::Plain { value: "bar".to_string() },
+	}]);
 
 	pivot_env.workloads =
 		WorkloadsV3::single_pivot(WorkloadName::pivot(), pivot);
@@ -81,6 +75,17 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 		port: u16::MAX - 1,
 		host: "0.0.0.0".to_string(),
 	}];
+
+	let approved_manifest = manifest(Transport::MlKem1024P384 {});
+	let member = approved_manifest.share_set.members[0].clone();
+	let mut share_set_approvals = approve(approved_manifest, QUORUM_SEED);
+	share_set_approvals.share_set_approvals =
+		vec![ShareApprovalV3::SharePost {
+			member,
+			record: "{}".to_string(),
+			member_key: String::new(),
+			signature: String::new(),
+		}];
 
 	let cases = [
 		(zero_manifest_threshold, ProtocolError::InvalidManifestSetThreshold),
@@ -98,16 +103,19 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 		(pivot_env, ProtocolError::PivotEnvNotSupported),
 		(client_bridge, ProtocolError::EgressNotSupported),
 		(server_bridge, ProtocolError::BridgePortOutOfRange),
-	];
+	]
+	.map(|(manifest, error)| (approve(manifest, QUORUM_SEED), error))
+	.into_iter()
+	.chain([(share_set_approvals, ProtocolError::BadShareSetApprovals)]);
 
-	for (i, (manifest, error)) in cases.into_iter().enumerate() {
+	for (i, (envelope, error)) in cases.enumerate() {
 		let enclave = HostedEnclave::start_in_fresh_dir(
 			format!("/tmp/boot_v3_rejects_{i}"),
 			MockNsm::new(),
 		)
 		.await;
 		let response = enclave.send(&ProtocolMsg::BootStandardRequest {
-			manifest_envelope: Box::new(approve(manifest, QUORUM_SEED).into()),
+			manifest_envelope: Box::new(envelope.into()),
 			pivot: PIVOT.to_vec(),
 		});
 		assert_eq!(
@@ -116,31 +124,4 @@ async fn boot_standard_rejects_v3_manifests_it_could_not_provision_or_run() {
 			"case {i}"
 		);
 	}
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn boot_standard_rejects_a_v3_envelope_with_share_set_approvals() {
-	let manifest = manifest(Transport::MlKem1024P384 {});
-	let mut envelope = approve(manifest.clone(), QUORUM_SEED);
-	envelope.share_set_approvals = vec![ShareApprovalV3::SharePost {
-		member: manifest.share_set.members[0].clone(),
-		record: "{}".to_string(),
-		member_key: String::new(),
-		signature: String::new(),
-	}];
-	let enclave = HostedEnclave::start_in_fresh_dir(
-		"/tmp/boot_v3_rejects_share_set_approvals".to_string(),
-		MockNsm::new(),
-	)
-	.await;
-
-	let response = enclave.send(&ProtocolMsg::BootStandardRequest {
-		manifest_envelope: Box::new(envelope.into()),
-		pivot: PIVOT.to_vec(),
-	});
-
-	assert_eq!(
-		response,
-		ProtocolMsg::ProtocolErrorResponse(ProtocolError::BadShareSetApprovals)
-	);
 }

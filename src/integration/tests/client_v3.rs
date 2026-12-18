@@ -1,8 +1,4 @@
-//! The operator side of a v3 namespace through the `qos_client` binary:
-//! ML-DSA-87 operators generate and approve the manifest, and P-256 share
-//! holders post their shares to one-time ML-KEM-1024+P-384 targets,
-//! with every attestation document verified against the mock NSM root except
-//! where `proxy-re-encrypt-share` reads one, which only skips the check.
+//! The operator side of a v3 namespace through the `qos_client` binary.
 
 use std::{
 	fs::Permissions,
@@ -16,11 +12,15 @@ use integration::{
 	LOCAL_HOST, PCR3_PRE_IMAGE_PATH, QOS_CLIENT_PATH, QOS_DIST_DIR,
 	hosted_enclave::{HostedEnclave, PIVOT, fresh_dir},
 };
-use qos_core::protocol::{
-	ProtocolPhase,
-	msg::ProtocolMsg,
-	services::boot::{
-		Approval, ManifestV3, QuorumMember, VersionedManifestEnvelope,
+use qos_core::{
+	handles::ephemeral_auth_seed_path,
+	protocol::{
+		ProtocolPhase,
+		msg::ProtocolMsg,
+		services::boot::{
+			Approval, ManifestV3, QuorumMember, ShareApprovalV3,
+			VersionedManifestEnvelope,
+		},
 	},
 };
 use qos_key_set::{
@@ -49,6 +49,52 @@ fn client_ok(args: &[&str]) -> String {
 
 fn path(path: &Path) -> &str {
 	path.to_str().unwrap()
+}
+
+fn local_inputs<'a>(
+	pivot_hash: &'a Path,
+	quorum_key: &'a Path,
+	manifest_set: &'a Path,
+	share_set: &'a Path,
+	manifest: &'a Path,
+) -> [&'a str; 14] {
+	[
+		"--qos-release-dir",
+		QOS_DIST_DIR,
+		"--pcr3-preimage-path",
+		PCR3_PRE_IMAGE_PATH,
+		"--pivot-hash-path",
+		path(pivot_hash),
+		"--quorum-key-path",
+		path(quorum_key),
+		"--manifest-set-dir",
+		path(manifest_set),
+		"--share-set-dir",
+		path(share_set),
+		"--manifest-path",
+		path(manifest),
+	]
+}
+
+fn generate_manifest<'a>(
+	version: &'a str,
+	nonce: &'a str,
+	restart_policy: &'a str,
+	inputs: [&'a str; 14],
+) -> Vec<&'a str> {
+	let mut args = vec![
+		"generate-manifest",
+		"--use-manifest-version",
+		version,
+		"--nonce",
+		nonce,
+		"--namespace",
+		"pq",
+		"--restart-policy",
+		restart_policy,
+	];
+	args.extend(inputs);
+	args
 }
 
 fn client_with_stdin(args: &[&str], stdin: &str) -> Output {
@@ -104,36 +150,21 @@ fn v3_client_commands_exit_with_an_error_on_bad_input() {
 	let pivot_hash = tmp.join("pivot-hash.txt");
 	std::fs::write(&pivot_hash, qos_hex::encode(&qos_crypto::sha_256(PIVOT)))
 		.unwrap();
+	let inputs = local_inputs(
+		&pivot_hash,
+		&quorum_key,
+		&manifest_set,
+		&manifest_set,
+		tmp,
+	);
 	let generate = |transport: &str, key_table: &[&str]| {
-		let mut args = vec![
-			"generate-manifest",
-			"--use-manifest-version",
-			"3",
-			"--nonce",
-			"1",
-			"--namespace",
-			"pq",
-			"--restart-policy",
-			"never",
+		let mut args = generate_manifest("3", "1", "never", inputs);
+		args.extend([
 			"--share-post-transport",
 			transport,
 			"--key-forward-transport",
 			ML_KEM,
-			"--qos-release-dir",
-			QOS_DIST_DIR,
-			"--pcr3-preimage-path",
-			PCR3_PRE_IMAGE_PATH,
-			"--pivot-hash-path",
-			path(&pivot_hash),
-			"--quorum-key-path",
-			path(&quorum_key),
-			"--manifest-set-dir",
-			path(&manifest_set),
-			"--share-set-dir",
-			path(&manifest_set),
-			"--manifest-path",
-			path(tmp),
-		];
+		]);
 		args.extend(key_table);
 		client(&args)
 	};
@@ -245,42 +276,25 @@ async fn operators_boot_and_post_shares(
 
 	let manifest = tmp.join("manifest");
 	let key_table = tmp.join("key_table");
-	let local_inputs = [
-		"--qos-release-dir",
-		QOS_DIST_DIR,
-		"--pcr3-preimage-path",
-		PCR3_PRE_IMAGE_PATH,
-		"--pivot-hash-path",
-		path(&pivot_hash),
-		"--quorum-key-path",
-		path(&quorum_key),
-		"--manifest-set-dir",
-		path(&manifest_set),
-		"--share-set-dir",
-		path(&share_set),
-		"--manifest-path",
-		path(&manifest),
-	];
-	// The approvals of an earlier nonce stay in the directory and are
-	// ignored when the envelope of the last nonce is generated.
+	let local_inputs = local_inputs(
+		&pivot_hash,
+		&quorum_key,
+		&manifest_set,
+		&share_set,
+		&manifest,
+	);
+	// Approvals of an earlier nonce are ignored.
 	for nonce in ["0", "1"] {
-		let mut generate = vec![
-			"generate-manifest",
-			"--use-manifest-version",
-			"3",
-			"--nonce",
-			nonce,
-			"--namespace",
-			"pq",
-			"--restart-policy",
-			"always",
+		let mut generate =
+			generate_manifest("3", nonce, "always", local_inputs);
+		generate.extend([
 			"--share-post-transport",
 			share_post_transport,
 			"--key-forward-transport",
 			key_forward_transport,
 			"--key-table-path",
 			path(&key_table),
-		];
+		]);
 		if nonce == "0" {
 			generate.extend([
 				"--debug-mode",
@@ -289,7 +303,6 @@ async fn operators_boot_and_post_shares(
 				r#"[{"type":"server","port":3000,"host":"0.0.0.0"}]"#,
 			]);
 		}
-		generate.extend(local_inputs);
 		client_ok(&generate);
 		let json: serde_json::Value =
 			serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
@@ -300,7 +313,7 @@ async fn operators_boot_and_post_shares(
 			assert_eq!(json["bridgeConfig"][0]["port"], "3000");
 		} else {
 			assert_eq!(json["enclave"]["mode"], "attested");
-			assert!(json.get("bridgeConfig").is_none());
+			assert_eq!(json.get("bridgeConfig"), None);
 		}
 
 		for operator in ["op1", "op2"] {
@@ -416,10 +429,7 @@ async fn operators_boot_and_post_shares(
 	boot.extend(mock_trust);
 	client_ok(&boot);
 	assert!(!enclave.ephemeral_file.exists());
-	assert!(
-		!qos_core::handles::ephemeral_auth_seed_path(&enclave.ephemeral_file)
-			.exists()
-	);
+	assert!(!ephemeral_auth_seed_path(&enclave.ephemeral_file).exists());
 
 	if share_post_transport == P256 {
 		post_shares_to_the_p256_ephemeral_key(
@@ -429,61 +439,54 @@ async fn operators_boot_and_post_shares(
 			&host,
 		);
 		assert_eq!(enclave.phase(), ProtocolPhase::QuorumKeyProvisioned);
-		assert_eq!(
-			std::fs::read_to_string(&enclave.quorum_file).unwrap(),
-			qos_hex::encode(&QUORUM_SEED)
+	} else {
+		let post_share = |holder: &str| {
+			let secret = tmp.join(format!("{holder}.secret"));
+			let share = tmp.join(format!("{holder}.share"));
+			let mut post = vec![
+				"post-share-to-target",
+				"--secret-path",
+				path(&secret),
+				"--share-path",
+				path(&share),
+				"--manifest-envelope-path",
+				path(&envelope),
+				"--pcr3-preimage-path",
+				PCR3_PRE_IMAGE_PATH,
+				"--manifest-set-dir",
+				path(&manifest_set),
+				"--alias",
+				holder,
+				"--unsafe-auto-confirm",
+			];
+			post.extend(host);
+			post.extend(mock_trust);
+			client(&post)
+		};
+
+		let first = post_share("holder1");
+		assert!(first.status.success(), "{first:?}");
+		assert!(
+			String::from_utf8_lossy(&first.stdout)
+				.contains("The quorum key has *not* been reconstructed."),
+			"{first:?}"
 		);
-		verify_live_keys(tmp, &host, &enclave.ephemeral_file);
-		share_holders_approvals_are_recorded(&enclave, &share_set);
-		return;
+		let again = post_share("holder1");
+		assert!(!again.status.success(), "{again:?}");
+		assert!(
+			String::from_utf8_lossy(&again.stderr).contains("SharePosted"),
+			"{again:?}"
+		);
+		assert!(!enclave.quorum_file.exists());
+
+		let second = post_share("holder2");
+		assert!(second.status.success(), "{second:?}");
+		assert!(
+			String::from_utf8_lossy(&second.stdout)
+				.contains("The quorum key has been reconstructed."),
+			"{second:?}"
+		);
 	}
-
-	let post_share = |holder: &str| {
-		let secret = tmp.join(format!("{holder}.secret"));
-		let share = tmp.join(format!("{holder}.share"));
-		let mut post = vec![
-			"post-share-to-target",
-			"--secret-path",
-			path(&secret),
-			"--share-path",
-			path(&share),
-			"--manifest-envelope-path",
-			path(&envelope),
-			"--pcr3-preimage-path",
-			PCR3_PRE_IMAGE_PATH,
-			"--manifest-set-dir",
-			path(&manifest_set),
-			"--alias",
-			holder,
-			"--unsafe-auto-confirm",
-		];
-		post.extend(host);
-		post.extend(mock_trust);
-		client(&post)
-	};
-
-	let first = post_share("holder1");
-	assert!(first.status.success(), "{first:?}");
-	assert!(
-		String::from_utf8_lossy(&first.stdout)
-			.contains("The quorum key has *not* been reconstructed."),
-		"{first:?}"
-	);
-	let again = post_share("holder1");
-	assert!(!again.status.success(), "{again:?}");
-	assert!(
-		String::from_utf8_lossy(&again.stderr).contains("SharePosted"),
-		"{again:?}"
-	);
-	assert!(!enclave.quorum_file.exists());
-
-	let second = post_share("holder2");
-	assert!(second.status.success(), "{second:?}");
-	assert!(
-		String::from_utf8_lossy(&second.stdout)
-			.contains("The quorum key has been reconstructed."),
-		"{second:?}"
-	);
 	assert_eq!(
 		std::fs::read_to_string(&enclave.quorum_file).unwrap(),
 		qos_hex::encode(&QUORUM_SEED)
@@ -492,10 +495,6 @@ async fn operators_boot_and_post_shares(
 	share_holders_approvals_are_recorded(&enclave, &share_set);
 }
 
-/// The enclave's manifest envelope holds one share-set approval per holder
-/// whose share it took, each verifying under the holder's P-256 key: a
-/// `p256Approval` signs the manifest hash, and a `sharePost` signs its
-/// record, which names the manifest hash.
 fn share_holders_approvals_are_recorded(
 	enclave: &HostedEnclave,
 	share_set: &Path,
@@ -510,34 +509,42 @@ fn share_holders_approvals_are_recorded(
 		panic!("the enclave holds no v3 manifest envelope");
 	};
 	let manifest_hash = envelope.manifest.manifest_hash();
-	let json = serde_json::to_value(&envelope).unwrap();
-	let approvals = json["shareSetApprovals"].as_array().unwrap();
-	assert_eq!(approvals.len(), 2, "{json}");
+	let approvals = &envelope.share_set_approvals;
+	assert_eq!(approvals.len(), 2, "{approvals:?}");
 	for (approval, holder) in approvals.iter().zip(["holder1", "holder2"]) {
-		assert_eq!(approval["member"]["alias"], holder);
 		let key =
 			P256Public::from_hex_file(share_set.join(format!("{holder}.pub")))
 				.unwrap();
-		let hex = |field: &str| {
-			qos_hex::decode(approval[field].as_str().unwrap()).unwrap()
-		};
-		match approval["type"].as_str().unwrap() {
-			"p256Approval" => {
-				assert_eq!(hex("publicKey"), key.to_bytes());
-				key.verify(&manifest_hash, &hex("signature")).unwrap();
+		match approval {
+			ShareApprovalV3::P256 { member, public_key, signature } => {
+				assert_eq!(member.alias, holder);
+				assert_eq!(*public_key, key.to_bytes());
+				key.verify(&manifest_hash, signature).unwrap();
 			}
-			"sharePost" => {
-				assert_eq!(hex("memberKey"), key.to_bytes());
-				let record = approval["record"].as_str().unwrap();
+			ShareApprovalV3::SharePost {
+				member,
+				record,
+				member_key,
+				signature,
+			} => {
+				assert_eq!(member.alias, holder);
+				assert_eq!(
+					qos_hex::decode(member_key).unwrap(),
+					key.to_bytes()
+				);
 				let fields: serde_json::Value =
 					serde_json::from_str(record).unwrap();
 				assert_eq!(
 					fields["manifest_hash"],
 					qos_hex::base64url::encode(&manifest_hash)
 				);
-				key.verify(record.as_bytes(), &hex("signature")).unwrap();
+				key.verify(
+					record.as_bytes(),
+					&qos_hex::decode(signature).unwrap(),
+				)
+				.unwrap();
 			}
-			other => panic!("unexpected share approval type {other}"),
+			other => panic!("unexpected share approval {other:?}"),
 		}
 	}
 }
@@ -591,8 +598,7 @@ fn post_shares_to_the_p256_ephemeral_key(
 			"--unsafe-auto-confirm",
 		];
 		let mut below_minimum = re_encrypt.to_vec();
-		below_minimum
-			.extend(["--min-share-post-transport", "hpkeMlKem1024EphMlDsa87"]);
+		below_minimum.extend(["--min-share-post-transport", ML_KEM]);
 		let refused = client(&below_minimum);
 		assert!(!refused.status.success(), "{refused:?}");
 		assert!(
@@ -627,11 +633,6 @@ fn post_shares_to_the_p256_ephemeral_key(
 	}
 }
 
-/// A v2 manifest of the same namespace and nonce, approved by the share
-/// holders into the approvals directory that holds the v3 approvals, still
-/// gets its envelope, and a v2 approval never replaces a v3 one, even one
-/// it cannot read. The directory also holds a v3 approval from a client
-/// that wrote key id nodes with the key id text.
 fn v2_envelope_skips_v3_approvals(
 	tmp: &Path,
 	share_set: &Path,
@@ -640,35 +641,9 @@ fn v2_envelope_skips_v3_approvals(
 	let manifest = tmp.join("manifest_v2");
 	let pivot_hash = tmp.join("pivot-hash.txt");
 	let quorum_key = tmp.join("quorum_key.pub");
-	let inputs = [
-		"--qos-release-dir",
-		QOS_DIST_DIR,
-		"--pcr3-preimage-path",
-		PCR3_PRE_IMAGE_PATH,
-		"--pivot-hash-path",
-		path(&pivot_hash),
-		"--quorum-key-path",
-		path(&quorum_key),
-		"--manifest-set-dir",
-		path(share_set),
-		"--share-set-dir",
-		path(share_set),
-		"--manifest-path",
-		path(&manifest),
-	];
-	let mut generate = vec![
-		"generate-manifest",
-		"--use-manifest-version",
-		"2",
-		"--nonce",
-		"1",
-		"--namespace",
-		"pq",
-		"--restart-policy",
-		"never",
-	];
-	generate.extend(&inputs);
-	client_ok(&generate);
+	let inputs =
+		local_inputs(&pivot_hash, &quorum_key, share_set, share_set, &manifest);
+	client_ok(&generate_manifest("2", "1", "never", inputs));
 
 	let v3_approval = approvals.join("op1-pq-1.v3.approval");
 	let v3_bytes = std::fs::read(&v3_approval).unwrap();
@@ -725,8 +700,6 @@ fn v2_envelope_skips_v3_approvals(
 	std::fs::remove_file(approvals.join("op1-pq-0.approval")).unwrap();
 }
 
-/// `approve-manifest` shows the operator every pivot setting and both
-/// transports, and approves nothing once one of them is refused.
 fn operator_reviews_the_manifest(tmp: &Path, local_inputs: &[&str]) {
 	let approvals = tmp.join("interactive-approvals");
 	std::fs::create_dir_all(&approvals).unwrap();
@@ -801,7 +774,7 @@ fn verify_live_keys(tmp: &Path, host: &[&str; 4], ephemeral_file: &Path) {
 			.unwrap();
 	assert_eq!(info["ephemeralKey"], qos_hex::encode(&written));
 	let auth_key_id = public_key.strip_prefix(written.as_slice()).unwrap();
-	let auth_seed = qos_core::handles::ephemeral_auth_seed_path(ephemeral_file);
+	let auth_seed = ephemeral_auth_seed_path(ephemeral_file);
 	let app =
 		EphemeralKeys::from_seed(EphemeralSeed::from_file(auth_seed).unwrap())
 			.unwrap();

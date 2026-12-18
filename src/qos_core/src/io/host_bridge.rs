@@ -49,7 +49,7 @@ impl HostBridge {
 				println!("tcp to vsock bridge listening on {host_addr}");
 				tasks.push(tokio::spawn(tcp_to_vsock(stream, host_addr)));
 				// bump port by 1 for next listener
-				host_addr.set_port(host_addr.port().saturating_add(1));
+				host_addr.set_port(host_addr.port() + 1);
 			}
 
 			await_all(tasks).await;
@@ -70,12 +70,6 @@ impl HostBridge {
 		self.listen().map(ListeningBridge::vsock_to_tcp)
 	}
 
-	/// Bind the VSOCK listeners of a VSOCK to TCP bridge without serving
-	/// them, so a caller can bind several bridges before starting any.
-	///
-	/// # Errors
-	///
-	/// Returns [`IOError`] if a listener cannot bind.
 	pub(crate) fn listen(self) -> Result<ListeningBridge, IOError> {
 		Ok(ListeningBridge {
 			listeners: self.stream_pool.listen()?,
@@ -84,15 +78,12 @@ impl HostBridge {
 	}
 }
 
-/// A VSOCK to TCP bridge whose listeners are bound. Dropping it releases them.
 pub(crate) struct ListeningBridge {
 	listeners: Vec<Listener>,
 	host_addr: SocketAddr,
 }
 
 impl ListeningBridge {
-	/// Spawn tasks that bridge each bound listener to its TCP port, and
-	/// return without waiting for them.
 	pub(crate) fn vsock_to_tcp(self) {
 		println!("starting vsock to tcp host bridge @ {}", self.host_addr);
 		let listeners = self.listeners;
@@ -107,7 +98,7 @@ impl ListeningBridge {
 				);
 				tasks.push(tokio::spawn(vsock_to_tcp(listener, host_addr)));
 				// bump port by 1 for next listener
-				host_addr.set_port(host_addr.port().saturating_add(1));
+				host_addr.set_port(host_addr.port() + 1);
 			}
 
 			await_all(tasks).await;
@@ -115,10 +106,8 @@ impl ListeningBridge {
 	}
 }
 
-/// Whether a bridge of `pool_len` streams from `port` has its ports below
-/// `u16::MAX`.
 pub(crate) fn bridge_ports_fit(pool_len: usize, port: u16) -> bool {
-	pool_len.saturating_add(usize::from(port)) < usize::from(u16::MAX)
+	pool_len + usize::from(port) < usize::from(u16::MAX)
 }
 
 async fn await_all(tasks: Vec<JoinHandle<Result<(), IOError>>>) {

@@ -117,17 +117,14 @@ pub struct MockNsm {
 	clock: MockClock,
 }
 
-/// A handle on a [`MockNsm`]'s clock that moves it forward, for tests that
-/// check expiry after the mock moved into an enclave.
+/// A handle that advances a [`MockNsm`]'s clock after the mock is moved.
 #[derive(Debug, Default, Clone)]
 pub struct MockClock(Arc<AtomicU64>);
 
 impl MockClock {
 	/// Move the clock forward by `ms` milliseconds.
 	pub fn advance(&self, ms: u64) {
-		let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |t| {
-			Some(t.saturating_add(ms))
-		});
+		self.0.fetch_add(ms, Ordering::SeqCst);
 	}
 
 	fn elapsed_ms(&self) -> u64 {

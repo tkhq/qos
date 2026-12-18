@@ -1,4 +1,4 @@
-//! A mock enclave served behind `qos_host` for tests that speak to it over HTTP.
+//! A mock enclave behind `qos_host` for HTTP tests.
 
 use std::{
 	io::Read,
@@ -14,11 +14,12 @@ use qos_core::{
 		ProtocolPhase,
 		msg::ProtocolMsg,
 		services::boot::{
-			AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, KeyTableEntry,
-			ManifestEnvelopeV3, ManifestSetMemberV3, ManifestSetV3, ManifestV3,
-			ManifestVersionV3, NamespaceV3, NitroConfig, PivotConfigV3,
-			RestartPolicy, ShareSetMemberV3, ShareSetV3, Transport,
-			WorkloadName, WorkloadsV3, encrypt_to_attested_target,
+			AnyKeyId, ApprovalV3, EnclaveMode, EnclaveV3, EphemeralKinds,
+			KeyTableEntry, ManifestEnvelopeV3, ManifestSetMemberV3,
+			ManifestSetV3, ManifestV3, ManifestVersionV3, NamespaceV3,
+			NitroConfig, PivotConfigV3, RestartPolicy, ShareSetMemberV3,
+			ShareSetV3, Transport, WorkloadName, WorkloadsV3,
+			encrypt_to_attested_target,
 		},
 		services::provision::share_post_auth_record,
 	},
@@ -34,23 +35,24 @@ use qos_key_set::{
 	seed::{OperatorSeed, QuorumSeed},
 };
 use qos_nsm::{
-	mock::MockNsm, nitro::unsafe_attestation_doc_from_der, types::NsmResponse,
+	mock::{MockClock, MockNsm},
+	nitro::unsafe_attestation_doc_from_der,
+	types::NsmResponse,
 };
+use qos_p256::P256Pair;
 use qos_test_primitives::PathWrapper;
 use zeroize::Zeroizing;
 
 use crate::{wait_for_tcp_sock, wait_for_usock};
 
-/// A pivot the reaper can spawn on Linux and macOS, and that exits at once.
-/// A pivot that fails to spawn shuts the enclave down, and the manifests
-/// built here restart it always, so a provisioned enclave keeps serving.
+pub use qos_core::protocol::services::provision::{
+	MAX_OPEN_TARGETS, TARGET_LIFETIME_MS,
+};
+
+/// A pivot that exits at once; the manifests here restart it.
 pub const PIVOT: &[u8] = b"#!/bin/sh\n";
 
-/// Remove `path` if it exists and create it as an empty directory that is
-/// removed again on drop.
-///
-/// # Panics
-/// Panics if the directory cannot be created.
+/// An empty directory at `path`, removed on drop.
 #[must_use]
 pub fn fresh_dir(path: String) -> PathWrapper<String> {
 	let dir = PathWrapper::from(path);
@@ -59,10 +61,7 @@ pub fn fresh_dir(path: String) -> PathWrapper<String> {
 	dir
 }
 
-/// The ML-DSA-87 operator keys derived from a seed of 32 `byte`s.
-///
-/// # Panics
-/// Never, the seed is always well formed.
+/// ML-DSA-87 operator keys from a seed of 32 `byte`s.
 #[must_use]
 pub fn operator(byte: u8) -> OperatorKeys {
 	let seed = format!("op-seed-v1:{}", qos_hex::encode(&[byte; 32]));
@@ -70,29 +69,25 @@ pub fn operator(byte: u8) -> OperatorKeys {
 		.unwrap()
 }
 
-/// The ML-DSA-87 quorum verification key derived from `seed`.
-///
-/// # Panics
-/// Never, the seed is always well formed.
-#[must_use]
-pub fn ml_dsa_quorum_key(seed: [u8; 32]) -> VerifyingKey<QuorumKeyId> {
+fn ml_dsa_quorum_key(seed: [u8; 32]) -> VerifyingKey<QuorumKeyId> {
 	QuorumSeed::from_file_contents(&qos_hex::encode(&seed))
 		.and_then(QuorumSeed::verifying_key)
 		.unwrap()
 }
 
-/// The id of the P-256 quorum key derived from `seed`.
-///
-/// # Panics
-/// Never, the seed is always well formed.
+/// The ML-DSA-87 quorum key id from `seed`.
+#[must_use]
+pub fn ml_dsa_quorum_key_id(seed: [u8; 32]) -> AnyKeyId<QuorumKeyId> {
+	AnyKeyId::MlDsa87(ml_dsa_quorum_key(seed).id())
+}
+
+/// The P-256 quorum key id from `seed`.
 #[must_use]
 pub fn p256_quorum_key_id(seed: [u8; 32]) -> AnyKeyId<QuorumKeyId> {
-	let pair =
-		qos_p256::P256Pair::from_master_seed(&Zeroizing::new(seed)).unwrap();
+	let pair = P256Pair::from_master_seed(&Zeroizing::new(seed)).unwrap();
 	AnyKeyId::P256(P256KeyId::from_public_key(&pair.public_key()))
 }
 
-/// The manifest set member backed by `operator(1)`.
 fn approver() -> ManifestSetMemberV3 {
 	ManifestSetMemberV3 {
 		alias: "approver".to_string(),
@@ -100,21 +95,7 @@ fn approver() -> ManifestSetMemberV3 {
 	}
 }
 
-/// A Nitro config with placeholder PCRs and root certificate.
-fn nitro_config() -> NitroConfig {
-	NitroConfig {
-		pcr0: vec![0; 48],
-		pcr1: vec![1; 48],
-		pcr2: vec![2; 48],
-		pcr3: vec![3; 48],
-		aws_root_certificate: vec![4; 8],
-		qos_commit: "commit".to_string(),
-	}
-}
-
-/// A v3 manifest in namespace `pq` running [`PIVOT`], approved by
-/// `approver` alone, whose share set holds `share_set` as `holder0..` with a
-/// threshold of two.
+/// A v3 manifest running [`PIVOT`] with `share_set` at threshold two.
 #[must_use]
 pub fn v3_manifest(
 	quorum_key: AnyKeyId<QuorumKeyId>,
@@ -150,19 +131,23 @@ pub fn v3_manifest(
 		},
 		share_post_transport,
 		key_forward_transport,
-		enclave: EnclaveV3::new(EnclaveMode::Attested, nitro_config()).unwrap(),
+		enclave: EnclaveV3::new(
+			EnclaveMode::Attested,
+			NitroConfig {
+				pcr0: vec![0; 48],
+				pcr1: vec![1; 48],
+				pcr2: vec![2; 48],
+				pcr3: vec![3; 48],
+				aws_root_certificate: vec![4; 8],
+				qos_commit: "commit".to_string(),
+			},
+		)
+		.unwrap(),
 		dns: None,
 	}
 }
 
-/// Wrap `manifest` in an envelope approved by `approver`, with a key table
-/// holding `operator(1..=3)` and the quorum key derived from `quorum_seed`:
-/// a COSE key for an ML-DSA-87 quorum key, or a `p256LegacyKey` entry for a
-/// P-256 quorum key.
-///
-/// # Panics
-/// Panics if the manifest's ML-DSA-87 quorum key is not derived from
-/// `quorum_seed`.
+/// `manifest` approved by `approver`, with its key table.
 #[must_use]
 pub fn approve(
 	manifest: ManifestV3,
@@ -179,18 +164,15 @@ pub fn approve(
 			KeyTableEntry::from(&key)
 		}
 		AnyKeyId::P256(id) => {
-			let pair = qos_p256::P256Pair::from_master_seed(&Zeroizing::new(
-				quorum_seed,
-			))
-			.unwrap();
+			let pair = P256Pair::from_master_seed(&Zeroizing::new(quorum_seed))
+				.unwrap();
 			KeyTableEntry::P256LegacyKey {
 				id: *id.key_id(),
 				key: pair.public_key().to_bytes(),
 			}
 		}
 	});
-	key_table
-		.sort_by_key(|entry| qos_hex::base64url::encode(entry.id().digest()));
+	key_table.sort_by_key(|entry| base64url::encode(entry.id().digest()));
 
 	let signature =
 		operator(1).sign(MANIFEST_APPROVAL, &manifest.manifest_hash()).unwrap();
@@ -205,25 +187,18 @@ pub fn approve(
 	}
 }
 
-/// A mock enclave run by the reaper in `dir`, with a `qos_host` in front of
-/// it on a free local port.
+/// A reaper-run mock enclave behind `qos_host` on a free local port.
 pub struct HostedEnclave {
-	/// The port `qos_host` listens on.
 	pub port: u16,
-	/// The enclave's quorum key file.
 	pub quorum_file: PathBuf,
-	/// The enclave's ephemeral key file.
 	pub ephemeral_file: PathBuf,
+	pub clock: MockClock,
 	url: String,
 	_dir: Option<PathWrapper<String>>,
 }
 
 impl HostedEnclave {
-	/// Start the reaper with `nsm` and `qos_host`, and wait until both
-	/// accept connections.
-	///
-	/// # Panics
-	/// Panics if no free port is found or a socket never comes up.
+	/// Start the reaper and `qos_host` and wait until both accept connections.
 	pub async fn start(dir: &Path, nsm: MockNsm) -> Self {
 		let socket = dir.join("enclave.sock");
 		let quorum_file = dir.join("quorum.key");
@@ -235,6 +210,7 @@ impl HostedEnclave {
 			dir.join("enclave-pivot").display().to_string(),
 		);
 		let enclave_socket = SocketAddress::new_unix(&socket);
+		let clock = nsm.clock();
 		tokio::spawn(async move {
 			Reaper::execute(&handles, Box::new(nsm), enclave_socket, None)
 				.await
@@ -254,27 +230,20 @@ impl HostedEnclave {
 			port,
 			quorum_file,
 			ephemeral_file,
+			clock,
 			url: format!("http://127.0.0.1:{port}/qos/message"),
 			_dir: None,
 		}
 	}
 
-	/// [`Self::start`] in [`fresh_dir`]`(path)`, which is removed when the
-	/// enclave is dropped.
-	///
-	/// # Panics
-	/// Panics if the directory cannot be created or the enclave does not
-	/// start.
+	/// [`Self::start`] in [`fresh_dir`]`(path)`.
 	pub async fn start_in_fresh_dir(path: String, nsm: MockNsm) -> Self {
 		let dir = fresh_dir(path);
 		let host = Self::start(&dir, nsm).await;
 		Self { _dir: Some(dir), ..host }
 	}
 
-	/// Send `msg` through `qos_host` and return the enclave's response.
-	///
-	/// # Panics
-	/// Panics if the request fails or the response does not decode.
+	/// Send `msg` through `qos_host`.
 	pub fn send(&self, msg: &ProtocolMsg) -> ProtocolMsg {
 		let response = ureq::post(&self.url)
 			.send_bytes(&msg.to_json_wire().unwrap())
@@ -284,10 +253,7 @@ impl HostedEnclave {
 		ProtocolMsg::from_wire_any(&buf).unwrap()
 	}
 
-	/// The enclave's current phase.
-	///
-	/// # Panics
-	/// Panics if the enclave does not answer with a status response.
+	/// The enclave phase.
 	#[must_use]
 	pub fn phase(&self) -> ProtocolPhase {
 		let ProtocolMsg::StatusResponse(phase) =
@@ -298,13 +264,7 @@ impl HostedEnclave {
 		phase
 	}
 
-	/// Fetch `member`'s share target, make the sender checks against the
-	/// attestation document and auth key beside it, and encrypt `share` to
-	/// it.
-	///
-	/// # Panics
-	/// Panics if the enclave does not return an attested target or the
-	/// sender checks fail.
+	/// Fetch `member`'s target, run the sender checks, encrypt `share` to it.
 	#[must_use]
 	pub fn encrypt_share_to_target(
 		&self,
@@ -324,11 +284,15 @@ impl HostedEnclave {
 		let target =
 			SignedTarget::from_cbor(&base64url::decode(&target).unwrap())
 				.unwrap();
+		let ProtocolMsg::ManifestEnvelopeResponse { manifest_envelope } =
+			self.send(&ProtocolMsg::ManifestEnvelopeRequest)
+		else {
+			panic!("unexpected manifest envelope response");
+		};
+		let kinds = EphemeralKinds::of(&manifest_envelope.unwrap());
 		let public_key = document.public_key.unwrap();
 		let envelope = encrypt_to_attested_target(
-			public_key
-				.get(qos_nsm::nitro::P256_PUBLIC_LEN..)
-				.unwrap_or(&public_key),
+			kinds.split_public_key(&public_key).1,
 			&document.user_data.unwrap(),
 			&base64url::decode(&ephemeral_auth_key).unwrap(),
 			&target,
@@ -341,12 +305,7 @@ impl HostedEnclave {
 		EncryptedShare { target, envelope }
 	}
 
-	/// Encrypt `share` to `holder`'s target and post it signed by
-	/// `holder`.
-	///
-	/// # Panics
-	/// Panics if the enclave does not return an attested target or the
-	/// sender checks fail.
+	/// Encrypt `share` to `holder`'s target and post it signed by `holder`.
 	pub fn post_share(
 		&self,
 		holder: &ShareHolder,
@@ -358,28 +317,25 @@ impl HostedEnclave {
 			manifest_hash,
 			share,
 		);
-		self.send(&holder.post(manifest_hash, &encrypted))
+		self.send(&holder.post(manifest_hash, encrypted))
 	}
 }
 
-/// A share encrypted to a member's one-time target, with the target.
+/// A share encrypted to a member's one-time target.
+#[derive(Clone)]
 pub struct EncryptedShare {
-	/// The target the share is encrypted to.
 	pub target: SignedTarget,
-	/// The share's encryption envelope as base64url CBOR.
+	/// Base64url CBOR encryption envelope.
 	pub envelope: String,
 }
 
-/// The signing key of a share-set member.
+/// A share-set member's signing key.
 pub enum ShareHolder {
-	/// A legacy P-256 member.
-	P256(qos_p256::P256Pair),
-	/// An ML-DSA-87 member.
+	P256(P256Pair),
 	MlDsa87(OperatorKeys),
 }
 
 impl ShareHolder {
-	/// The member's key id.
 	#[must_use]
 	pub fn id(&self) -> AnyKeyId<OperatorKeyId> {
 		match self {
@@ -390,10 +346,7 @@ impl ShareHolder {
 		}
 	}
 
-	/// The member's public key and signature over `record`.
-	///
-	/// # Panics
-	/// Panics if signing fails.
+	/// Public key and signature over `record`.
 	#[must_use]
 	pub fn sign(&self, record: &str) -> (String, String) {
 		match self {
@@ -413,21 +366,21 @@ impl ShareHolder {
 		}
 	}
 
-	/// The member's signed post of `encrypted`.
 	#[must_use]
 	pub fn post(
 		&self,
 		manifest_hash: &[u8; 32],
-		encrypted: &EncryptedShare,
+		encrypted: EncryptedShare,
 	) -> ProtocolMsg {
+		let EncryptedShare { target, envelope } = encrypted;
 		let (member_key, signature) = self.sign(&share_post_auth_record(
 			manifest_hash,
-			&encrypted.target,
-			&encrypted.envelope,
+			&target,
+			&envelope,
 		));
 		ProtocolMsg::SharePostAuthRequest {
 			member: self.id().to_string(),
-			envelope: encrypted.envelope.clone(),
+			envelope,
 			member_key,
 			signature,
 		}

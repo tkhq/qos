@@ -3,14 +3,19 @@
 use std::io::Error;
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use serde::{
+	Deserialize, Deserializer,
+	de::{DeserializeOwned, Error as _},
+};
+use serde_json::value::RawValue;
 
 use crate::protocol::{Hash256, ProtocolError, QosHash};
 #[cfg(test)]
 use std::net::IpAddr;
 
 use super::{
-	Approval, BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0,
-	ManifestSet, ManifestV0, Namespace, NitroConfig, RestartPolicy, ShareSet,
+	BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0, ManifestSet,
+	ManifestV0, Namespace, NitroConfig, RestartPolicy, ShareSet,
 };
 
 mod builder;
@@ -66,13 +71,11 @@ fn decode_declared<T, U, R>(
 	v2: impl FnOnce(U) -> R,
 ) -> Result<R, Error>
 where
-	T: serde::de::DeserializeOwned,
-	U: serde::de::DeserializeOwned,
+	T: DeserializeOwned,
+	U: DeserializeOwned,
 {
 	let decoded = if is_v3 {
-		qos_json::reject_duplicate_members(buf)
-			.and_then(|()| serde_json::from_slice(buf))
-			.map(v3)
+		qos_json::from_slice_unique(buf).map(v3)
 	} else {
 		serde_json::from_slice(buf).map(v2)
 	};
@@ -80,7 +83,7 @@ where
 }
 
 /// A manifest decoded with schema version preserved.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize)]
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum VersionedManifest {
@@ -92,6 +95,18 @@ pub enum VersionedManifest {
 	V1(Manifest),
 	/// Legacy original manifest schema.
 	V0(ManifestV0),
+}
+
+// Both versioned enums decode through `try_from_slice_compat` so serde input
+// keeps the declared-version routing and v3 duplicate-member rejection.
+impl<'de> Deserialize<'de> for VersionedManifest {
+	fn deserialize<D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Self, D::Error> {
+		let raw = Box::<RawValue>::deserialize(deserializer)?;
+		Self::try_from_slice_compat(raw.get().as_bytes())
+			.map_err(D::Error::custom)
+	}
 }
 
 impl From<ManifestV2> for VersionedManifest {
@@ -152,8 +167,7 @@ impl VersionedManifest {
 		}
 	}
 
-	/// Return the manifest namespace, or `None` for a v3 manifest, whose
-	/// namespace names its quorum key by id.
+	/// Return the manifest namespace, or `None` for v3.
 	#[must_use]
 	pub fn namespace(&self) -> Option<&Namespace> {
 		match self {
@@ -164,8 +178,7 @@ impl VersionedManifest {
 		}
 	}
 
-	/// Return the manifest set authorized to approve manifest changes, or
-	/// `None` for a v3 manifest, whose members are ML-DSA-87 key ids.
+	/// The manifest set that approves manifest changes; `None` for v3.
 	#[must_use]
 	pub fn manifest_set(&self) -> Option<&ManifestSet> {
 		match self {
@@ -176,8 +189,7 @@ impl VersionedManifest {
 		}
 	}
 
-	/// Return the share set authorized to approve share material, or `None`
-	/// for a v3 manifest, whose members are key ids.
+	/// The share set that approves share material; `None` for v3.
 	#[must_use]
 	pub fn share_set(&self) -> Option<&ShareSet> {
 		match self {
@@ -221,12 +233,12 @@ impl VersionedManifest {
 		}
 	}
 
-	/// The signed workload name, absent before V3.
+	/// The signed workload name, absent before v3.
 	#[must_use]
 	pub fn workload_name(&self) -> Option<&str> {
 		match self {
 			Self::V3(manifest) => Some(manifest.workloads.name()),
-			_ => None,
+			Self::V2(_) | Self::V1(_) | Self::V0(_) => None,
 		}
 	}
 
@@ -363,17 +375,13 @@ pub enum VersionedManifestEnvelope {
 	V0(ManifestEnvelopeV0),
 }
 
-// An untagged derive buffers the input, and a v3 envelope's `RawValue` key
-// table cannot be read from buffered content, so decode the raw JSON with
-// the same version dispatch as stored envelopes.
-impl<'de> serde::Deserialize<'de> for VersionedManifestEnvelope {
-	fn deserialize<D: serde::Deserializer<'de>>(
+impl<'de> Deserialize<'de> for VersionedManifestEnvelope {
+	fn deserialize<D: Deserializer<'de>>(
 		deserializer: D,
 	) -> Result<Self, D::Error> {
-		let raw =
-			Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+		let raw = Box::<RawValue>::deserialize(deserializer)?;
 		Self::try_from_slice_compat(raw.get().as_bytes())
-			.map_err(serde::de::Error::custom)
+			.map_err(D::Error::custom)
 	}
 }
 
@@ -459,31 +467,6 @@ impl VersionedManifestEnvelope {
 		}
 	}
 
-	/// Return P-256 approvals from manifest set members, or `None` for a v3
-	/// envelope, whose approvals are ML-DSA-87.
-	#[must_use]
-	pub fn manifest_set_approvals(&self) -> Option<&[Approval]> {
-		match self {
-			Self::V3(_) => None,
-			Self::V2(envelope) => Some(&envelope.manifest_set_approvals),
-			Self::V1(envelope) => Some(&envelope.manifest_set_approvals),
-			Self::V0(envelope) => Some(&envelope.manifest_set_approvals),
-		}
-	}
-
-	/// Return P-256 approvals from share set members, or `None` for a v3
-	/// envelope, which holds its approvals in
-	/// [`ManifestEnvelopeV3::share_set_approvals`].
-	#[must_use]
-	pub fn share_set_approvals(&self) -> Option<&[Approval]> {
-		match self {
-			Self::V3(_) => None,
-			Self::V2(envelope) => Some(&envelope.share_set_approvals),
-			Self::V1(envelope) => Some(&envelope.share_set_approvals),
-			Self::V0(envelope) => Some(&envelope.share_set_approvals),
-		}
-	}
-
 	pub(crate) fn has_share_set_approvals(&self) -> bool {
 		match self {
 			Self::V3(envelope) => !envelope.share_set_approvals.is_empty(),
@@ -526,8 +509,7 @@ impl VersionedManifestEnvelope {
 		}
 	}
 
-	/// Return the transports for a posted share and a forwarded quorum key, in
-	/// that order. Manifests before v3 use [`Transport::P256 {}`] for both.
+	/// The share-post and key-forward transports; P-256 for both before v3.
 	#[must_use]
 	pub const fn transports(&self) -> (Transport, Transport) {
 		match self {
@@ -542,8 +524,7 @@ impl VersionedManifestEnvelope {
 	}
 
 	/// Verify manifest-set approvals against the embedded manifest hash and
-	/// threshold policy. A v3 envelope is checked by
-	/// [`ManifestEnvelopeV3::check_approvals`].
+	/// threshold policy.
 	///
 	/// # Errors
 	///
@@ -651,8 +632,8 @@ mod tests {
 	use crate::protocol::{
 		QosHash,
 		services::boot::{
-			MemberPubKey, PatchSet, PivotConfig, PivotConfigV0, PivotEnv,
-			QuorumMember,
+			Approval, MemberPubKey, PatchSet, PivotConfig, PivotConfigV0,
+			PivotEnv, QuorumMember,
 		},
 	};
 

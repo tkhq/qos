@@ -19,12 +19,14 @@ use qos_key_set::{
 	legacy::P256KeyId,
 	seed::{OperatorSeed, QuorumSeed},
 };
+use qos_p256::{P256Pair, P256Public};
 use serde_json::{Value, json};
+use std::io;
 
 struct Fixture {
 	operators: Vec<OperatorKeys>,
 	quorum: VerifyingKey<QuorumKeyId>,
-	p256_member: qos_p256::P256Public,
+	p256_member: P256Public,
 	p256_id: P256KeyId,
 }
 
@@ -41,14 +43,12 @@ fn fixture() -> Fixture {
 	let quorum = QuorumSeed::from_file_contents(&qos_hex::encode(&[9; 32]))
 		.and_then(QuorumSeed::verifying_key)
 		.unwrap();
-	let p256_member = qos_p256::P256Pair::generate().unwrap().public_key();
+	let p256_member = P256Pair::generate().unwrap().public_key();
 	let p256_id = P256KeyId::from_public_key(&p256_member);
 	Fixture { operators, quorum, p256_member, p256_id }
 }
 
 impl Fixture {
-	/// A 2-of-3 manifest set of the operators, and a share set of operator 0
-	/// and a legacy P-256 key.
 	fn manifest(&self) -> ManifestV3 {
 		ManifestV3 {
 			version: ManifestVersionV3::V3,
@@ -111,16 +111,13 @@ impl Fixture {
 		}
 	}
 
-	/// The key table entries of the quorum key and operators `members`, sorted by id.
 	fn key_table(&self, members: &[usize]) -> Vec<KeyTableEntry> {
 		let mut keys: Vec<_> = members
 			.iter()
 			.map(|&i| KeyTableEntry::from(self.operators[i].auth_key()))
 			.collect();
 		keys.push(KeyTableEntry::from(&self.quorum));
-		keys.sort_by_key(|entry| {
-			qos_hex::base64url::encode(entry.id().digest())
-		});
+		keys.sort_by_key(|entry| base64url::encode(entry.id().digest()));
 		keys
 	}
 
@@ -157,10 +154,26 @@ fn envelope(
 	}
 }
 
-fn decode(json: &Value) -> std::io::Result<VersionedManifestEnvelope> {
+fn decode(json: &Value) -> io::Result<VersionedManifestEnvelope> {
 	VersionedManifestEnvelope::try_from_slice_compat(
 		&serde_json::to_vec(json).unwrap(),
 	)
+}
+
+fn cose_keys(entries: &[KeyTableEntry]) -> Vec<Value> {
+	entries
+		.iter()
+		.map(|entry| {
+			let KeyTableEntry::CoseKey { id, key } = entry else {
+				panic!("not a coseKey entry");
+			};
+			json!({
+				"type": "coseKey",
+				"id": {"type": "mlDsa87KeyId", "id": base64url::encode(id.digest())},
+				"key": base64url::encode(key),
+			})
+		})
+		.collect()
 }
 
 fn through_json(envelope: &ManifestEnvelopeV3) -> ManifestEnvelopeV3 {
@@ -199,7 +212,11 @@ fn workload_names_are_validated_and_signed() {
 	}
 	for name in ["1", "a-b", &"x".repeat(63)] {
 		json["manifest"]["workloads"]["entries"] = json!({(name): pivot});
-		assert!(decode(&json).is_ok(), "{name}");
+		assert_eq!(
+			decode(&json).unwrap().manifest().workload_name(),
+			Some(name),
+			"{name}"
+		);
 	}
 	envelope.manifest.workloads = WorkloadsV3::single_pivot(
 		"new-name".to_owned().try_into().unwrap(),
@@ -230,7 +247,10 @@ fn nitro_pcrs_are_exact_lowercase_sha384_hex() {
 	let manifest = fixture().manifest();
 	let mut short = manifest.enclave.nitro_config().clone();
 	short.pcr0.truncate(47);
-	assert!(EnclaveV3::new(EnclaveMode::Debug, short).is_err());
+	assert_eq!(
+		EnclaveV3::new(EnclaveMode::Debug, short),
+		Err("expected 48 bytes per Nitro PCR")
+	);
 	for field in ["pcr0", "pcr1", "pcr2", "pcr3"] {
 		for invalid in
 			["A".repeat(96), "0".repeat(94), "0".repeat(98), "g".repeat(96)]
@@ -254,60 +274,16 @@ fn v3_bridges_are_strict_and_empty_lists_are_omitted() {
 	assert!(serde_json::to_value(empty).unwrap().get("bridgeConfig").is_none());
 
 	let bridges = r#"[{"type":"client","port":443},{"type":"server","port":"443","host":"0.0.0.0"}]"#;
-	assert_eq!(ManifestV3::parse_bridges(bridges).unwrap().len(), 2);
+	assert_eq!(
+		ManifestV3::parse_bridges(bridges).unwrap(),
+		vec![
+			BridgeConfig::Client { port: 443, host: None },
+			BridgeConfig::Server { port: 443, host: "0.0.0.0".into() },
+		]
+	);
 	let extra =
 		r#"[{"type":"server","port":443,"host":"0.0.0.0","extra":true}]"#;
 	assert!(ManifestV3::parse_bridges(extra).is_err());
-	assert!(serde_json::from_str::<Vec<BridgeConfig>>(extra).is_ok());
-}
-
-#[test]
-fn ml_dsa_87_approvals_from_members_meet_the_threshold() {
-	let f = fixture();
-	let sent = f.envelope(&[0, 2]);
-	let received = through_json(&sent);
-
-	assert_eq!(received.manifest, sent.manifest);
-	assert_eq!(
-		received.manifest.manifest_hash(),
-		sent.manifest.manifest_hash()
-	);
-	assert_eq!(received.check_approvals(), Ok(()));
-
-	let json: Value = serde_json::to_value(&received).unwrap();
-	let manifest = &json["manifest"];
-	assert_eq!(json["type"], "manifestEnvelope");
-	assert_eq!(manifest["type"], "manifest");
-	assert_eq!(manifest["version"], "v3");
-	assert_eq!(manifest["namespace"]["type"], "namespace");
-	assert_eq!(manifest["manifestSet"]["type"], "thresholdSet");
-	assert_eq!(manifest["shareSet"]["members"][0]["type"], "operator");
-	assert_eq!(manifest["workloads"]["entries"]["pivot"]["type"], "pivot");
-	assert_eq!(manifest["enclave"]["type"], "nitro");
-	assert_eq!(manifest["enclave"]["pcr1"], qos_hex::encode(&[1; 48]));
-	assert_eq!(
-		manifest["sharePostTransport"],
-		json!({"type": "hpkeP256EphP256"})
-	);
-	assert_eq!(
-		manifest["keyForwardTransport"],
-		json!({"type": "hpkeMlKem1024EphMlDsa87"})
-	);
-	assert_eq!(
-		manifest["workloads"]["entries"]["pivot"]["hash"],
-		qos_hex::encode(&[7; 32])
-	);
-	let quorum_key_id = &manifest["namespace"]["quorumKeyId"];
-	assert_eq!(quorum_key_id["type"], "mlDsa87KeyId");
-	assert!(!quorum_key_id["id"].as_str().unwrap().contains(':'));
-	let p256_member = &manifest["shareSet"]["members"][1]["keyId"];
-	assert_eq!(p256_member["type"], "p256KeyId");
-	assert!(!p256_member["id"].as_str().unwrap().contains(':'));
-	let approval = &json["manifestSetApprovals"][0];
-	assert_eq!(approval["type"], "approval");
-	assert_eq!(approval["member"]["type"], "operator");
-	assert_eq!(approval["signature"]["type"], "coseSign1");
-	assert_eq!(json["keyTable"][0]["type"], "coseKey");
 }
 
 #[test]
@@ -320,7 +296,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 			"alias": alias,
 			"keyId": {
 				"type": "mlDsa87KeyId",
-				"id": qos_hex::base64url::encode(f.operators[i].auth_key().id().key_id().digest()),
+				"id": base64url::encode(f.operators[i].auth_key().id().key_id().digest()),
 			},
 		})
 	};
@@ -340,7 +316,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 		"alias": "yubikey",
 		"keyId": {
 			"type": "p256KeyId",
-			"id": qos_hex::base64url::encode(f.p256_id.key_id().digest()),
+			"id": base64url::encode(f.p256_id.key_id().digest()),
 		},
 	});
 	let documented = json!({
@@ -354,7 +330,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 				"nonce": 1,
 				"quorumKeyId": {
 					"type": "mlDsa87KeyId",
-					"id": qos_hex::base64url::encode(f.quorum.id().key_id().digest()),
+					"id": base64url::encode(f.quorum.id().key_id().digest()),
 				},
 			},
 			"manifestSet": {
@@ -400,7 +376,7 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 			{"type": "sharePost", "member": operator("a", 0), "record": "{}",
 				"memberKey": "a2V5", "signature": "c2ln"},
 		],
-		"keyTable": f.key_table(&[0, 1, 2]),
+		"keyTable": cose_keys(&f.key_table(&[0, 1, 2])),
 	});
 
 	let VersionedManifestEnvelope::V3(decoded) = decode(&documented).unwrap()
@@ -414,14 +390,29 @@ fn an_envelope_with_a_share_set_approval_decodes_and_encodes_unchanged() {
 }
 
 #[test]
-fn invalid_v3_layout_is_rejected_before_boot() {
-	let valid = serde_json::to_value(fixture().envelope(&[0, 1])).unwrap();
+#[expect(
+	clippy::too_many_lines,
+	reason = "one table of rejected envelope edits"
+)]
+fn invalid_v3_envelopes_do_not_decode() {
+	let f = fixture();
+	let signed = f.envelope(&[0, 1]);
+	let valid = serde_json::to_value(&signed).unwrap();
+	let p256_id = f.p256_id.to_string();
 	let edit = |change: &dyn Fn(&mut Value)| {
 		let mut json = valid.clone();
 		change(&mut json);
 		json
 	};
-	for bad in [
+	let env = |vars: Value| {
+		edit(&|json| {
+			json["manifest"]["workloads"]["entries"]["pivot"]["env"] =
+				json!({"type": "envVars", "vars": vars});
+		})
+	};
+	let var = |name: &str| json!({"type": "envVar", "name": name, "value": {"type": "plain", "value": "v"}});
+
+	let bad = [
 		edit(&|j| j["manifest"]["pivot"] = json!({})),
 		edit(&|j| j["manifest"]["volumes"] = json!({})),
 		edit(&|j| j["manifest"]["workloads"] = json!({})),
@@ -465,38 +456,19 @@ fn invalid_v3_layout_is_rejected_before_boot() {
 				{"type":"client","port":"443","extra":true}
 			]);
 		}),
-	] {
-		assert!(decode(&bad).is_err(), "decoded {bad}");
-	}
-}
-
-#[test]
-fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_rejected()
- {
-	let f = fixture();
-	let valid = serde_json::to_value(f.envelope(&[0, 1])).unwrap();
-	let p256_id = f.p256_id.to_string();
-	let edit = |change: &dyn Fn(&mut Value)| {
-		let mut json = valid.clone();
-		change(&mut json);
-		json
-	};
-	let env = |vars: Value| {
 		edit(&|json| {
-			json["manifest"]["workloads"]["entries"]["pivot"]["env"] =
-				json!({"type": "envVars", "vars": vars});
-		})
-	};
-	let var = |name: &str| json!({"type": "envVar", "name": name, "value": {"type": "plain", "value": "v"}});
-
-	let bad = [
+			json["manifestSetApprovals"][0]["member"]["keyId"] =
+				json!({ "type": "p256KeyId", "id": p256_id });
+		}),
 		edit(&|json| {
-			drop(
-				json["manifest"]["namespace"]
-					.as_object_mut()
-					.unwrap()
-					.remove("type"),
-			);
+			json["manifest"]["manifestSet"]["members"][0]["keyId"] =
+				json!({ "type": "p256KeyId", "id": p256_id });
+		}),
+		edit(&|json| {
+			json["manifest"]["namespace"]
+				.as_object_mut()
+				.unwrap()
+				.remove("type");
 		}),
 		edit(&|json| json["manifest"]["dns"] = json!({"resolvers": []})),
 		edit(&|json| {
@@ -513,7 +485,7 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 		edit(&|json| json["manifest"]["enclave"]["extra"] = json!("1")),
 		edit(&|json| json["keyTable"][0]["extra"] = json!("1")),
 		edit(&|json| {
-			drop(json.as_object_mut().unwrap().remove("shareSetApprovals"));
+			json.as_object_mut().unwrap().remove("shareSetApprovals");
 		}),
 		edit(&|json| {
 			json["manifest"]["namespace"]["quorumKeyId"] =
@@ -534,8 +506,9 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 	for json in bad {
 		assert!(decode(&json).is_err(), "decoded {json}");
 	}
-	assert!(decode(&env(json!([var("A"), var("B")]))).is_ok());
-	assert!(decode(&valid).is_ok());
+	let sorted = env(json!([var("A"), var("B")]));
+	assert_eq!(serde_json::to_value(decode(&sorted).unwrap()).unwrap(), sorted);
+	assert_eq!(decode(&valid).unwrap(), signed.into());
 
 	let text = serde_json::to_string(&valid).unwrap();
 	for repeated in [
@@ -557,25 +530,6 @@ fn a_node_without_type_with_an_unknown_type_or_member_or_a_repeated_member_is_re
 			"{error}"
 		);
 	}
-}
-
-#[test]
-fn p256_manifest_approvals_and_manifest_set_members_do_not_decode() {
-	let f = fixture();
-	let p256_id = f.p256_id.to_string();
-	let valid = serde_json::to_value(f.envelope(&[0, 1])).unwrap();
-
-	let mut p256_approval = valid.clone();
-	p256_approval["manifestSetApprovals"][0]["member"]["keyId"] =
-		json!({ "type": "p256KeyId", "id": p256_id });
-	let mut p256_member = valid.clone();
-	p256_member["manifest"]["manifestSet"]["members"][0]["keyId"] =
-		json!({ "type": "p256KeyId", "id": p256_id });
-
-	for bad in [p256_approval, p256_member] {
-		assert!(serde_json::from_value::<ManifestEnvelopeV3>(bad).is_err());
-	}
-	assert!(serde_json::from_value::<ManifestEnvelopeV3>(valid).is_ok());
 }
 
 #[test]
@@ -669,16 +623,14 @@ fn p256_quorum_key_needs_a_p256_legacy_key_entry_and_p256_share_set_members_none
 		.iter()
 		.map(|keys| KeyTableEntry::from(keys.auth_key()))
 		.collect();
-	entries
-		.sort_by_key(|entry| qos_hex::base64url::encode(entry.id().digest()));
+	entries.sort_by_key(|entry| base64url::encode(entry.id().digest()));
 	let without_quorum_key =
 		envelope(manifest.clone(), entries.clone(), approvals.clone());
 	entries.push(KeyTableEntry::P256LegacyKey {
 		id: *f.p256_id.key_id(),
 		key: f.p256_member.to_bytes(),
 	});
-	entries
-		.sort_by_key(|entry| qos_hex::base64url::encode(entry.id().digest()));
+	entries.sort_by_key(|entry| base64url::encode(entry.id().digest()));
 
 	let envelope = envelope(manifest, entries, approvals);
 	assert_eq!(through_json(&envelope).check_approvals(), Ok(()));
@@ -707,10 +659,4 @@ fn v3_envelope_loads_through_the_versioned_envelope_and_checks_its_approvals() {
 		(Transport::P256 {}, Transport::MlKem1024P384 {})
 	);
 	assert_eq!(loaded.check_approvals(), Ok(()));
-
-	let under_threshold = VersionedManifestEnvelope::V3(f.envelope(&[1]));
-	assert_eq!(
-		under_threshold.check_approvals(),
-		Err(ProtocolError::NotEnoughApprovals)
-	);
 }

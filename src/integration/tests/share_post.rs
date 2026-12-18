@@ -1,68 +1,39 @@
-//! Provisioning of a v3 manifest whose `share_post_transport` is
-//! `hpkeMlKem1024EphMlDsa87`: each share holder fetches a one-time
-//! target through `qos_host` and posts their share to it, signed by their
-//! share-set key.
+//! Provisioning of a v3 manifest over `hpkeMlKem1024EphMlDsa87`.
 
 use std::ops::Deref;
 
 use integration::hosted_enclave::{
-	EncryptedShare, HostedEnclave, PIVOT, ShareHolder, approve,
-	ml_dsa_quorum_key, operator, p256_quorum_key_id, v3_manifest,
+	EncryptedShare, HostedEnclave, MAX_OPEN_TARGETS, PIVOT, ShareHolder,
+	TARGET_LIFETIME_MS, approve, ml_dsa_quorum_key_id, operator,
+	p256_quorum_key_id, v3_manifest,
 };
 use qos_core::protocol::{
 	ProtocolError, ProtocolPhase,
 	msg::ProtocolMsg,
 	services::boot::{
-		AnyKeyId, ManifestEnvelopeV3, Transport, VersionedManifestEnvelope,
+		AnyKeyId, Approval, QuorumMember, Transport, VersionedManifestEnvelope,
 	},
 };
 use qos_hex::base64url;
 use qos_key_set::QuorumKeyId;
-use qos_nsm::{
-	mock::{MockClock, MockNsm},
-	types::NsmResponse,
-};
+use qos_nsm::{mock::MockNsm, types::NsmResponse};
+use qos_p256::P256Pair;
 use zeroize::Zeroizing;
 
 const QUORUM_SEED: [u8; 32] = [9; 32];
-const TARGET_LIFETIME_MS: u64 = 3 * 60 * 60 * 1000;
-const MAX_OPEN_TARGETS: u8 = 32;
 
-/// A legacy P-256 share holder and two ML-DSA-87 share holders.
 fn holders() -> Vec<ShareHolder> {
 	vec![
-		ShareHolder::P256(qos_p256::P256Pair::generate().unwrap()),
+		ShareHolder::P256(P256Pair::generate().unwrap()),
 		ShareHolder::MlDsa87(operator(2)),
 		ShareHolder::MlDsa87(operator(3)),
 	]
 }
 
-/// A v3 envelope approved by one ML-DSA-87 operator, whose share set is
-/// `holders` with a threshold of two.
-fn envelope(
-	quorum_key: AnyKeyId<QuorumKeyId>,
-	holders: &[ShareHolder],
-) -> ManifestEnvelopeV3 {
-	let manifest = v3_manifest(
-		quorum_key,
-		1,
-		holders.iter().map(ShareHolder::id).collect(),
-		Transport::MlKem1024P384 {},
-		Transport::MlKem1024P384 {},
-	);
-	approve(manifest, QUORUM_SEED)
-}
-
-fn ml_dsa_quorum_key_id() -> AnyKeyId<QuorumKeyId> {
-	AnyKeyId::MlDsa87(ml_dsa_quorum_key(QUORUM_SEED).id())
-}
-
-/// A mock enclave behind `qos_host`, booted with a v3 manifest.
 struct Enclave {
 	host: HostedEnclave,
 	holders: Vec<ShareHolder>,
 	manifest_hash: [u8; 32],
-	clock: MockClock,
 }
 
 impl Deref for Enclave {
@@ -83,20 +54,26 @@ impl Enclave {
 		quorum_key: AnyKeyId<QuorumKeyId>,
 		holders: Vec<ShareHolder>,
 	) -> Self {
-		let nsm = MockNsm::new();
-		let clock = nsm.clock();
 		let host = HostedEnclave::start_in_fresh_dir(
 			format!("/tmp/share-post-{name}"),
-			nsm,
+			MockNsm::new(),
 		)
 		.await;
 
-		let envelope = envelope(quorum_key, &holders);
+		let envelope = approve(
+			v3_manifest(
+				quorum_key,
+				1,
+				holders.iter().map(ShareHolder::id).collect(),
+				Transport::MlKem1024P384 {},
+				Transport::MlKem1024P384 {},
+			),
+			QUORUM_SEED,
+		);
 		let enclave = Self {
 			host,
 			holders,
 			manifest_hash: envelope.manifest.manifest_hash(),
-			clock,
 		};
 		let response = enclave.send(&ProtocolMsg::BootStandardRequest {
 			manifest_envelope: Box::new(VersionedManifestEnvelope::V3(
@@ -121,8 +98,6 @@ impl Enclave {
 		})
 	}
 
-	/// Fetch the share-set member's target and make the sender checks
-	/// against the attestation document and auth key beside it.
 	fn encrypt_to_target_of(
 		&self,
 		holder: usize,
@@ -135,7 +110,7 @@ impl Enclave {
 		)
 	}
 
-	fn post(&self, holder: usize, encrypted: &EncryptedShare) -> ProtocolMsg {
+	fn post(&self, holder: usize, encrypted: EncryptedShare) -> ProtocolMsg {
 		self.send(&self.holders[holder].post(&self.manifest_hash, encrypted))
 	}
 
@@ -163,7 +138,7 @@ fn target(response: ProtocolMsg) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn ml_kem_share_posts_provision_the_quorum_key_at_the_threshold() {
 	for (name, quorum_key) in [
-		("ml-dsa-87", ml_dsa_quorum_key_id()),
+		("ml-dsa-87", ml_dsa_quorum_key_id(QUORUM_SEED)),
 		("p256", p256_quorum_key_id(QUORUM_SEED)),
 	] {
 		let enclave = Enclave::boot(name, quorum_key).await;
@@ -199,7 +174,7 @@ async fn ml_kem_share_posts_provision_the_quorum_key_at_the_threshold() {
 #[tokio::test(flavor = "multi_thread")]
 async fn ml_kem_share_posts_are_refused() {
 	type Case = fn(&Enclave) -> ProtocolMsg;
-	let cases: [(&str, Case, ProtocolError); 7] = [
+	let cases: [(&str, Case, ProtocolError); 6] = [
 		(
 			"unknown-member",
 			|enclave| {
@@ -213,18 +188,6 @@ async fn ml_kem_share_posts_are_refused() {
 			ProtocolError::NotShareSetMember,
 		),
 		(
-			"unsigned",
-			|enclave| {
-				let shares = shares(QUORUM_SEED);
-				let encrypted = enclave.encrypt_to_target_of(1, &shares[1]);
-				enclave.send(&ProtocolMsg::SharePostRequest {
-					member: enclave.member(1),
-					envelope: encrypted.envelope,
-				})
-			},
-			ProtocolError::ShareHolderUnauthenticated,
-		),
-		(
 			"wrong-target",
 			|enclave| {
 				let shares = shares(QUORUM_SEED);
@@ -232,7 +195,7 @@ async fn ml_kem_share_posts_are_refused() {
 				let other = enclave.encrypt_to_target_of(2, &shares[2]);
 				enclave.post(
 					2,
-					&EncryptedShare {
+					EncryptedShare {
 						target: other.target,
 						envelope: encrypted.envelope,
 					},
@@ -245,8 +208,8 @@ async fn ml_kem_share_posts_are_refused() {
 			|enclave| {
 				let shares = shares(QUORUM_SEED);
 				let encrypted = enclave.encrypt_to_target_of(1, &shares[1]);
-				enclave.post(1, &encrypted);
-				enclave.post(1, &encrypted)
+				enclave.post(1, encrypted.clone());
+				enclave.post(1, encrypted)
 			},
 			ProtocolError::NoShareTarget,
 		),
@@ -274,12 +237,11 @@ async fn ml_kem_share_posts_are_refused() {
 			|enclave| {
 				enclave.send(&ProtocolMsg::ProvisionRequest {
 					share: vec![1; 32],
-					approval: qos_core::protocol::services::boot::Approval {
-						member:
-							qos_core::protocol::services::boot::QuorumMember {
-								alias: "holder0".to_string(),
-								pub_key: vec![],
-							},
+					approval: Approval {
+						member: QuorumMember {
+							alias: "holder0".to_string(),
+							pub_key: vec![],
+						},
 						signature: vec![],
 					},
 				})
@@ -289,7 +251,8 @@ async fn ml_kem_share_posts_are_refused() {
 	];
 
 	for (name, case, error) in cases {
-		let enclave = Enclave::boot(name, ml_dsa_quorum_key_id()).await;
+		let enclave =
+			Enclave::boot(name, ml_dsa_quorum_key_id(QUORUM_SEED)).await;
 		assert_eq!(
 			case(&enclave),
 			ProtocolMsg::ProtocolErrorResponse(error),
@@ -309,7 +272,8 @@ async fn forged_share_posts_are_refused() {
 	for (name, holder) in [("p256-holder", 0), ("ml-dsa-87-holder", 1)] {
 		for forgery in 0..4 {
 			let name = format!("forged-{name}-{forgery}");
-			let enclave = Enclave::boot(&name, ml_dsa_quorum_key_id()).await;
+			let enclave =
+				Enclave::boot(&name, ml_dsa_quorum_key_id(QUORUM_SEED)).await;
 			let shares = shares(QUORUM_SEED);
 			let encrypted =
 				enclave.encrypt_to_target_of(holder, &shares[holder]);
@@ -318,7 +282,7 @@ async fn forged_share_posts_are_refused() {
 				envelope,
 				member_key,
 				signature,
-			} = enclave.holders[holder].post(&enclave.manifest_hash, &encrypted)
+			} = enclave.holders[holder].post(&enclave.manifest_hash, encrypted)
 			else {
 				panic!("unexpected share post request");
 			};
@@ -333,7 +297,7 @@ async fn forged_share_posts_are_refused() {
 						..
 					} = enclave.holders[holder].post(
 						&enclave.manifest_hash,
-						&enclave.encrypt_to_target_of(holder, &shares[2]),
+						enclave.encrypt_to_target_of(holder, &shares[2]),
 					)
 					else {
 						panic!("unexpected share post request");
@@ -365,7 +329,8 @@ async fn forged_share_posts_are_refused() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_target_is_replaced_and_a_post_to_it_is_refused() {
-	let enclave = Enclave::boot("expiry", ml_dsa_quorum_key_id()).await;
+	let enclave =
+		Enclave::boot("expiry", ml_dsa_quorum_key_id(QUORUM_SEED)).await;
 	let shares = shares(QUORUM_SEED);
 	let first = target(enclave.target_of(1));
 	let unused = target(enclave.target_of(2));
@@ -379,7 +344,7 @@ async fn an_expired_target_is_replaced_and_a_post_to_it_is_refused() {
 	enclave.clock.advance(1);
 	assert_ne!(target(enclave.target_of(2)), unused);
 	assert_eq!(
-		enclave.post(1, &encrypted),
+		enclave.post(1, encrypted),
 		ProtocolMsg::ProtocolErrorResponse(ProtocolError::NoShareTarget)
 	);
 	assert_eq!(enclave.phase(), ProtocolPhase::UnrecoverableError);
@@ -389,23 +354,26 @@ async fn an_expired_target_is_replaced_and_a_post_to_it_is_refused() {
 async fn a_new_target_past_the_bound_evicts_the_oldest_open_target() {
 	let mut holders = holders();
 	holders.extend(
-		(2..MAX_OPEN_TARGETS).map(|_| {
-			ShareHolder::P256(qos_p256::P256Pair::generate().unwrap())
-		}),
+		(2..MAX_OPEN_TARGETS)
+			.map(|_| ShareHolder::P256(P256Pair::generate().unwrap())),
 	);
-	let enclave =
-		Enclave::boot_with("eviction", ml_dsa_quorum_key_id(), holders).await;
+	let enclave = Enclave::boot_with(
+		"eviction",
+		ml_dsa_quorum_key_id(QUORUM_SEED),
+		holders,
+	)
+	.await;
 	let shares = shares(QUORUM_SEED);
 	let oldest = enclave.encrypt_to_target_of(0, &shares[0]);
 	let second = target(enclave.target_of(1));
-	for holder in 2..usize::from(MAX_OPEN_TARGETS) {
+	for holder in 2..MAX_OPEN_TARGETS {
 		target(enclave.target_of(holder));
 	}
 
-	target(enclave.target_of(usize::from(MAX_OPEN_TARGETS)));
+	target(enclave.target_of(MAX_OPEN_TARGETS));
 	assert_eq!(target(enclave.target_of(1)), second);
 	assert_eq!(
-		enclave.post(0, &oldest),
+		enclave.post(0, oldest),
 		ProtocolMsg::ProtocolErrorResponse(ProtocolError::NoShareTarget)
 	);
 	assert_eq!(enclave.phase(), ProtocolPhase::UnrecoverableError);

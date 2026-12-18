@@ -1,13 +1,10 @@
 //! Manifests of versions v0, v1 and v2 decode and hash as they always have.
 
-use qos_core::protocol::{
-	QosHash,
-	services::boot::{
-		BridgeConfig, Manifest, ManifestSet, ManifestV0, ManifestV2,
-		ManifestVersion, MemberPubKey, Namespace, NitroConfig, PatchSet,
-		PivotConfig, PivotConfigV0, PivotConfigV2, PivotEnv, QuorumMember,
-		RestartPolicy, ShareSet, VersionedManifest,
-	},
+use qos_core::protocol::services::boot::{
+	BridgeConfig, Manifest, ManifestSet, ManifestV0, ManifestV2,
+	ManifestVersion, MemberPubKey, Namespace, NitroConfig, PatchSet,
+	PivotConfig, PivotConfigV0, PivotConfigV2, PivotEnv, QuorumMember,
+	RestartPolicy, ShareSet, VersionedManifest,
 };
 
 const MEMBER_KEY: [u8; 130] = [4; 130];
@@ -66,7 +63,6 @@ fn old_manifests_decode_and_hash_as_before() {
 		enclave: enclave(),
 		patch_set: patch_set(),
 	};
-	assert_eq!(qos_hex::encode(&v0.qos_hash()), V0_HASH);
 	assert_round_trip_and_hash(&v0.into(), "v0", V0_HASH);
 
 	let v1 = Manifest {

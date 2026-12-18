@@ -200,66 +200,49 @@ pub enum ProtocolError {
 	/// Genesis messages are only supported on the canonical JSON wire
 	/// encoding; legacy Borsh genesis is not supported.
 	LegacyGenesisNotSupported,
-	/// A v3 manifest envelope's key table is not canonical or does not hold
-	/// exactly the keys its manifest names.
+	/// A v3 key table is not canonical or does not match the manifest's keys.
 	InvalidKeyTable,
 	/// A v3 manifest approval does not verify under the member's key.
 	InvalidManifestApprovalSignature,
 	/// The share-set member holds no unused share-post target.
 	NoShareTarget,
-	/// The flow reads P-256 manifest fields, which a v3 manifest does not
-	/// have.
+	/// The flow needs P-256 manifest fields, which v3 lacks.
 	ManifestV3NotSupported,
-	/// The operating system random generator failed to make an ephemeral
-	/// seed.
+	/// The OS random generator failed to make an ephemeral seed.
 	FailedToGenerateEphemeralSeed,
-	/// The ephemeral auth key seed file is missing or is not an
-	/// `eph-seed-v1` file.
+	/// The ephemeral auth key seed file is missing or malformed.
 	FailedToGetEphemeralAuthKey,
-	/// The boot issues no share-post targets: its manifest's
-	/// `share_post_transport` is not `hpkeMlKem1024EphMlDsa87`.
+	/// The manifest's `share_post_transport` issues no share-post targets.
 	NoShareTargets,
-	/// The share-set member's share already opened; a member posts one share.
+	/// The share-set member already posted its share.
 	SharePosted,
-	/// The two manifests of a key forward have different
-	/// `key_forward_transport` values.
+	/// The two manifests of a key forward have different transports.
 	KeyForwardTransportMismatch,
-	/// An ML-KEM-1024+P-384 key forward request lacks the ephemeral auth key or the
-	/// one-time target.
+	/// A hybrid key forward request lacks the auth key or the target.
 	MissingKeyForwardTarget,
-	/// The ephemeral auth key of a key forward request is not the base64url
-	/// CBOR COSE key of the key whose id the attestation document holds.
+	/// The key forward auth key does not match the attested key ID.
 	KeyForwardAuthKeyMismatch,
-	/// The one-time key-forward target is not signed by the attested
-	/// ephemeral auth key.
+	/// The key-forward target is not signed by the attested auth key.
 	InvalidKeyForwardTargetSignature,
-	/// The one-time key-forward target is malformed, or is for another
-	/// context or manifest hash.
+	/// The key-forward target is malformed or for another context or manifest.
 	KeyForwardTargetMismatch,
 	/// The enclave holds no unused key-forward target.
 	NoKeyForwardTarget,
-	/// A `ProvisionRequest` reached a boot whose `share_post_transport` is
-	/// not `hpkeP256EphP256`.
+	/// A `ProvisionRequest` reached a boot that does not use P-256 share posts.
 	ShareTransportNotP256,
-	/// Deriving, signing or encrypting with a post-quantum key set key failed,
-	/// as when the operating system random generator fails.
+	/// A post-quantum key set operation failed.
 	KeySetCrypto,
-	/// A share post is not signed by the share-set member's key over the
-	/// manifest hash, the member's open target and the envelope.
+	/// A share post signature does not verify under the member's key.
 	ShareHolderUnauthenticated,
 	/// A v3 manifest set threshold is zero or exceeds the members.
 	InvalidManifestSetThreshold,
-	/// A v3 share set threshold is zero or exceeds the distinct members its
-	/// share post transport accepts shares from.
+	/// A v3 share set threshold is zero or exceeds the eligible members.
 	InvalidShareSetThreshold,
-	/// A v3 manifest sets pivot environment variables, which the enclave does
-	/// not pass to the pivot.
+	/// A v3 manifest sets pivot environment variables, which are unsupported.
 	PivotEnvNotSupported,
-	/// The manifest has a client bridge but the enclave is built without
-	/// egress support.
+	/// The manifest has a client bridge but the enclave lacks egress support.
 	EgressNotSupported,
-	/// A boot key forward request in the waiting phase carries a manifest
-	/// envelope other than the one the enclave booted with.
+	/// A repeated boot key forward request carries a different envelope.
 	KeyForwardBootMismatch,
 	/// The manifest has a server bridge on a port the enclave cannot bridge.
 	BridgePortOutOfRange,

@@ -268,25 +268,13 @@ fn certificate_validity(
 		)
 }
 
-/// Compare parsed document fields with the caller's expected boot inputs.
-///
-/// Check the manifest hash, PCR0-3, live-key commitment (PCR17), manifest-only
-/// commitment (PCR18), optional live auth ID (PCR20), public key and nonce absence. This function does
-/// not verify the certificate chain or signature.
+/// Check the document's binding to `inputs`, not its signature chain.
 pub(crate) fn check_binding(
 	doc: &AttestationDoc,
 	inputs: &AttestationInputs,
 ) -> Result<(), Error> {
-	// A boot that also makes an ML-DSA-87 auth key attests the P-256 key
-	// followed by the CBOR auth key ID, committed in the LiveAuth domain.
 	let expected_key = inputs.ephemeral_public_key.to_bytes();
-	let auth_key_id = doc
-		.public_key
-		.as_ref()
-		.and_then(|key| key.strip_prefix(expected_key.as_slice()));
-
-	// Check the manifest hash, PCR0-3, nonce, and PCR17 commitment to the
-	// document's public key. QOS publishes the live key before pivot startup.
+	// QOS publishes the live key before pivot startup.
 	let expected = ManifestAttestationInput {
 		manifest_hash: &inputs.manifest_hash,
 		pcr0: &inputs.pcr0,
@@ -294,18 +282,19 @@ pub(crate) fn check_binding(
 		pcr2: &inputs.pcr2,
 		pcr3: &inputs.pcr3,
 	};
-	match auth_key_id {
-		None | Some([]) => {
-			nitro::verify_attestation_doc_against_manifest_live(doc, expected)
-		}
-		Some(_) => nitro::verify_attestation_doc_against_manifest_auth::<
-			nitro::LiveAuth,
-		>(doc, expected),
+	// The live public key is the P-256 key, then the auth key ID if the boot
+	// made one.
+	let p256 = if inputs.live_auth {
+		nitro::verify_attestation_doc_against_manifest_auth::<nitro::LiveAuth>(
+			doc, expected,
+		)
+		.map(|(p256, _)| p256.map(|key| key.to_bytes()))
+	} else {
+		nitro::verify_attestation_doc_against_manifest_live(doc, expected)
+			.map(|()| doc.public_key.as_ref().map(|key| key.to_vec()))
 	}
 	.map_err(Error::Binding)?;
-
-	// PCR17 binds the manifest to the live P-256 key.
-	if auth_key_id.is_none() {
+	if p256.as_ref() != Some(&expected_key) {
 		return Err(Error::PublicKeyMismatch);
 	}
 
@@ -651,7 +640,8 @@ mod tests {
 
 	#[test]
 	fn live_attestation_binds_the_p256_key_and_auth_id_separately() {
-		let inputs = sample_inputs(1);
+		let mut inputs = sample_inputs(1);
+		inputs.live_auth = true;
 		let p256_key = inputs.ephemeral_public_key.to_bytes();
 		let auth_key_id = EphemeralKeys::from_seed(
 			EphemeralSeed::from_file_contents(&format!(
@@ -670,7 +660,7 @@ mod tests {
 				&encoded_id,
 			)
 			.unwrap();
-		let signed_doc = unsafe_attestation_doc_from_der(&mock_document(
+		let mut doc = unsafe_attestation_doc_from_der(&mock_document(
 			&enclave_mock_nsm(&inputs, true),
 			&inputs,
 		))
@@ -683,11 +673,10 @@ mod tests {
 				doc.timestamp,
 			)
 		};
-		let mut doc = signed_doc;
 		doc.public_key =
 			Some(ByteBuf::from([p256_key.as_slice(), &encoded_id].concat()));
 		doc.pcrs.insert(20, ByteBuf::from(commitment.to_vec()));
-		assert!(verify(&doc).is_ok());
+		verify(&doc).unwrap();
 		for index in [17, 20] {
 			let mut changed = doc.clone();
 			changed.pcrs.insert(index, ByteBuf::from(vec![0u8; 48]));

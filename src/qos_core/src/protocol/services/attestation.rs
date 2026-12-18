@@ -1,8 +1,12 @@
 use std::{collections::BTreeSet, ops::Deref as _};
 
+use qos_key_set::EphemeralKeys;
 use qos_nsm::{
 	NsmProvider,
-	nitro::{self, ManifestCommitmentKind, PcrCommitment},
+	nitro::{
+		self, Live, LiveAuth, ManifestCommitmentKind, PcrCommitment, Setup,
+		SetupAuth,
+	},
 	types::{NsmDigest, NsmRequest, NsmResponse},
 };
 
@@ -32,7 +36,7 @@ pub(in crate::protocol) fn current_attestation_doc(
 				matches!(manifest_envelope, VersionedManifestEnvelope::V3(_))
 					.then(|| state.handles.get_ephemeral_keys())
 					.transpose()?;
-			let auth = keys.as_ref().map(qos_key_set::EphemeralKeys::auth_key);
+			let auth = keys.as_ref().map(EphemeralKeys::auth_key);
 			(ephemeral_commitment(Some(&p256), auth), auth.map(encode_auth_key))
 		};
 
@@ -61,7 +65,7 @@ pub(super) fn get_post_boot_attestation_doc(
 pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 	attestor: &dyn NsmProvider,
 	manifest_hash: &[u8],
-	setup_ephemeral_public_key: &[u8],
+	setup_p256_key: Option<&[u8]>,
 	live_ephemeral_public_key: &[u8],
 	setup_auth_id: Option<&[u8]>,
 	live_auth_id: Option<&[u8]>,
@@ -79,19 +83,19 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 		)));
 	}
 
-	let expected_setup_pcr = if setup_ephemeral_public_key.is_empty() {
-		Ok(nitro::MANIFEST_COMMITMENT_INITIAL_PCR)
-	} else {
-		let commitment = nitro::manifest_pcr_commitment::<nitro::Setup>(
+	let expected_setup_pcr = if let Some(setup_p256_key) = setup_p256_key {
+		let commitment = nitro::manifest_pcr_commitment::<Setup>(
 			manifest_hash,
-			setup_ephemeral_public_key,
+			setup_p256_key,
 		);
 
 		extend_commitment_pcr(attestor, max_pcrs, &locked_pcrs, &commitment)
+	} else {
+		Ok(nitro::MANIFEST_COMMITMENT_INITIAL_PCR)
 	}?;
 
 	let expected_live_pcr = {
-		let commitment = nitro::manifest_pcr_commitment::<nitro::Live>(
+		let commitment = nitro::manifest_pcr_commitment::<Live>(
 			manifest_hash,
 			live_ephemeral_public_key,
 		);
@@ -105,10 +109,7 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 				attestor,
 				max_pcrs,
 				&locked_pcrs,
-				&nitro::auth_pcr_commitment::<nitro::SetupAuth>(
-					manifest_hash,
-					id,
-				),
+				&nitro::auth_pcr_commitment::<SetupAuth>(manifest_hash, id),
 			)
 		})
 		.transpose()?;
@@ -118,10 +119,7 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 				attestor,
 				max_pcrs,
 				&locked_pcrs,
-				&nitro::auth_pcr_commitment::<nitro::LiveAuth>(
-					manifest_hash,
-					id,
-				),
+				&nitro::auth_pcr_commitment::<LiveAuth>(manifest_hash, id),
 			)
 		})
 		.transpose()?;
@@ -149,16 +147,13 @@ pub(in crate::protocol::services) fn lock_manifest_commitment_pcr_bank(
 	}
 	require_all_pcrs_locked(max_pcrs, &post_lock_locked_pcrs)?;
 
-	verify_locked_commitment_pcr::<nitro::Setup>(
-		attestor,
-		&expected_setup_pcr,
-	)?;
-	verify_locked_commitment_pcr::<nitro::Live>(attestor, &expected_live_pcr)?;
+	verify_locked_commitment_pcr::<Setup>(attestor, &expected_setup_pcr)?;
+	verify_locked_commitment_pcr::<Live>(attestor, &expected_live_pcr)?;
 	if let Some(setup) = setup_auth {
-		verify_locked_commitment_pcr::<nitro::SetupAuth>(attestor, &setup)?;
+		verify_locked_commitment_pcr::<SetupAuth>(attestor, &setup)?;
 	}
 	if let Some(live) = live_auth {
-		verify_locked_commitment_pcr::<nitro::LiveAuth>(attestor, &live)?;
+		verify_locked_commitment_pcr::<LiveAuth>(attestor, &live)?;
 	}
 	verify_locked_commitment_pcr::<nitro::ManifestOnly>(
 		attestor,
@@ -278,7 +273,7 @@ fn require_all_pcrs_locked(
 	Ok(())
 }
 
-fn unexpected_nsm_response(response: &NsmResponse) -> ProtocolError {
+pub(super) fn unexpected_nsm_response(response: &NsmResponse) -> ProtocolError {
 	attest_error(format!("unexpected NSM response: {response:?}"))
 }
 
@@ -322,7 +317,7 @@ mod tests {
 		lock_manifest_commitment_pcr_bank(
 			&attestor,
 			&manifest_hash,
-			&setup_ephemeral_public_key,
+			Some(&setup_ephemeral_public_key),
 			&live_ephemeral_public_key,
 			None,
 			None,
@@ -376,7 +371,7 @@ mod tests {
 		lock_manifest_commitment_pcr_bank(
 			&first,
 			&manifest_hash,
-			&[2u8; 65],
+			Some(&[2u8; 65]),
 			&[3u8; 65],
 			None,
 			None,
@@ -387,7 +382,7 @@ mod tests {
 		lock_manifest_commitment_pcr_bank(
 			&second,
 			&manifest_hash,
-			&[4u8; 65],
+			Some(&[4u8; 65]),
 			&[5u8; 65],
 			None,
 			None,

@@ -1,15 +1,16 @@
 //! Quorum protocol state machine
+use qos_nsm::NsmProvider;
+use qos_p256::P256Pair;
+
 use super::{
 	error::ProtocolError,
 	msg::ProtocolMsg,
 	services::{
 		boot::{LiveKeys, SetupKeys},
-		key::KeyForwardTarget,
-		provision::{SecretBuilder, ShareTargets},
+		provision::{OneTimeTarget, SecretBuilder, ShareTargets},
 	},
 };
 use crate::handles::Handles;
-use qos_nsm::NsmProvider;
 
 /// Enclave phase
 #[derive(
@@ -219,10 +220,8 @@ pub(crate) struct ProtocolState {
 	pub handles: Handles,
 	pub(crate) setup_keys: Option<SetupKeys>,
 	pub share_targets: Option<ShareTargets>,
-	pub key_forward_target: Option<KeyForwardTarget>,
+	pub key_forward_target: Option<Box<OneTimeTarget>>,
 	pending_live_ephemeral_keys: Option<LiveKeys>,
-	/// Whether a manifest may ask for a client bridge: the enclave has egress
-	/// support and its control socket is VSOCK.
 	pub client_bridges: bool,
 	phase: ProtocolPhase,
 }
@@ -261,21 +260,7 @@ impl ProtocolState {
 		self.phase
 	}
 
-	fn drop_expired_targets(&mut self) -> Result<(), ProtocolError> {
-		if self.share_targets.is_none() && self.key_forward_target.is_none() {
-			return Ok(());
-		}
-		let now_ms = self.attestor.timestamp_ms()?;
-		if let Some(targets) = &mut self.share_targets {
-			targets.drop_expired(now_ms);
-		}
-		self.key_forward_target.take_if(|target| !target.usable_at(now_ms));
-		Ok(())
-	}
-
-	pub(crate) fn setup_p256(
-		&self,
-	) -> Result<&qos_p256::P256Pair, ProtocolError> {
+	pub(crate) fn setup_p256(&self) -> Result<&P256Pair, ProtocolError> {
 		self.setup_keys
 			.as_ref()
 			.and_then(SetupKeys::p256)
@@ -287,10 +272,7 @@ impl ProtocolState {
 	}
 
 	#[cfg(test)]
-	pub(crate) fn set_pending_live_ephemeral_key(
-		&mut self,
-		key: qos_p256::P256Pair,
-	) {
+	pub(crate) fn set_pending_live_ephemeral_key(&mut self, key: P256Pair) {
 		self.set_pending_live_ephemeral_keys(LiveKeys {
 			p256: key,
 			auth: None,
@@ -309,8 +291,15 @@ impl ProtocolState {
 		&mut self,
 		msg_req: &ProtocolMsg,
 	) -> ProtocolMsg {
-		if let Err(e) = self.drop_expired_targets() {
-			return ProtocolMsg::ProtocolErrorResponse(e);
+		if self.share_targets.is_some() || self.key_forward_target.is_some() {
+			let now_ms = match self.attestor.timestamp_ms() {
+				Ok(now_ms) => now_ms,
+				Err(e) => return ProtocolMsg::ProtocolErrorResponse(e.into()),
+			};
+			if let Some(targets) = &mut self.share_targets {
+				targets.drop_expired(now_ms);
+			}
+			self.key_forward_target.take_if(|target| !target.usable_at(now_ms));
 		}
 		for route in &self.routes() {
 			match route.try_msg(msg_req, self) {
@@ -550,29 +539,23 @@ mod handlers {
 		req: &ProtocolMsg,
 		state: &mut ProtocolState,
 	) -> ProtocolRouteResponse {
-		match req {
-			ProtocolMsg::SharePostRequest { .. } => {
-				Some(Err(ProtocolMsg::ProtocolErrorResponse(
-					ProtocolError::ShareHolderUnauthenticated,
-				)))
-			}
-			ProtocolMsg::SharePostAuthRequest {
-				member,
-				envelope,
-				member_key,
-				signature,
-			} => {
-				let post =
-					provision::SharePost { envelope, member_key, signature };
-				let result = provision::post_share(member, &post, state)
-					.map(|reconstructed| ProtocolMsg::ProvisionResponse {
-						reconstructed,
-					})
-					.map_err(ProtocolMsg::ProtocolErrorResponse);
+		if let ProtocolMsg::SharePostAuthRequest {
+			member,
+			envelope,
+			member_key,
+			signature,
+		} = req
+		{
+			let post = provision::SharePost { envelope, member_key, signature };
+			let result = provision::post_share(member, &post, state)
+				.map(|reconstructed| ProtocolMsg::ProvisionResponse {
+					reconstructed,
+				})
+				.map_err(ProtocolMsg::ProtocolErrorResponse);
 
-				Some(result)
-			}
-			_ => None,
+			Some(result)
+		} else {
+			None
 		}
 	}
 
@@ -636,7 +619,7 @@ mod handlers {
 		if let ProtocolMsg::LiveAttestationDocRequest = req {
 			let result = attestation::current_attestation_doc(state)
 				.map(|(nsm_response, ephemeral_auth_key, manifest_envelope)| {
-					let manifest_envelope = Some(Box::new(manifest_envelope));
+					let manifest_envelope = Box::new(manifest_envelope);
 					match ephemeral_auth_key {
 						Some(ephemeral_auth_key) => {
 							ProtocolMsg::LiveAttestationDocAuthResponse {
@@ -647,7 +630,7 @@ mod handlers {
 						}
 						None => ProtocolMsg::LiveAttestationDocResponse {
 							nsm_response,
-							manifest_envelope,
+							manifest_envelope: Some(manifest_envelope),
 						},
 					}
 				})

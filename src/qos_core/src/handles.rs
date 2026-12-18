@@ -134,7 +134,7 @@ impl Handles {
 		keys: &LiveKeys,
 	) -> Result<(), ProtocolError> {
 		self.put_ephemeral_key(&keys.p256)?;
-		if let Some((seed_file, _)) = &keys.auth {
+		if let Some(seed_file) = &keys.auth {
 			Self::write_as_read_only(
 				self.ephemeral_seed_path(),
 				seed_file.as_bytes(),
@@ -331,15 +331,12 @@ impl Handles {
 	}
 }
 
-/// The file beside `ephemeral_key_path` that holds the ephemeral auth key
-/// seed: `-auth` goes before a `.key` extension, as in
-/// `/qos.ephemeral-auth.key` beside `/qos.ephemeral.key`, or after the
-/// whole file name otherwise, so the two paths always differ.
+/// The auth key seed file path beside `ephemeral_key_path`.
 #[must_use]
 pub fn ephemeral_auth_seed_path(ephemeral_key_path: &Path) -> PathBuf {
 	let name = ephemeral_key_path
 		.file_name()
-		.map(|name| name.to_string_lossy().into_owned())
+		.map(|name| name.to_string_lossy())
 		.unwrap_or_default();
 	let auth_name = match name.strip_suffix(".key") {
 		Some(stem) => format!("{stem}-auth.key"),

@@ -11,6 +11,7 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
+use qos_p256::P256Public;
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -381,57 +382,6 @@ pub fn verify_attestation_doc_manifest_commitment<
 	verify_attestation_doc_pcr(attestation_doc, K::PCR_INDEX, &expected)
 }
 
-/// Verify the auth key ID commitment and the P-256 key commitment beside it.
-///
-/// The attested public key is the P-256 key followed by the CBOR auth key
-/// ID. A setup document may hold only the auth key ID, in which case the
-/// setup P-256 commitment PCR must be unextended.
-///
-/// # Errors
-///
-/// Returns [`AttestError`] if validation fails.
-pub fn verify_attestation_doc_auth_commitment<K: AuthCommitmentKind>(
-	attestation_doc: &AttestationDoc,
-	manifest_hash: &[u8],
-) -> Result<(), AttestError> {
-	require_attestable_pcrs(attestation_doc)?;
-	let public_key: &[u8] = attestation_doc
-		.public_key
-		.as_deref()
-		.ok_or(AttestError::MissingPubKey)?;
-	let (p256_pcr, auth_id) = if K::PCR_INDEX == SetupAuth::PCR_INDEX
-		&& public_key.len() < P256_PUBLIC_LEN
-	{
-		(MANIFEST_COMMITMENT_INITIAL_PCR, public_key)
-	} else {
-		let (p256, auth_id) = public_key
-			.split_at_checked(P256_PUBLIC_LEN)
-			.ok_or(AttestError::InvalidPubKey)?;
-		qos_p256::P256Public::from_bytes(p256)
-			.map_err(|_| AttestError::InvalidPubKey)?;
-		(
-			expected_manifest_commitment_pcr::<K::PublicKey>(
-				manifest_hash,
-				p256,
-			)?,
-			auth_id,
-		)
-	};
-	if auth_id.is_empty() {
-		return Err(AttestError::InvalidPubKey);
-	}
-	verify_attestation_doc_pcr(
-		attestation_doc,
-		K::PublicKey::PCR_INDEX,
-		&p256_pcr,
-	)?;
-	verify_attestation_doc_pcr(
-		attestation_doc,
-		K::PCR_INDEX,
-		&expected_auth_commitment_pcr::<K>(manifest_hash, auth_id)?,
-	)
-}
-
 /// Verify the manifest-only PCR18 commitment.
 ///
 /// Kept separate from [`verify_attestation_doc_against_manifest`] for documents
@@ -511,15 +461,18 @@ pub fn verify_attestation_doc_against_manifest<K: PublicKeyCommitmentKind>(
 	Ok(())
 }
 
-/// Verify a QOS attestation document that also attests an auth key ID.
+/// Verify an auth-committing attestation; return its P-256 key and auth ID.
 ///
 /// # Errors
 ///
 /// Returns [`AttestError`] if validation fails.
-pub fn verify_attestation_doc_against_manifest_auth<K: AuthCommitmentKind>(
-	attestation_doc: &AttestationDoc,
+pub fn verify_attestation_doc_against_manifest_auth<
+	'a,
+	K: AuthCommitmentKind,
+>(
+	attestation_doc: &'a AttestationDoc,
 	expected: ManifestAttestationInput<'_>,
-) -> Result<(), AttestError> {
+) -> Result<(Option<P256Public>, &'a [u8]), AttestError> {
 	verify_attestation_doc_against_user_input(
 		attestation_doc,
 		expected.manifest_hash,
@@ -528,10 +481,45 @@ pub fn verify_attestation_doc_against_manifest_auth<K: AuthCommitmentKind>(
 		expected.pcr2,
 		expected.pcr3,
 	)?;
-	verify_attestation_doc_auth_commitment::<K>(
+	require_attestable_pcrs(attestation_doc)?;
+	let public_key: &[u8] = attestation_doc
+		.public_key
+		.as_deref()
+		.ok_or(AttestError::MissingPubKey)?;
+	let (p256_pcr, p256, auth_id) = if K::PCR_INDEX == SetupAuth::PCR_INDEX
+		&& public_key.len() < P256_PUBLIC_LEN
+	{
+		(MANIFEST_COMMITMENT_INITIAL_PCR, None, public_key)
+	} else {
+		let (p256, auth_id) = public_key
+			.split_at_checked(P256_PUBLIC_LEN)
+			.ok_or(AttestError::InvalidPubKey)?;
+		(
+			expected_manifest_commitment_pcr::<K::PublicKey>(
+				expected.manifest_hash,
+				p256,
+			)?,
+			Some(
+				P256Public::from_bytes(p256)
+					.map_err(|_| AttestError::InvalidPubKey)?,
+			),
+			auth_id,
+		)
+	};
+	if auth_id.is_empty() {
+		return Err(AttestError::InvalidPubKey);
+	}
+	verify_attestation_doc_pcr(
 		attestation_doc,
-		expected.manifest_hash,
-	)
+		K::PublicKey::PCR_INDEX,
+		&p256_pcr,
+	)?;
+	verify_attestation_doc_pcr(
+		attestation_doc,
+		K::PCR_INDEX,
+		&expected_auth_commitment_pcr::<K>(expected.manifest_hash, auth_id)?,
+	)?;
+	Ok((p256, auth_id))
 }
 
 /// Verify a setup/boot QOS attestation document.
@@ -1665,6 +1653,42 @@ mod test {
 		.unwrap_err();
 
 		assert!(matches!(err, AttestError::DifferentPcr3 { .. }));
+	}
+
+	#[test]
+	fn auth_commitments_hash_only_the_auth_id_and_manifest() {
+		const MANIFEST_HASH: [u8; 32] = [1; 32];
+		const KEY_ID_RECORD_HEX: &str = "a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4";
+		let value = qos_hex::decode(KEY_ID_RECORD_HEX).unwrap();
+		assert_eq!(SetupAuth::PCR_INDEX, 19);
+		assert_eq!(LiveAuth::PCR_INDEX, 20);
+		for (domain, pcr) in [
+			(
+				"qos-setup-auth-key-pcr-commitment-v1",
+				expected_auth_commitment_pcr::<SetupAuth>(
+					&MANIFEST_HASH,
+					&value,
+				),
+			),
+			(
+				"qos-live-auth-key-pcr-commitment-v1",
+				expected_auth_commitment_pcr::<LiveAuth>(
+					&MANIFEST_HASH,
+					&value,
+				),
+			),
+		] {
+			let preimage = format!(
+				r#"{{"domain":"{domain}","ephemeralKeyId":"{KEY_ID_RECORD_HEX}","manifestHash":"{}"}}"#,
+				qos_hex::encode(&MANIFEST_HASH),
+			);
+			let independent = Sha384::new()
+				.chain_update([0u8; 48])
+				.chain_update(Sha384::digest(preimage))
+				.finalize()
+				.to_vec();
+			assert_eq!(pcr.unwrap().as_slice(), independent, "{domain}");
+		}
 	}
 
 	// #[test]

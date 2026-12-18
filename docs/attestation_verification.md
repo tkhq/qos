@@ -37,11 +37,10 @@ This guide assumes the [v3 hybrid transport settings](boot_standard.md#manifest-
    `manifest.enclave.pcr0..pcr3` byte-for-byte. Require every PCR index 0 through
    31 to be present.
 
-7. **Validate the ephemeral keys.** At setup, `public_key` contains only
-   the CBOR-encoded `EphemeralKeyId` record.
-   A live document prefixes that record with the 130-byte P-256 public key
-   (uncompressed encryption point followed by signing point). Require the
-   ID to match the supplied ML-DSA-87 auth key.
+7. **Validate the ephemeral keys.** A setup `public_key` is only the CBOR
+   `EphemeralKeyId` record. A live one prefixes it with the 130-byte P-256
+   key (encryption point, then signing point). Require the ID to match the
+   supplied ML-DSA-87 auth key.
 
 8. **Verify key commitments.** At setup require PCR16 to be zero and check
    the manifest hash and encoded ID record against PCR19. For live keys,

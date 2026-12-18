@@ -5,8 +5,9 @@ use std::{collections::HashSet, fmt};
 use aws_nitro_enclaves_nsm_api::api::AttestationDoc;
 use qos_crypto::sha_256;
 use qos_key_set::{
-	Envelope, EphemeralKeyId, EphemeralKeys, SignedTarget, TypedKeyId,
-	VerifyingKey, domain::EncryptionDomain, seed::EphemeralSeed,
+	Envelope, EphemeralKeyId, EphemeralKeys, Error as KeySetError,
+	SignedTarget, TypedKeyId, VerifyingKey, domain::EncryptionDomain,
+	seed::EphemeralSeed,
 };
 use qos_nsm::{
 	nitro::{
@@ -16,7 +17,7 @@ use qos_nsm::{
 	},
 	types::NsmResponse,
 };
-use qos_p256::{P256Pair, P256Public};
+use qos_p256::{P256Pair, P256Public, SecretBytes};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -749,7 +750,7 @@ impl ManifestEnvelope {
 }
 
 /// Setup key requirements selected by the approved transports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum EphemeralKinds {
 	/// Both transports use P-256.
 	P256,
@@ -768,7 +769,8 @@ impl EphemeralKinds {
 			(Transport::MlKem1024P384 {}, Transport::MlKem1024P384 {}) => {
 				Self::Hybrid
 			}
-			_ => Self::Both,
+			(Transport::P256 {}, Transport::MlKem1024P384 {})
+			| (Transport::MlKem1024P384 {}, Transport::P256 {}) => Self::Both,
 		}
 	}
 
@@ -782,38 +784,45 @@ impl EphemeralKinds {
 		}
 	}
 
-	/// Verify PCR16 and, for hybrid boots, the setup auth key ID in PCR19.
+	/// Verify the setup attestation; return its P-256 key and auth ID record.
 	///
 	/// # Errors
 	///
 	/// Returns [`AttestError`] if validation fails.
-	pub fn verify_setup_attestation(
+	pub fn verify_setup_attestation<'a>(
 		self,
-		attestation_doc: &AttestationDoc,
+		attestation_doc: &'a AttestationDoc,
 		expected: ManifestAttestationInput<'_>,
-	) -> Result<(), AttestError> {
+	) -> Result<(Option<P256Public>, &'a [u8]), AttestError> {
 		let bytes = attestation_doc
 			.public_key
 			.as_deref()
 			.ok_or(AttestError::MissingPubKey)?;
-		let valid = match self {
-			Self::P256 => bytes.len() == P256_PUBLIC_LEN,
-			Self::Hybrid => bytes.len() < P256_PUBLIC_LEN,
-			Self::Both => bytes.len() > P256_PUBLIC_LEN,
-		};
-		if !valid {
-			return Err(AttestError::InvalidPubKey);
-		}
-		if self == Self::P256 {
-			verify_attestation_doc_against_manifest_setup(
-				attestation_doc,
-				expected,
-			)
-		} else {
-			verify_attestation_doc_against_manifest_auth::<SetupAuth>(
-				attestation_doc,
-				expected,
-			)
+		match self {
+			Self::P256 if bytes.len() == P256_PUBLIC_LEN => {
+				verify_attestation_doc_against_manifest_setup(
+					attestation_doc,
+					expected,
+				)?;
+				let p256 = P256Public::from_bytes(bytes)
+					.map_err(|_| AttestError::InvalidPubKey)?;
+				Ok((Some(p256), &[]))
+			}
+			Self::Hybrid if bytes.len() < P256_PUBLIC_LEN => {
+				verify_attestation_doc_against_manifest_auth::<SetupAuth>(
+					attestation_doc,
+					expected,
+				)
+			}
+			Self::Both if bytes.len() > P256_PUBLIC_LEN => {
+				verify_attestation_doc_against_manifest_auth::<SetupAuth>(
+					attestation_doc,
+					expected,
+				)
+			}
+			Self::P256 | Self::Hybrid | Self::Both => {
+				Err(AttestError::InvalidPubKey)
+			}
 		}
 	}
 }
@@ -821,35 +830,25 @@ impl EphemeralKinds {
 /// Why [`encrypt_to_attested_target`] refused an enclave's target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttestedTargetError {
-	/// The attestation document's `user_data` is not the approved manifest
-	/// hash.
+	/// `user_data` is not the approved manifest hash.
 	UserData,
-	/// The attested key ID, the auth key or the target failed a
-	/// `qos_key_set` check, or encryption failed.
-	KeySet(qos_key_set::Error),
+	/// A `qos_key_set` check or encryption failed.
+	KeySet(KeySetError),
 }
 
-impl From<qos_key_set::Error> for AttestedTargetError {
-	fn from(err: qos_key_set::Error) -> Self {
+impl From<KeySetError> for AttestedTargetError {
+	fn from(err: KeySetError) -> Self {
 		Self::KeySet(err)
 	}
 }
 
-/// Run the sender checks on an enclave's one-time target and encrypt
-/// `plaintext` to it for `domain`.
-///
-/// Extract `attested_key_id` from a verified setup document with
-/// [`EphemeralKinds::split_public_key`].
-/// `attested_user_data` is that document's `user_data`. `auth_key` is the
-/// ephemeral auth key record received beside it.
+/// Encrypt `plaintext` to an enclave's attested one-time target for `domain`.
 ///
 /// # Errors
 ///
 /// Returns [`AttestedTargetError::UserData`] if `attested_user_data` is
-/// not `manifest_hash`, and [`AttestedTargetError::KeySet`] if
-/// `attested_key_id` is not an ephemeral key ID, `auth_key` is not
-/// the key record of its auth key id, or the target does not verify for
-/// `domain` and `manifest_hash`.
+/// not `manifest_hash`, or [`AttestedTargetError::KeySet`] if the key ID,
+/// auth key or target does not verify.
 pub fn encrypt_to_attested_target(
 	attested_key_id: &[u8],
 	attested_user_data: &[u8],
@@ -867,7 +866,6 @@ pub fn encrypt_to_attested_target(
 	Ok(target.verify(&auth_key, domain, manifest_hash)?.encrypt(plaintext)?)
 }
 
-/// Provisioning keys stay in protocol memory until handoff or failure.
 pub(crate) enum SetupKeys {
 	P256(P256Pair),
 	Hybrid(EphemeralKeys),
@@ -912,18 +910,18 @@ impl SetupKeys {
 	}
 }
 
-/// Live keys are committed at boot and published after provisioning.
+// Committed at boot and published only after provisioning.
 pub(crate) struct LiveKeys {
 	pub(crate) p256: P256Pair,
-	pub(crate) auth: Option<(Zeroizing<String>, EphemeralKeys)>,
+	pub(crate) auth: Option<Zeroizing<String>>,
 }
 
 impl LiveKeys {
-	fn generate(v3: bool) -> Result<Self, ProtocolError> {
+	fn generate(v3: bool) -> Result<(Self, Option<Vec<u8>>), ProtocolError> {
 		let p256 = P256Pair::generate()?;
-		let auth = v3
+		let (auth, auth_id) = v3
 			.then(|| {
-				let mut seed = qos_p256::SecretBytes::<32>::zeroed();
+				let mut seed = SecretBytes::<32>::zeroed();
 				getrandom::fill(&mut seed[..]).map_err(|_| {
 					ProtocolError::FailedToGenerateEphemeralSeed
 				})?;
@@ -933,14 +931,14 @@ impl LiveKeys {
 				let keys = EphemeralSeed::from_file_contents(&file)
 					.and_then(EphemeralKeys::from_seed)
 					.map_err(|_| ProtocolError::KeySetCrypto)?;
-				Ok::<_, ProtocolError>((file, keys))
+				Ok::<_, ProtocolError>((file, keys.auth_key().id().to_cbor()))
 			})
-			.transpose()?;
-		Ok(Self { p256, auth })
+			.transpose()?
+			.unzip();
+		Ok((Self { p256, auth }, auth_id))
 	}
 }
 
-/// Attested keys in P-256 then auth ID order.
 pub(crate) fn ephemeral_commitment(
 	p256: Option<&P256Public>,
 	auth: Option<&VerifyingKey<EphemeralKeyId>>,
@@ -952,14 +950,10 @@ pub(crate) fn ephemeral_commitment(
 	committed
 }
 
-/// An ephemeral auth key as base64url of its CBOR COSE key record.
 pub(crate) fn encode_auth_key(key: &VerifyingKey<EphemeralKeyId>) -> String {
 	qos_hex::base64url::encode(&key.to_cbor())
 }
 
-/// Reject a client bridge when `client_bridges` is false, since the enclave
-/// could never start it, and a server bridge on a port the enclave cannot
-/// bridge.
 fn check_bridge_support(
 	manifest_envelope: &VersionedManifestEnvelope,
 	client_bridges: bool,
@@ -988,14 +982,22 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	state: &mut ProtocolState,
 	manifest_envelope: &VersionedManifestEnvelope,
 	pivot: &[u8],
-) -> Result<(NsmResponse, Hash256), ProtocolError> {
+) -> Result<(NsmResponse, Hash256, Option<String>), ProtocolError> {
 	// 1. Check signatures over the manifest envelope.
 	manifest_envelope.check_approvals()?;
 	if manifest_envelope.has_share_set_approvals() {
 		return Err(ProtocolError::BadShareSetApprovals);
 	}
-	if let VersionedManifestEnvelope::V3(envelope) = manifest_envelope {
-		envelope.manifest.check_pivot_env()?;
+	if let VersionedManifestEnvelope::V3(envelope) = manifest_envelope
+		&& envelope
+			.manifest
+			.workloads
+			.pivot()
+			.env
+			.as_ref()
+			.is_some_and(|env| !env.vars().is_empty())
+	{
+		return Err(ProtocolError::PivotEnvNotSupported);
 	}
 	check_bridge_support(manifest_envelope, state.client_bridges)?;
 	let actual_hash = sha_256(pivot);
@@ -1010,26 +1012,25 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 	// 2. Generate the setup keys and the post-provision live keys.
 	let kinds = EphemeralKinds::of(manifest_envelope);
 	let setup_ephemeral_keys = SetupKeys::generate(kinds)?;
-	let live_ephemeral_keys = LiveKeys::generate(matches!(
+	let (live_ephemeral_keys, live_auth_id) = LiveKeys::generate(matches!(
 		manifest_envelope,
 		VersionedManifestEnvelope::V3(_)
 	))?;
 	let setup_ephemeral_public_key = setup_ephemeral_keys.commitment();
 	let live_ephemeral_public_key =
 		live_ephemeral_keys.p256.public_key().to_bytes();
+	let ephemeral_auth_key = setup_ephemeral_keys
+		.auth()
+		.map(|keys| encode_auth_key(keys.auth_key()));
 	let manifest_hash = manifest_envelope.manifest_hash();
 
 	// 3. Finalize PCR state before publishing boot files.
-	let (setup, setup_auth_id) =
+	let (setup_p256_key, setup_auth_id) =
 		kinds.split_public_key(&setup_ephemeral_public_key);
-	let live_auth_id = live_ephemeral_keys
-		.auth
-		.as_ref()
-		.map(|(_, keys)| keys.auth_key().id().to_cbor());
 	attestation::lock_manifest_commitment_pcr_bank(
 		&*state.attestor,
 		&manifest_hash,
-		setup,
+		(!setup_p256_key.is_empty()).then_some(setup_p256_key),
 		&live_ephemeral_public_key,
 		(!setup_auth_id.is_empty()).then_some(setup_auth_id),
 		live_auth_id.as_deref(),
@@ -1051,7 +1052,7 @@ pub(in crate::protocol::services) fn put_manifest_and_pivot(
 
 	// 5. Return the NSM Response containing COSE Sign1 encoded attestation
 	// document.
-	Ok((nsm_response, manifest_hash))
+	Ok((nsm_response, manifest_hash, ephemeral_auth_key))
 }
 
 pub(in crate::protocol) fn boot_standard(
@@ -1060,20 +1061,22 @@ pub(in crate::protocol) fn boot_standard(
 	pivot: &[u8],
 ) -> Result<(NsmResponse, Option<String>), ProtocolError> {
 	let manifest_envelope = manifest_envelope.into();
-	if let VersionedManifestEnvelope::V3(envelope) = &manifest_envelope {
-		envelope.manifest.check_share_set()?;
-	}
-	let (nsm_response, manifest_hash) =
+	let share_targets = match &manifest_envelope {
+		VersionedManifestEnvelope::V3(envelope) => {
+			let threshold = envelope.manifest.check_share_set()?;
+			(envelope.manifest.share_post_transport
+				== (Transport::MlKem1024P384 {}))
+			.then_some((&envelope.manifest, threshold))
+		}
+		VersionedManifestEnvelope::V2(_)
+		| VersionedManifestEnvelope::V1(_)
+		| VersionedManifestEnvelope::V0(_) => None,
+	};
+	let (nsm_response, manifest_hash, ephemeral_auth_key) =
 		put_manifest_and_pivot(state, &manifest_envelope, pivot)?;
-	let auth = state.setup_keys.as_ref().and_then(|keys| keys.auth());
-	let ephemeral_auth_key = auth.map(|keys| encode_auth_key(keys.auth_key()));
-	if let VersionedManifestEnvelope::V3(envelope) = &manifest_envelope
-		&& envelope.manifest.share_post_transport
-			== (Transport::MlKem1024P384 {})
-	{
-		state.share_targets =
-			Some(ShareTargets::new(&envelope.manifest, manifest_hash));
-	}
+	state.share_targets = share_targets.map(|(manifest, threshold)| {
+		ShareTargets::new(manifest, threshold, manifest_hash)
+	});
 	Ok((nsm_response, ephemeral_auth_key))
 }
 
@@ -1082,7 +1085,8 @@ mod test {
 	use std::path::Path;
 
 	use qos_key_set::{
-		OperatorKeys, domain::MANIFEST_APPROVAL, seed::OperatorSeed,
+		OperatorKeys, domain::MANIFEST_APPROVAL, legacy::P256KeyId,
+		seed::OperatorSeed,
 	};
 	use qos_nsm::nitro;
 	use qos_nsm::{
@@ -1358,18 +1362,10 @@ mod test {
 		pivot: &[u8],
 		(share_post_transport, key_forward_transport): (Transport, Transport),
 	) -> ManifestEnvelopeV3 {
-		let operator = OperatorKeys::from_seed(
-			OperatorSeed::from_file_contents(&format!(
-				"op-seed-v1:{}",
-				qos_hex::encode(&[1; 32])
-			))
-			.unwrap(),
-		)
-		.unwrap();
+		let operator = operator();
 		let quorum_public = P256Pair::generate().unwrap().public_key();
-		let quorum_key =
-			qos_key_set::legacy::P256KeyId::from_public_key(&quorum_public);
-		let share_holder = qos_key_set::legacy::P256KeyId::from_public_key(
+		let quorum_key = P256KeyId::from_public_key(&quorum_public);
+		let share_holder = P256KeyId::from_public_key(
 			&P256Pair::generate().unwrap().public_key(),
 		);
 		let member = ManifestSetMemberV3 {
@@ -1419,7 +1415,7 @@ mod test {
 		let mut key_table = vec![
 			KeyTableEntry::from(operator.auth_key()),
 			KeyTableEntry::P256LegacyKey {
-				id: *qos_key_set::TypedKeyId::key_id(&quorum_key),
+				id: *quorum_key.key_id(),
 				key: quorum_public.to_bytes(),
 			},
 		];
@@ -1598,7 +1594,6 @@ mod test {
 		);
 
 		std::fs::remove_file(pivot_file).unwrap();
-
 		std::fs::remove_file(manifest_file).unwrap();
 	}
 
@@ -2000,6 +1995,17 @@ mod test {
 		}
 	}
 
+	fn operator() -> OperatorKeys {
+		OperatorKeys::from_seed(
+			OperatorSeed::from_file_contents(&format!(
+				"op-seed-v1:{}",
+				"01".repeat(32)
+			))
+			.unwrap(),
+		)
+		.unwrap()
+	}
+
 	fn ephemeral_keys(hex: &str) -> EphemeralKeys {
 		EphemeralKeys::from_seed(
 			EphemeralSeed::from_file_contents(&format!("eph-seed-v1:{hex}"))
@@ -2019,7 +2025,7 @@ mod test {
 		let manifest_hash = sha_256(b"manifest");
 		let enclave = ephemeral_keys(&"00".repeat(32));
 		let id = enclave.auth_key().id();
-		let p256_id = qos_key_set::legacy::P256KeyId::from_public_key(
+		let p256_id = P256KeyId::from_public_key(
 			&P256Pair::from_master_seed(&[0; 32]).unwrap().public_key(),
 		);
 		let auth_id = id.to_cbor();
@@ -2039,14 +2045,7 @@ mod test {
 
 		let other_hash = sha_256(b"other manifest");
 		let p256 = p256_id.to_cbor();
-		let operator = OperatorKeys::from_seed(
-			OperatorSeed::from_file_contents(&format!(
-				"op-seed-v1:{}",
-				"01".repeat(32)
-			))
-			.unwrap(),
-		)
-		.unwrap();
+		let operator = operator();
 		let operator_id = operator.auth_key().id().to_cbor();
 		let operator_key = operator.auth_key().to_cbor();
 		let (_, other_target) = ephemeral_keys(&"01".repeat(32))
