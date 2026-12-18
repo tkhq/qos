@@ -2,7 +2,10 @@
 
 use std::{
 	collections::{BTreeMap, BTreeSet},
-	sync::Mutex,
+	sync::{
+		Arc, Mutex,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use aws_nitro_enclaves_cose::{
@@ -93,6 +96,8 @@ impl Default for MockNsmState {
 			nitro::SETUP_MANIFEST_COMMITMENT_PCR_INDEX,
 			nitro::LIVE_MANIFEST_COMMITMENT_PCR_INDEX,
 			nitro::MANIFEST_ONLY_COMMITMENT_PCR_INDEX,
+			<nitro::SetupAuth as nitro::ManifestCommitmentKind>::PCR_INDEX,
+			<nitro::LiveAuth as nitro::ManifestCommitmentKind>::PCR_INDEX,
 		] {
 			pcrs.insert(index, nitro::MANIFEST_COMMITMENT_INITIAL_PCR.to_vec());
 		}
@@ -109,6 +114,22 @@ impl Default for MockNsmState {
 #[derive(Debug, Default)]
 pub struct MockNsm {
 	state: Mutex<MockNsmState>,
+	clock: MockClock,
+}
+
+/// A handle that advances a [`MockNsm`]'s clock after the mock is moved.
+#[derive(Debug, Default, Clone)]
+pub struct MockClock(Arc<AtomicU64>);
+
+impl MockClock {
+	/// Move the clock forward by `ms` milliseconds.
+	pub fn advance(&self, ms: u64) {
+		self.0.fetch_add(ms, Ordering::SeqCst);
+	}
+
+	fn elapsed_ms(&self) -> u64 {
+		self.0.load(Ordering::SeqCst)
+	}
 }
 
 impl MockNsm {
@@ -116,6 +137,12 @@ impl MockNsm {
 	#[must_use]
 	pub fn new() -> Self {
 		Self::default()
+	}
+
+	/// A handle that moves this mock's clock forward.
+	#[must_use]
+	pub fn clock(&self) -> MockClock {
+		self.clock.clone()
 	}
 
 	/// Seed a PCR register with a value, e.g. mock measurements for
@@ -320,7 +347,8 @@ impl NsmProvider for MockNsm {
 		{
 			#[cfg(not(feature = "mock_realtime"))]
 			{
-				Ok(MOCK_ATTESTATION_DOC_TIMESTAMP)
+				Ok(MOCK_ATTESTATION_DOC_TIMESTAMP
+					.saturating_add(self.clock.elapsed_ms()))
 			}
 			#[cfg(feature = "mock_realtime")]
 			{
@@ -329,6 +357,9 @@ impl NsmProvider for MockNsm {
 					.map(|time| {
 						let ms = time.as_millis();
 						u64::try_from(ms)
+							.map(|ms| {
+								ms.saturating_add(self.clock.elapsed_ms())
+							})
 							.map_err(|_| nitro::AttestError::InvalidTimeStamp)
 					})
 					.map_err(|_| nitro::AttestError::InvalidTimeStamp)?

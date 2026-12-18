@@ -3,21 +3,28 @@
 use std::io::Error;
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use serde::{
+	Deserialize, Deserializer,
+	de::{DeserializeOwned, Error as _},
+};
+use serde_json::value::RawValue;
 
 use crate::protocol::{Hash256, ProtocolError, QosHash};
 #[cfg(test)]
 use std::net::IpAddr;
 
 use super::{
-	Approval, BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0,
-	ManifestSet, ManifestV0, Namespace, NitroConfig, RestartPolicy, ShareSet,
+	BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0, ManifestSet,
+	ManifestV0, Namespace, NitroConfig, RestartPolicy, ShareSet,
 };
 
 mod builder;
 pub mod v2;
+pub mod v3;
 
 pub use builder::{ManifestBuilder, ManifestBuilderError};
 pub use v2::{DnsConfig, ManifestEnvelopeV2, ManifestV2};
+use v3::{EnclaveMode, ManifestEnvelopeV3, ManifestV3, Transport};
 
 /// Schema version used by versioned manifest tooling.
 #[derive(
@@ -51,33 +58,55 @@ pub fn canonical_json_hash<T: serde::Serialize>(value: &T) -> Hash256 {
 	qos_json::hash(value).expect("Implements serde serialize")
 }
 
-/// Whether `buf` is a JSON object carrying a top-level `version` key.
-fn declares_a_version(buf: &[u8]) -> bool {
+fn declared_version(buf: &[u8], pointer: &str) -> Option<bool> {
 	serde_json::from_slice::<serde_json::Value>(buf)
 		.ok()
-		.and_then(|value| value.get("version").cloned())
-		.is_some()
+		.and_then(|value| value.pointer(pointer).map(|v| *v == "v3"))
 }
 
-/// Whether `buf` is a JSON envelope whose `manifest` declares a `version`.
-fn enveloped_manifest_declares_a_version(buf: &[u8]) -> bool {
-	serde_json::from_slice::<serde_json::Value>(buf)
-		.ok()
-		.and_then(|value| value.get("manifest")?.get("version").cloned())
-		.is_some()
+fn decode_declared<T, U, R>(
+	buf: &[u8],
+	is_v3: bool,
+	v3: impl FnOnce(T) -> R,
+	v2: impl FnOnce(U) -> R,
+) -> Result<R, Error>
+where
+	T: DeserializeOwned,
+	U: DeserializeOwned,
+{
+	let decoded = if is_v3 {
+		qos_json::from_slice_unique(buf).map(v3)
+	} else {
+		serde_json::from_slice(buf).map(v2)
+	};
+	decoded.map_err(|e| Error::other(e.to_string()))
 }
 
 /// A manifest decoded with schema version preserved.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize)]
 #[serde(untagged)]
 #[non_exhaustive]
 pub enum VersionedManifest {
+	/// Post-quantum JSON manifest schema.
+	V3(ManifestV3),
 	/// Explicitly versioned JSON manifest schema.
 	V2(ManifestV2),
 	/// Backwards-compatible manifest schema.
 	V1(Manifest),
 	/// Legacy original manifest schema.
 	V0(ManifestV0),
+}
+
+// Both versioned enums decode through `try_from_slice_compat` so serde input
+// keeps the declared-version routing and v3 duplicate-member rejection.
+impl<'de> Deserialize<'de> for VersionedManifest {
+	fn deserialize<D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Self, D::Error> {
+		let raw = Box::<RawValue>::deserialize(deserializer)?;
+		Self::try_from_slice_compat(raw.get().as_bytes())
+			.map_err(D::Error::custom)
+	}
 }
 
 impl From<ManifestV2> for VersionedManifest {
@@ -98,14 +127,15 @@ impl From<ManifestV0> for VersionedManifest {
 	}
 }
 
-// NOTE: This is intentionally "illegal" for the v2 variant: v2 is JSON-only,
-// but we still implement Borsh traits on the enum for v1/v0 backcompat.
 impl BorshSerialize for VersionedManifest {
 	fn serialize<W: borsh::io::Write>(
 		&self,
 		writer: &mut W,
 	) -> borsh::io::Result<()> {
 		match self {
+			Self::V3(_) => Err(borsh::io::Error::other(
+				"manifest v3 is json-only and cannot be borsh serialized",
+			)),
 			Self::V2(_) => Err(borsh::io::Error::other(
 				"manifest v2 is json-only and cannot be borsh serialized",
 			)),
@@ -130,39 +160,43 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn manifest_hash(&self) -> Hash256 {
 		match self {
+			Self::V3(manifest) => manifest.manifest_hash(),
 			Self::V2(manifest) => canonical_json_hash(manifest),
 			Self::V1(manifest) => manifest.qos_hash(),
 			Self::V0(manifest) => manifest.qos_hash(),
 		}
 	}
 
-	/// Return the manifest namespace.
+	/// Return the manifest namespace, or `None` for v3.
 	#[must_use]
-	pub fn namespace(&self) -> &Namespace {
+	pub fn namespace(&self) -> Option<&Namespace> {
 		match self {
-			Self::V2(manifest) => &manifest.namespace,
-			Self::V1(manifest) => &manifest.namespace,
-			Self::V0(manifest) => &manifest.namespace,
+			Self::V3(_) => None,
+			Self::V2(manifest) => Some(&manifest.namespace),
+			Self::V1(manifest) => Some(&manifest.namespace),
+			Self::V0(manifest) => Some(&manifest.namespace),
 		}
 	}
 
-	/// Return the manifest set authorized to approve manifest changes.
+	/// The manifest set that approves manifest changes; `None` for v3.
 	#[must_use]
-	pub fn manifest_set(&self) -> &ManifestSet {
+	pub fn manifest_set(&self) -> Option<&ManifestSet> {
 		match self {
-			Self::V2(manifest) => &manifest.manifest_set,
-			Self::V1(manifest) => &manifest.manifest_set,
-			Self::V0(manifest) => &manifest.manifest_set,
+			Self::V3(_) => None,
+			Self::V2(manifest) => Some(&manifest.manifest_set),
+			Self::V1(manifest) => Some(&manifest.manifest_set),
+			Self::V0(manifest) => Some(&manifest.manifest_set),
 		}
 	}
 
-	/// Return the share set authorized to approve share material.
+	/// The share set that approves share material; `None` for v3.
 	#[must_use]
-	pub fn share_set(&self) -> &ShareSet {
+	pub fn share_set(&self) -> Option<&ShareSet> {
 		match self {
-			Self::V2(manifest) => &manifest.share_set,
-			Self::V1(manifest) => &manifest.share_set,
-			Self::V0(manifest) => &manifest.share_set,
+			Self::V3(_) => None,
+			Self::V2(manifest) => Some(&manifest.share_set),
+			Self::V1(manifest) => Some(&manifest.share_set),
+			Self::V0(manifest) => Some(&manifest.share_set),
 		}
 	}
 
@@ -170,9 +204,41 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn enclave(&self) -> &NitroConfig {
 		match self {
+			Self::V3(manifest) => manifest.enclave.nitro_config(),
 			Self::V2(manifest) => &manifest.enclave,
 			Self::V1(manifest) => &manifest.enclave,
 			Self::V0(manifest) => &manifest.enclave,
+		}
+	}
+
+	/// Return the namespace name.
+	#[must_use]
+	pub fn namespace_name(&self) -> &str {
+		match self {
+			Self::V3(manifest) => &manifest.namespace.name,
+			Self::V2(manifest) => &manifest.namespace.name,
+			Self::V1(manifest) => &manifest.namespace.name,
+			Self::V0(manifest) => &manifest.namespace.name,
+		}
+	}
+
+	/// Return the namespace nonce.
+	#[must_use]
+	pub const fn namespace_nonce(&self) -> u32 {
+		match self {
+			Self::V3(manifest) => manifest.namespace.nonce,
+			Self::V2(manifest) => manifest.namespace.nonce,
+			Self::V1(manifest) => manifest.namespace.nonce,
+			Self::V0(manifest) => manifest.namespace.nonce,
+		}
+	}
+
+	/// The signed workload name, absent before v3.
+	#[must_use]
+	pub fn workload_name(&self) -> Option<&str> {
+		match self {
+			Self::V3(manifest) => Some(manifest.workloads.name()),
+			Self::V2(_) | Self::V1(_) | Self::V0(_) => None,
 		}
 	}
 
@@ -180,6 +246,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn pivot_hash(&self) -> &Hash256 {
 		match self {
+			Self::V3(manifest) => &manifest.workloads.pivot().hash,
 			Self::V2(manifest) => &manifest.pivot.hash,
 			Self::V1(manifest) => &manifest.pivot.hash,
 			Self::V0(manifest) => &manifest.pivot.hash,
@@ -190,6 +257,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn restart(&self) -> RestartPolicy {
 		match self {
+			Self::V3(manifest) => manifest.workloads.pivot().restart,
 			Self::V2(manifest) => manifest.pivot.restart,
 			Self::V1(manifest) => manifest.pivot.restart,
 			Self::V0(manifest) => manifest.pivot.restart,
@@ -200,6 +268,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn args(&self) -> &[String] {
 		match self {
+			Self::V3(manifest) => &manifest.workloads.pivot().args,
 			Self::V2(manifest) => &manifest.pivot.args,
 			Self::V1(manifest) => &manifest.pivot.args,
 			Self::V0(manifest) => &manifest.pivot.args,
@@ -210,6 +279,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn bridge_config(&self) -> &[BridgeConfig] {
 		match self {
+			Self::V3(manifest) => &manifest.bridge_config,
 			Self::V2(manifest) => &manifest.pivot.bridge_config,
 			Self::V1(manifest) => &manifest.pivot.bridge_config,
 			Self::V0(_) => &[],
@@ -220,16 +290,18 @@ impl VersionedManifest {
 	#[must_use]
 	pub fn debug_mode(&self) -> bool {
 		match self {
+			Self::V3(manifest) => manifest.enclave.mode() == EnclaveMode::Debug,
 			Self::V2(manifest) => manifest.pivot.debug_mode,
 			Self::V1(manifest) => manifest.pivot.debug_mode,
 			Self::V0(_) => false,
 		}
 	}
 
-	/// Return DNS resolver configuration for v2 manifests.
+	/// Return the DNS resolver configuration, if present.
 	#[must_use]
 	pub fn dns_config(&self) -> Option<&DnsConfig> {
 		match self {
+			Self::V3(manifest) => manifest.dns.as_ref(),
 			Self::V2(manifest) => manifest.dns.as_ref(),
 			Self::V1(_) | Self::V0(_) => None,
 		}
@@ -239,6 +311,7 @@ impl VersionedManifest {
 	#[must_use]
 	pub const fn version_label(&self) -> &'static str {
 		match self {
+			Self::V3(_) => "v3",
 			Self::V2(_) => "v2",
 			Self::V1(_) => "v1",
 			Self::V0(_) => "v0",
@@ -248,8 +321,8 @@ impl VersionedManifest {
 	/// Read a manifest while preserving the recognized schema version.
 	///
 	/// The older schemas are recognized by shape, so a manifest that declares
-	/// a `version` must decode as [`ManifestV2`] rather than fall back to one
-	/// of them.
+	/// a `version` must decode as [`ManifestV3`] (`"v3"`) or [`ManifestV2`]
+	/// rather than fall back to one of them.
 	///
 	/// # Errors
 	///
@@ -257,10 +330,8 @@ impl VersionedManifest {
 	/// supported manifest schema or encoding, or when a manifest declares a
 	/// `version` that does not match the schema it is written in.
 	pub fn try_from_slice_compat(buf: &[u8]) -> Result<Self, Error> {
-		if declares_a_version(buf) {
-			return serde_json::from_slice::<ManifestV2>(buf)
-				.map(Self::V2)
-				.map_err(|e| Error::other(e.to_string()));
+		if let Some(is_v3) = declared_version(buf, "/version") {
+			return decode_declared(buf, is_v3, Self::V3, Self::V2);
 		}
 		if let Ok(manifest) = serde_json::from_slice::<Manifest>(buf) {
 			return Ok(Self::V1(manifest));
@@ -278,6 +349,8 @@ impl VersionedManifest {
 	/// Returns an [`std::io::Error`] when serialization fails.
 	pub fn to_storage_vec(&self) -> Result<Vec<u8>, Error> {
 		match self {
+			Self::V3(manifest) => qos_json::to_vec(manifest)
+				.map_err(|e| Error::other(e.to_string())),
 			Self::V2(manifest) => qos_json::to_vec(manifest)
 				.map_err(|e| Error::other(e.to_string())),
 			Self::V1(manifest) => serde_json::to_vec(manifest)
@@ -289,15 +362,33 @@ impl VersionedManifest {
 }
 
 /// A manifest envelope decoded with schema version preserved.
-#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(PartialEq, Eq, Debug, Clone, serde::Serialize)]
 #[serde(untagged)]
 pub enum VersionedManifestEnvelope {
+	/// Post-quantum JSON manifest envelope schema.
+	V3(ManifestEnvelopeV3),
 	/// Explicitly versioned JSON manifest envelope schema.
 	V2(ManifestEnvelopeV2),
 	/// Backwards-compatible manifest envelope schema.
 	V1(ManifestEnvelope),
 	/// Legacy original manifest envelope schema.
 	V0(ManifestEnvelopeV0),
+}
+
+impl<'de> Deserialize<'de> for VersionedManifestEnvelope {
+	fn deserialize<D: Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Self, D::Error> {
+		let raw = Box::<RawValue>::deserialize(deserializer)?;
+		Self::try_from_slice_compat(raw.get().as_bytes())
+			.map_err(D::Error::custom)
+	}
+}
+
+impl From<ManifestEnvelopeV3> for VersionedManifestEnvelope {
+	fn from(value: ManifestEnvelopeV3) -> Self {
+		Self::V3(value)
+	}
 }
 
 impl From<ManifestEnvelopeV2> for VersionedManifestEnvelope {
@@ -336,14 +427,15 @@ impl From<&Box<VersionedManifestEnvelope>> for VersionedManifestEnvelope {
 	}
 }
 
-// NOTE: Same backcompat carve-out as VersionedManifest above: the enum keeps
-// a Borsh impl for v1/v0, while v2 explicitly errors.
 impl BorshSerialize for VersionedManifestEnvelope {
 	fn serialize<W: borsh::io::Write>(
 		&self,
 		writer: &mut W,
 	) -> borsh::io::Result<()> {
 		match self {
+			Self::V3(_) => Err(borsh::io::Error::other(
+				"manifest envelope v3 is json-only and cannot be borsh serialized",
+			)),
 			Self::V2(_) => Err(borsh::io::Error::other(
 				"manifest envelope v2 is json-only and cannot be borsh serialized",
 			)),
@@ -368,29 +460,19 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn manifest(self) -> VersionedManifest {
 		match self {
+			Self::V3(envelope) => VersionedManifest::V3(envelope.manifest),
 			Self::V2(envelope) => VersionedManifest::V2(envelope.manifest),
 			Self::V1(envelope) => VersionedManifest::V1(envelope.manifest),
 			Self::V0(envelope) => VersionedManifest::V0(envelope.manifest),
 		}
 	}
 
-	/// Return approvals from manifest set members.
-	#[must_use]
-	pub fn manifest_set_approvals(&self) -> &[Approval] {
+	pub(crate) fn has_share_set_approvals(&self) -> bool {
 		match self {
-			Self::V2(envelope) => &envelope.manifest_set_approvals,
-			Self::V1(envelope) => &envelope.manifest_set_approvals,
-			Self::V0(envelope) => &envelope.manifest_set_approvals,
-		}
-	}
-
-	/// Return approvals from share set members.
-	#[must_use]
-	pub fn share_set_approvals(&self) -> &[Approval] {
-		match self {
-			Self::V2(envelope) => &envelope.share_set_approvals,
-			Self::V1(envelope) => &envelope.share_set_approvals,
-			Self::V0(envelope) => &envelope.share_set_approvals,
+			Self::V3(envelope) => !envelope.share_set_approvals.is_empty(),
+			Self::V2(envelope) => !envelope.share_set_approvals.is_empty(),
+			Self::V1(envelope) => !envelope.share_set_approvals.is_empty(),
+			Self::V0(envelope) => !envelope.share_set_approvals.is_empty(),
 		}
 	}
 
@@ -398,19 +480,10 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn manifest_hash(&self) -> Hash256 {
 		match self {
+			Self::V3(envelope) => envelope.manifest.manifest_hash(),
 			Self::V2(envelope) => canonical_json_hash(&envelope.manifest),
 			Self::V1(envelope) => envelope.manifest.qos_hash(),
 			Self::V0(envelope) => envelope.manifest.qos_hash(),
-		}
-	}
-
-	/// Return the embedded manifest set.
-	#[must_use]
-	pub fn manifest_set(&self) -> &ManifestSet {
-		match self {
-			Self::V2(envelope) => &envelope.manifest.manifest_set,
-			Self::V1(envelope) => &envelope.manifest.manifest_set,
-			Self::V0(envelope) => &envelope.manifest.manifest_set,
 		}
 	}
 
@@ -418,6 +491,7 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn pivot_hash(&self) -> &Hash256 {
 		match self {
+			Self::V3(envelope) => &envelope.manifest.workloads.pivot().hash,
 			Self::V2(envelope) => &envelope.manifest.pivot.hash,
 			Self::V1(envelope) => &envelope.manifest.pivot.hash,
 			Self::V0(envelope) => &envelope.manifest.pivot.hash,
@@ -428,9 +502,24 @@ impl VersionedManifestEnvelope {
 	#[must_use]
 	pub fn enclave(&self) -> &NitroConfig {
 		match self {
+			Self::V3(e) => e.manifest.enclave.nitro_config(),
 			Self::V2(e) => &e.manifest.enclave,
 			Self::V1(e) => &e.manifest.enclave,
 			Self::V0(e) => &e.manifest.enclave,
+		}
+	}
+
+	/// The share-post and key-forward transports; P-256 for both before v3.
+	#[must_use]
+	pub const fn transports(&self) -> (Transport, Transport) {
+		match self {
+			Self::V3(envelope) => (
+				envelope.manifest.share_post_transport,
+				envelope.manifest.key_forward_transport,
+			),
+			Self::V2(_) | Self::V1(_) | Self::V0(_) => {
+				(Transport::P256 {}, Transport::P256 {})
+			}
 		}
 	}
 
@@ -442,12 +531,27 @@ impl VersionedManifestEnvelope {
 	/// Returns a [`ProtocolError`] when signatures are invalid, members are
 	/// unauthorized, duplicate approvals exist, or the threshold is not met.
 	pub fn check_approvals(&self) -> Result<(), ProtocolError> {
-		super::ensure_unique_members(&self.manifest_set().members)?;
+		let (manifest_set, approvals) = match self {
+			Self::V3(envelope) => return envelope.check_approvals(),
+			Self::V2(envelope) => (
+				&envelope.manifest.manifest_set,
+				&envelope.manifest_set_approvals,
+			),
+			Self::V1(envelope) => (
+				&envelope.manifest.manifest_set,
+				&envelope.manifest_set_approvals,
+			),
+			Self::V0(envelope) => (
+				&envelope.manifest.manifest_set,
+				&envelope.manifest_set_approvals,
+			),
+		};
+		super::ensure_unique_members(&manifest_set.members)?;
 
 		let manifest_hash = self.manifest_hash();
 		let mut uniq_members = std::collections::HashSet::new();
 
-		for approval in self.manifest_set_approvals() {
+		for approval in approvals {
 			let member_pub_key =
 				qos_p256::P256Public::from_bytes(&approval.member.pub_key)?;
 			let is_valid_signature = member_pub_key
@@ -458,7 +562,7 @@ impl VersionedManifestEnvelope {
 					approval.clone(),
 				));
 			}
-			if !self.manifest_set().members.contains(&approval.member) {
+			if !manifest_set.members.contains(&approval.member) {
 				return Err(ProtocolError::NotManifestSetMember);
 			}
 			// Ensure that the member only has 1 approval. We already checked
@@ -469,7 +573,7 @@ impl VersionedManifestEnvelope {
 			}
 		}
 
-		if uniq_members.len() < self.manifest_set().threshold as usize {
+		if uniq_members.len() < manifest_set.threshold as usize {
 			return Err(ProtocolError::NotEnoughApprovals);
 		}
 
@@ -479,7 +583,8 @@ impl VersionedManifestEnvelope {
 	/// Read a manifest envelope while preserving the recognized schema version.
 	///
 	/// As with [`VersionedManifest::try_from_slice_compat`], an envelope whose
-	/// manifest declares a `version` must decode as [`ManifestEnvelopeV2`].
+	/// manifest declares a `version` must decode as [`ManifestEnvelopeV3`]
+	/// (`"v3"`) or [`ManifestEnvelopeV2`].
 	///
 	/// # Errors
 	///
@@ -487,10 +592,8 @@ impl VersionedManifestEnvelope {
 	/// supported manifest envelope schema or encoding, or when the enveloped
 	/// manifest declares a `version` that does not match its schema.
 	pub fn try_from_slice_compat(buf: &[u8]) -> Result<Self, Error> {
-		if enveloped_manifest_declares_a_version(buf) {
-			return serde_json::from_slice::<ManifestEnvelopeV2>(buf)
-				.map(Self::V2)
-				.map_err(|e| Error::other(e.to_string()));
+		if let Some(is_v3) = declared_version(buf, "/manifest/version") {
+			return decode_declared(buf, is_v3, Self::V3, Self::V2);
 		}
 		if let Ok(envelope) = serde_json::from_slice::<ManifestEnvelope>(buf) {
 			return Ok(Self::V1(envelope));
@@ -509,6 +612,8 @@ impl VersionedManifestEnvelope {
 	/// Returns an [`std::io::Error`] when serialization fails.
 	pub fn to_storage_vec(&self) -> Result<Vec<u8>, Error> {
 		match self {
+			Self::V3(envelope) => qos_json::to_vec(envelope)
+				.map_err(|e| Error::other(e.to_string())),
 			Self::V2(envelope) => qos_json::to_vec(envelope)
 				.map_err(|e| Error::other(e.to_string())),
 			Self::V1(envelope) => serde_json::to_vec(envelope)
@@ -527,8 +632,8 @@ mod tests {
 	use crate::protocol::{
 		QosHash,
 		services::boot::{
-			MemberPubKey, PatchSet, PivotConfig, PivotConfigV0, PivotEnv,
-			QuorumMember,
+			Approval, MemberPubKey, PatchSet, PivotConfig, PivotConfigV0,
+			PivotEnv, QuorumMember,
 		},
 	};
 
@@ -770,7 +875,7 @@ mod tests {
 	}
 
 	#[test]
-	fn versioned_manifest_dns_config_is_v2_only() {
+	fn legacy_borsh_manifests_have_no_dns_config() {
 		let pair = P256Pair::generate().unwrap();
 		let member = sample_member(&pair);
 		let mut v2 = sample_v2_manifest(member.clone());

@@ -14,7 +14,7 @@ use qos_core::{
 	parser::{CommandParser, GetParserForCommand, Parser, Token},
 	protocol::{
 		msg::ProtocolMsg,
-		services::boot::{self, BridgeConfig},
+		services::boot::{self, BridgeConfig, Transport},
 	},
 };
 
@@ -34,7 +34,8 @@ const RESTART_POLICY: &str = "restart-policy";
 const PIVOT_PATH: &str = "pivot-path";
 const PIVOT_ARGS: &str = "pivot-args";
 const UNSAFE_SKIP_ATTESTATION: &str = "unsafe-skip-attestation";
-const UNSAFE_EPH_PATH_OVERRIDE: &str = "unsafe-eph-path-override";
+const UNSAFE_ATTESTATION_ROOT_CERT_PATH: &str =
+	"unsafe-attestation-root-cert-path";
 const ENDPOINT_BASE_PATH: &str = "endpoint-base-path";
 const QOS_REALEASE_DIR: &str = "qos-release-dir";
 const PCR3_PREIMAGE_PATH: &str = "pcr3-preimage-path";
@@ -70,6 +71,8 @@ const DR_KEY_PATH: &str = "dr-key-path";
 const CURRENT_PIN_PATH: &str = "current-pin-path";
 const NEW_PIN_PATH: &str = "new-pin-path";
 const ENCRYPTED_QUORUM_KEY_PATH: &str = "encrypted-quorum-key-path";
+const EPHEMERAL_AUTH_KEY_PATH: &str = "ephemeral-auth-key-path";
+const KEY_FORWARD_TARGET_PATH: &str = "key-forward-target-path";
 const PAYLOAD: &str = "payload";
 const PAYLOAD_PATH: &str = "payload-path";
 const SIGNATURE_PATH: &str = "signature-path";
@@ -80,6 +83,11 @@ const OUTPUT_HEX: &str = "output-hex";
 const VALIDATION_TIME_OVERRIDE: &str = "validation-time-override";
 const JSON: &str = "json";
 const USE_MANIFEST_VERSION: &str = "use-manifest-version";
+const OPERATOR_SEED_PATH: &str = "operator-seed-path";
+const SHARE_POST_TRANSPORT: &str = "share-post-transport";
+const KEY_FORWARD_TRANSPORT: &str = "key-forward-transport";
+const MIN_SHARE_POST_TRANSPORT: &str = "min-share-post-transport";
+const KEY_TABLE_PATH: &str = "key-table-path";
 
 pub(crate) enum DisplayType {
 	Manifest,
@@ -177,6 +185,10 @@ pub enum Command {
 	ProxyReEncryptShare,
 	/// Submit an encrypted share to an enclave.
 	PostShare,
+	/// Post a share to the one-time target an enclave issues over ML-KEM.
+	PostShareToTarget,
+	/// Generate an operator seed and its ML-DSA-87 auth key record.
+	GenerateOperatorSeed,
 	/// Given a directory containing a manifest and threshold approvals for it,
 	/// generate a manifest envelope and write it back to the same directory.
 	GenerateManifestEnvelope,
@@ -249,6 +261,8 @@ impl From<&str> for Command {
 			"get-ephemeral-key-hex" => Self::GetEphemeralKeyHex,
 			"proxy-re-encrypt-share" => Self::ProxyReEncryptShare,
 			"post-share" => Self::PostShare,
+			"post-share-to-target" => Self::PostShareToTarget,
+			"generate-operator-seed" => Self::GenerateOperatorSeed,
 			"dangerous-dev-boot" => Self::DangerousDevBoot,
 			"provision-yubikey" => Self::ProvisionYubiKey,
 			"advanced-provision-yubikey" => Self::AdvancedProvisionYubiKey,
@@ -312,13 +326,6 @@ impl Command {
 		)
 		.takes_value(false)
 	}
-	fn unsafe_eph_path_override_token() -> Token {
-		Token::new(
-			UNSAFE_EPH_PATH_OVERRIDE,
-			"NEVER USE IN PRODUCTION! Use the secret at the given path to encrypt data sent to the enclave, instead of extracting it from the attestation doc."
-		)
-		.takes_value(true)
-	}
 	fn qos_release_dir_token() -> Token {
 		Token::new(
 			QOS_REALEASE_DIR,
@@ -369,7 +376,7 @@ impl Command {
 	fn use_manifest_version_token() -> Token {
 		Token::new(
 			USE_MANIFEST_VERSION,
-			"Manifest version for generate-manifest. Defaults to 1.",
+			"Manifest version for generate-manifest: 1, 2 or 3. Defaults to 1.",
 		)
 		.takes_value(true)
 	}
@@ -393,6 +400,35 @@ impl Command {
 		Token::new(ALIAS, "Alias for identifying the key pair")
 			.takes_value(true)
 			.required(true)
+	}
+	fn operator_seed_path_token() -> Token {
+		Token::new(
+			OPERATOR_SEED_PATH,
+			"Path to an operator seed file. Approves a v3 manifest with its ML-DSA-87 auth key.",
+		)
+		.takes_value(true)
+		.forbids(vec![YUBIKEY, SECRET_PATH])
+	}
+	fn share_holder_seed_path_token() -> Token {
+		Token::new(
+			OPERATOR_SEED_PATH,
+			"Path to the operator seed file of an ML-DSA-87 share-set member. Signs the share post with its auth key instead of the P-256 key.",
+		)
+		.takes_value(true)
+	}
+	fn transport_token(name: &'static str) -> Token {
+		Token::new(
+			name,
+			"For a v3 manifest: hpkeP256EphP256 or hpkeMlKem1024EphMlDsa87.",
+		)
+		.takes_value(true)
+	}
+	fn key_table_path_token() -> Token {
+		Token::new(
+			KEY_TABLE_PATH,
+			"Path to the key table of a v3 manifest: the coseKey entries of its ML-DSA-87 keys and the p256LegacyKey entry of a P-256 quorum key.",
+		)
+		.takes_value(true)
 	}
 	fn unsafe_auto_confirm_token() -> Token {
 		Token::new(
@@ -560,6 +596,20 @@ impl Command {
 			.takes_value(true)
 			.required(true)
 	}
+	fn ephemeral_auth_key_path_token() -> Token {
+		Token::new(
+			EPHEMERAL_AUTH_KEY_PATH,
+			"Path to the new node's ML-DSA-87 ephemeral auth key as a base64url CBOR COSE key. Needed when the manifest's key_forward_transport is hpkeMlKem1024EphMlDsa87.",
+		)
+		.takes_value(true)
+	}
+	fn key_forward_target_path_token() -> Token {
+		Token::new(
+			KEY_FORWARD_TARGET_PATH,
+			"Path to the new node's signed one-time key-forward target. Needed when the manifest's key_forward_transport is hpkeMlKem1024EphMlDsa87.",
+		)
+		.takes_value(true)
+	}
 	fn plaintext_path_token() -> Token {
 		Token::new(PLAINTEXT_PATH, "Path to a file with contents to encrypt")
 			.takes_value(true)
@@ -606,7 +656,7 @@ impl Command {
 	fn dns_resolvers_token() -> Token {
 		Token::new(
 			DNS_RESOLVERS,
-			"Comma separated, [] wrapped DNS resolver IPs for manifest v2. e.g. `[1.1.1.1,8.8.8.8]`",
+			"DNS resolver IPs for v2 and v3 manifests, for example `[1.1.1.1,8.8.8.8]`",
 		)
 		.required(false)
 		.takes_value(true)
@@ -700,6 +750,9 @@ impl Command {
 			.token(Self::dns_resolvers_token())
 			.token(Self::debug_mode_token())
 			.token(Self::use_manifest_version_token())
+			.token(Self::transport_token(SHARE_POST_TRANSPORT))
+			.token(Self::transport_token(KEY_FORWARD_TRANSPORT))
+			.token(Self::key_table_path_token())
 	}
 
 	fn approve_manifest() -> Parser {
@@ -717,14 +770,18 @@ impl Command {
 			.token(Self::share_set_dir_token())
 			.token(Self::patch_set_dir_optional_token())
 			.token(Self::unsafe_auto_confirm_token())
+			.token(Self::operator_seed_path_token())
 	}
 
 	fn boot_standard() -> Parser {
-		Self::base()
-			.token(Self::pivot_path_token())
-			.token(Self::manifest_envelope_path_token())
-			.token(Self::pcr3_preimage_path_token())
-			.token(Self::unsafe_skip_attestation_token())
+		Self::with_unsafe_attestation_root_cert(
+			Self::base()
+				.token(Self::pivot_path_token())
+				.token(Self::manifest_envelope_path_token())
+				.token(Self::pcr3_preimage_path_token())
+				.token(Self::unsafe_skip_attestation_token())
+				.token(Self::validation_time_override_token()),
+		)
 	}
 
 	fn get_attestation_doc() -> Parser {
@@ -746,8 +803,14 @@ impl Command {
 			.token(Self::manifest_envelope_path_token())
 			.token(Self::alias_token())
 			.token(Self::unsafe_skip_attestation_token())
-			.token(Self::unsafe_eph_path_override_token())
 			.token(Self::unsafe_auto_confirm_token())
+			.token(
+				Token::new(
+					MIN_SHARE_POST_TRANSPORT,
+					"The weakest share post transport to post a share over: hpkeP256EphP256 (default) or hpkeMlKem1024EphMlDsa87.",
+				)
+				.takes_value(true),
+			)
 	}
 
 	fn post_share() -> Parser {
@@ -756,11 +819,51 @@ impl Command {
 			.token(Self::eph_wrapped_share_path_token())
 	}
 
+	fn post_share_to_target() -> Parser {
+		Self::with_unsafe_attestation_root_cert(
+			Self::base()
+				.token(Self::yubikey_token())
+				.token(Self::secret_path_token())
+				.token(Self::share_path_token())
+				.token(Self::manifest_envelope_path_token())
+				.token(Self::pcr3_preimage_path_token())
+				.token(Self::manifest_set_dir_token())
+				.token(Self::alias_token())
+				.token(Self::share_holder_seed_path_token())
+				.token(Self::unsafe_skip_attestation_token())
+				.token(Self::unsafe_auto_confirm_token())
+				.token(Self::validation_time_override_token()),
+		)
+	}
+
+	#[cfg(debug_assertions)]
+	fn with_unsafe_attestation_root_cert(parser: Parser) -> Parser {
+		parser.token(
+			Token::new(
+				UNSAFE_ATTESTATION_ROOT_CERT_PATH,
+				"DEBUG BUILDS ONLY. Path to a DER root certificate to verify attestation documents against instead of the AWS Nitro root.",
+			)
+			.takes_value(true),
+		)
+	}
+
+	#[cfg(not(debug_assertions))]
+	fn with_unsafe_attestation_root_cert(parser: Parser) -> Parser {
+		parser
+	}
+
+	fn generate_operator_seed() -> Parser {
+		Parser::new()
+			.token(Self::operator_seed_path_token().required(true))
+			.token(Self::pub_path_token())
+	}
+
 	fn generate_manifest_envelope() -> Parser {
 		Parser::new()
 			.token(Self::manifest_approvals_dir_token())
 			.token(Self::manifest_path_token())
 			.token(Self::manifest_envelope_path_token())
+			.token(Self::key_table_path_token())
 	}
 
 	fn dangerous_dev_boot() -> Parser {
@@ -768,7 +871,6 @@ impl Command {
 			.token(Self::pivot_path_token())
 			.token(Self::restart_policy_token())
 			.token(Self::pivot_args_token())
-			.token(Self::unsafe_eph_path_override_token())
 	}
 
 	fn provision_yubikey() -> Parser {
@@ -834,6 +936,8 @@ impl Command {
 			.token(Self::manifest_envelope_path_token())
 			.token(Self::pivot_path_token())
 			.token(Self::attestation_doc_path_token())
+			.token(Self::ephemeral_auth_key_path_token())
+			.token(Self::key_forward_target_path_token())
 	}
 
 	fn export_key() -> Parser {
@@ -841,6 +945,8 @@ impl Command {
 			.token(Self::manifest_envelope_path_token())
 			.token(Self::attestation_doc_path_token())
 			.token(Self::encrypted_quorum_key_path_token())
+			.token(Self::ephemeral_auth_key_path_token())
+			.token(Self::key_forward_target_path_token())
 	}
 
 	fn inject_key() -> Parser {
@@ -894,6 +1000,8 @@ impl GetParserForCommand for Command {
 			Self::ProxyReEncryptShare => Self::proxy_re_encrypt_share(),
 			Self::GetEphemeralKeyHex => Self::get_ephemeral_key_hex(),
 			Self::PostShare => Self::post_share(),
+			Self::PostShareToTarget => Self::post_share_to_target(),
+			Self::GenerateOperatorSeed => Self::generate_operator_seed(),
 			Self::DangerousDevBoot => Self::dangerous_dev_boot(),
 			Self::GenerateManifestEnvelope => {
 				Self::generate_manifest_envelope()
@@ -1053,6 +1161,13 @@ impl ClientOpts {
 		} else {
 			vec![]
 		}
+	}
+
+	fn bridge_config_v3(&self) -> Vec<BridgeConfig> {
+		self.parsed.single(BRIDGE_CONFIG).map_or_else(Vec::new, |json| {
+			boot::ManifestV3::parse_bridges(json)
+				.expect("invalid v3 bridge configuration")
+		})
 	}
 
 	fn bridge_config(&self) -> Vec<BridgeConfig> {
@@ -1276,6 +1391,21 @@ impl ClientOpts {
 			.clone()
 	}
 
+	fn key_forward_target_paths(
+		&self,
+	) -> Result<Option<(String, String)>, services::Error> {
+		match (
+			self.parsed.single(EPHEMERAL_AUTH_KEY_PATH),
+			self.parsed.single(KEY_FORWARD_TARGET_PATH),
+		) {
+			(Some(auth_key_path), Some(target_path)) => {
+				Ok(Some((auth_key_path.clone(), target_path.clone())))
+			}
+			(None, None) => Ok(None),
+			_ => Err(services::Error::MissingKeyForwardTargetPaths),
+		}
+	}
+
 	fn plaintext_path(&self) -> String {
 		self.parsed
 			.single(PLAINTEXT_PATH)
@@ -1298,8 +1428,36 @@ impl ClientOpts {
 		self.parsed.flag(UNSAFE_SKIP_ATTESTATION).unwrap_or(false)
 	}
 
-	fn unsafe_eph_path_override(&self) -> Option<String> {
-		self.parsed.single(UNSAFE_EPH_PATH_OVERRIDE).map(String::from)
+	fn unsafe_attestation_root_cert_path(&self) -> Option<String> {
+		self.parsed.single(UNSAFE_ATTESTATION_ROOT_CERT_PATH).cloned()
+	}
+
+	fn operator_seed_path(&self) -> Option<String> {
+		self.parsed.single(OPERATOR_SEED_PATH).cloned()
+	}
+
+	fn key_table_path(&self) -> Option<String> {
+		self.parsed.single(KEY_TABLE_PATH).cloned()
+	}
+
+	fn transport(&self, name: &str) -> Result<Transport, services::Error> {
+		let value = self.parsed.single(name);
+		value
+			.and_then(|value| {
+				serde_json::from_value(serde_json::json!({ "type": value }))
+					.ok()
+			})
+			.ok_or_else(|| services::Error::InvalidTransportArg {
+				flag: name.to_string(),
+				value: value.cloned(),
+			})
+	}
+
+	fn min_share_post_transport(&self) -> Result<Transport, services::Error> {
+		if self.parsed.single(MIN_SHARE_POST_TRANSPORT).is_none() {
+			return Ok(Transport::P256 {});
+		}
+		self.transport(MIN_SHARE_POST_TRANSPORT)
 	}
 
 	fn unsafe_auto_confirm(&self) -> bool {
@@ -1380,6 +1538,12 @@ impl ClientRunner {
 					handlers::get_ephemeral_key_hex(&self.opts);
 				}
 				Command::PostShare => handlers::post_share(&self.opts),
+				Command::PostShareToTarget => {
+					handlers::post_share_to_target(&self.opts);
+				}
+				Command::GenerateOperatorSeed => {
+					handlers::generate_operator_seed(&self.opts);
+				}
 				Command::DangerousDevBoot => {
 					handlers::dangerous_dev_boot(&self.opts);
 				}
@@ -1437,10 +1601,14 @@ impl CLI {
 }
 
 mod handlers {
-	use super::services::{ApproveManifestArgs, ProxyReEncryptShareArgs};
+	use super::services::{
+		ApproveManifestArgs, ApproveManifestV3Args, GenerateManifestV3Args,
+		ManifestV3Inputs, PostShareToTargetArgs, ProxyReEncryptShareArgs,
+	};
 	use crate::{
 		cli::{
-			ClientOpts, ProtocolMsg,
+			ClientOpts, KEY_FORWARD_TRANSPORT, ProtocolMsg,
+			SHARE_POST_TRANSPORT,
 			services::{self, GenerateManifestArgs, PairOrYubi},
 		},
 		request,
@@ -1506,7 +1674,10 @@ mod handlers {
 	}
 
 	pub(super) fn generate_file_key(opts: &ClientOpts) {
-		services::generate_file_key(&opts.master_seed_path(), &opts.pub_path());
+		exit_on_error(services::generate_file_key(
+			&opts.master_seed_path(),
+			&opts.pub_path(),
+		));
 	}
 
 	pub(super) fn provision_yubikey(opts: &ClientOpts) {
@@ -1667,16 +1838,33 @@ mod handlers {
 			manifest_set_dir: opts.manifest_set_dir(),
 			patch_set_dir: opts.patch_set_dir(),
 			quorum_key_path: opts.quorum_key_path(),
-			bridge_config: opts.bridge_config(),
+			bridge_config: if opts.use_manifest_version() == 3 {
+				opts.bridge_config_v3()
+			} else {
+				opts.bridge_config()
+			},
 			dns_resolvers: opts.dns_resolvers(),
 			debug_mode: opts.debug_mode(),
 		};
 		let result = match opts.use_manifest_version() {
 			1 => services::generate_manifest(args),
 			2 => services::generate_manifest_v2(args),
+			3 => opts.transport(SHARE_POST_TRANSPORT).and_then(
+				|share_post_transport| {
+					services::generate_manifest_v3(GenerateManifestV3Args {
+						args,
+						share_post_transport,
+						key_forward_transport: opts
+							.transport(KEY_FORWARD_TRANSPORT)?,
+						key_table_path: opts
+							.key_table_path()
+							.ok_or(services::Error::MissingKeyTablePath)?,
+					})
+				},
+			),
 			version => {
 				eprintln!(
-					"Error: unsupported manifest version {version}; expected 1 or 2"
+					"Error: unsupported manifest version {version}; expected 1, 2 or 3"
 				);
 				std::process::exit(1);
 			}
@@ -1688,6 +1876,25 @@ mod handlers {
 	}
 
 	pub(super) fn approve_manifest(opts: &ClientOpts) {
+		if let Some(operator_seed_path) = opts.operator_seed_path() {
+			return exit_on_error(services::approve_manifest_v3(
+				ApproveManifestV3Args {
+					operator_seed_path,
+					manifest_path: opts.manifest_path(),
+					manifest_approvals_dir: opts.manifest_approvals_dir(),
+					inputs: ManifestV3Inputs {
+						qos_release_dir_path: opts.qos_release_dir(),
+						pcr3_preimage_path: opts.pcr3_preimage_path(),
+						pivot_hash_path: opts.pivot_hash_path(),
+						quorum_key_path: opts.quorum_key_path(),
+						manifest_set_dir: opts.manifest_set_dir(),
+						share_set_dir: opts.share_set_dir(),
+					},
+					alias: opts.alias(),
+					unsafe_auto_confirm: opts.unsafe_auto_confirm(),
+				},
+			));
+		}
 		let pair = get_pair_or_yubi(opts);
 
 		if let Err(e) = services::approve_manifest(ApproveManifestArgs {
@@ -1716,6 +1923,9 @@ mod handlers {
 			manifest_envelope_path: opts.manifest_envelope_path(),
 			pcr3_preimage_path: opts.pcr3_preimage_path(),
 			unsafe_skip_attestation: opts.unsafe_skip_attestation(),
+			validation_time_override: opts.validation_time_override(),
+			unsafe_attestation_root_cert_path: opts
+				.unsafe_attestation_root_cert_path(),
 		}) {
 			println!("Error: {e:?}");
 			std::process::exit(1);
@@ -1723,18 +1933,18 @@ mod handlers {
 	}
 
 	pub(super) fn get_attestation_doc(opts: &ClientOpts) {
-		services::get_attestation_doc(
+		exit_on_error(services::get_attestation_doc(
 			&opts.path_message(),
 			opts.attestation_doc_path(),
 			opts.manifest_envelope_path(),
-		);
+		));
 	}
 
 	pub(super) fn get_ephemeral_key_hex(opts: &ClientOpts) {
-		services::get_ephemeral_key_hex(
+		exit_on_error(services::get_ephemeral_key_hex(
 			opts.attestation_doc_path(),
 			opts.ephemeral_key_path(),
-		);
+		));
 	}
 
 	pub(super) fn proxy_re_encrypt_share(opts: &ClientOpts) {
@@ -1752,8 +1962,10 @@ mod handlers {
 				alias: opts.alias(),
 				manifest_set_dir: opts.manifest_set_dir(),
 				unsafe_skip_attestation: opts.unsafe_skip_attestation(),
-				unsafe_eph_path_override: opts.unsafe_eph_path_override(),
 				unsafe_auto_confirm: opts.unsafe_auto_confirm(),
+				min_share_post_transport: exit_on_error(
+					opts.min_share_post_transport(),
+				),
 			}) {
 			eprintln!("Error: {e:?}");
 			std::process::exit(1);
@@ -1794,14 +2006,40 @@ mod handlers {
 	}
 
 	pub(super) fn dangerous_dev_boot(opts: &ClientOpts) {
-		services::dangerous_dev_boot(
+		exit_on_error(services::dangerous_dev_boot(
 			&opts.path_message(),
 			opts.pivot_path(),
 			opts.restart_policy(),
 			opts.pivot_args(),
 			opts.bridge_config(),
-			opts.unsafe_eph_path_override().as_deref(),
-		);
+		));
+	}
+
+	pub(super) fn generate_operator_seed(opts: &ClientOpts) {
+		let seed_path =
+			opts.operator_seed_path().expect("Missing `--operator-seed-path`");
+		exit_on_error(services::generate_operator_seed(
+			seed_path,
+			opts.pub_path(),
+		));
+	}
+
+	pub(super) fn post_share_to_target(opts: &ClientOpts) {
+		exit_on_error(services::post_share_to_target(PostShareToTargetArgs {
+			uri: opts.path_message(),
+			pair: get_pair_or_yubi(opts),
+			share_path: opts.share_path(),
+			manifest_envelope_path: opts.manifest_envelope_path(),
+			pcr3_preimage_path: opts.pcr3_preimage_path(),
+			manifest_set_dir: opts.manifest_set_dir(),
+			alias: opts.alias(),
+			operator_seed_path: opts.operator_seed_path(),
+			unsafe_skip_attestation: opts.unsafe_skip_attestation(),
+			unsafe_auto_confirm: opts.unsafe_auto_confirm(),
+			validation_time_override: opts.validation_time_override(),
+			unsafe_attestation_root_cert_path: opts
+				.unsafe_attestation_root_cert_path(),
+		}));
 	}
 
 	pub(super) fn generate_manifest_envelope(opts: &ClientOpts) {
@@ -1809,6 +2047,7 @@ mod handlers {
 			opts.manifest_approvals_dir(),
 			opts.manifest_path(),
 			opts.maybe_manifest_envelope_path(),
+			opts.key_table_path(),
 		) {
 			eprintln!("Error: {e:?}");
 			std::process::exit(1);
@@ -1850,25 +2089,38 @@ mod handlers {
 		}
 	}
 
+	fn exit_on_error<T>(result: Result<T, services::Error>) -> T {
+		result.unwrap_or_else(|e| {
+			eprintln!("Error: {e:?}");
+			std::process::exit(1);
+		})
+	}
+
 	pub(super) fn boot_key_fwd(opts: &ClientOpts) {
-		if let Err(e) = services::boot_key_fwd(
-			&opts.path_message(),
-			opts.manifest_envelope_path(),
-			opts.pivot_path(),
-			opts.attestation_doc_path(),
-		) {
+		if let Err(e) = opts.key_forward_target_paths().and_then(|paths| {
+			services::boot_key_fwd(
+				&opts.path_message(),
+				opts.manifest_envelope_path(),
+				opts.pivot_path(),
+				opts.attestation_doc_path(),
+				paths,
+			)
+		}) {
 			println!("Error: {e:?}");
 			std::process::exit(1);
 		}
 	}
 
 	pub(super) fn export_key(opts: &ClientOpts) {
-		if let Err(e) = services::export_key(
-			&opts.path_message(),
-			opts.manifest_envelope_path(),
-			opts.attestation_doc_path(),
-			opts.encrypted_quorum_key_path(),
-		) {
+		if let Err(e) = opts.key_forward_target_paths().and_then(|paths| {
+			services::export_key(
+				&opts.path_message(),
+				opts.manifest_envelope_path(),
+				opts.attestation_doc_path(),
+				opts.encrypted_quorum_key_path(),
+				paths,
+			)
+		}) {
 			println!("Error: {e:?}");
 			std::process::exit(1);
 		}

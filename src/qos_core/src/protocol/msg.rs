@@ -169,8 +169,6 @@ pub enum ProtocolMsg {
 
 	/// Request an attestation document that includes references to the
 	/// manifest (in `user_data`) and current ephemeral key (`public_key`).
-	/// Setup attestations are verified against PCR16; live/app attestations
-	/// are verified against PCR17.
 	LiveAttestationDocRequest,
 	/// Response to live attestation document request.
 	LiveAttestationDocResponse {
@@ -212,8 +210,12 @@ pub enum ProtocolMsg {
 		/// attestation document.
 		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
-		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_hex::serde")]
+		/// Legacy sender signature, omitted for v3.
+		#[serde(
+			default,
+			skip_serializing_if = "Vec::is_empty",
+			with = "qos_hex::serde"
+		)]
 		signature: Vec<u8>,
 	},
 
@@ -223,8 +225,12 @@ pub enum ProtocolMsg {
 		/// request is being sent to.
 		#[serde(with = "qos_hex::serde")]
 		encrypted_quorum_key: Vec<u8>,
-		/// Signature over the encrypted quorum key.
-		#[serde(with = "qos_hex::serde")]
+		/// Legacy sender signature, omitted for v3.
+		#[serde(
+			default,
+			skip_serializing_if = "Vec::is_empty",
+			with = "qos_hex::serde"
+		)]
 		signature: Vec<u8>,
 	},
 	/// Successful response to [`Self::InjectKeyRequest`].
@@ -263,6 +269,71 @@ pub enum ProtocolMsg {
 		/// Pivot binary.
 		pivot: Vec<u8>,
 	},
+
+	/// Request a member's one-time share-post target; repeats get the open one.
+	ShareTargetRequest {
+		/// The member's key id.
+		member: String,
+	},
+	/// Response to [`Self::ShareTargetRequest`].
+	ShareTargetResponse {
+		/// Setup [`NsmResponse::Attestation`].
+		nsm_response: NsmResponse,
+		/// Base64url CBOR COSE key of the setup auth key that signed `target`.
+		ephemeral_auth_key: String,
+		/// Base64url CBOR signed target.
+		target: String,
+	},
+
+	/// Response to [`Self::BootStandardRequest`] for a boot with an auth key.
+	BootStandardAuthResponse {
+		/// Setup [`NsmResponse::Attestation`].
+		nsm_response: NsmResponse,
+		/// Base64url CBOR COSE auth key; its ID ends the doc's `public_key`.
+		ephemeral_auth_key: String,
+	},
+	/// [`Self::LiveAttestationDocRequest`] response for an auth-key boot.
+	LiveAttestationDocAuthResponse {
+		/// COSE SIGN1 structure with Attestation Doc
+		nsm_response: NsmResponse,
+		/// Base64url CBOR COSE auth key; its ID ends the doc's `public_key`.
+		ephemeral_auth_key: String,
+		/// The manifest envelope the enclave booted with.
+		manifest_envelope: Box<VersionedManifestEnvelope>,
+	},
+	/// Response to [`Self::BootKeyForwardRequest`] for a boot with an auth key.
+	BootKeyForwardAuthResponse {
+		/// Setup [`NsmResponse::Attestation`].
+		nsm_response: NsmResponse,
+		/// Base64url CBOR COSE auth key; its ID ends the doc's `public_key`.
+		ephemeral_auth_key: String,
+		/// Base64url CBOR signed key-forward target, for a hybrid transport.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		target: Option<String>,
+	},
+	/// [`Self::ExportKeyRequest`] to a new node's key-forward target.
+	ExportKeyToTargetRequest {
+		/// Manifest Envelope of the enclave requesting the quorum key.
+		manifest_envelope: Box<VersionedManifestEnvelope>,
+		/// Attestation document from the enclave requesting the quorum key.
+		#[serde(with = "qos_hex::serde")]
+		cose_sign1_attestation_doc: Vec<u8>,
+		/// The [`Self::BootKeyForwardAuthResponse`] `ephemeral_auth_key`.
+		ephemeral_auth_key: String,
+		/// The [`Self::BootKeyForwardAuthResponse`] `target`.
+		target: String,
+	},
+	/// Post a share to the member's one-time target, signed by the member.
+	SharePostAuthRequest {
+		/// The member's key id.
+		member: String,
+		/// Base64url CBOR encryption envelope.
+		envelope: String,
+		/// Base64url CBOR COSE ML-DSA-87 key, or hex 130-byte P-256 public key.
+		member_key: String,
+		/// The member's signature over the share-post auth record.
+		signature: String,
+	},
 }
 
 impl ProtocolMsg {
@@ -278,7 +349,7 @@ impl ProtocolMsg {
 	/// Decode a protocol message from canonical JSON or legacy Borsh bytes.
 	///
 	/// JSON is attempted first because it is the preferred wire format and it
-	/// can represent v2 manifests. Borsh remains accepted for backwards
+	/// can represent v2 and v3 manifests. Borsh remains accepted for backwards
 	/// compatibility with existing hosts and clients, except for genesis
 	/// messages, which are JSON only.
 	///
@@ -317,7 +388,7 @@ impl ProtocolMsg {
 
 	/// Encode this message in the requested wire format.
 	///
-	/// Legacy Borsh encoding cannot represent v2 manifests or genesis
+	/// Legacy Borsh encoding cannot represent v2 or v3 manifests or genesis
 	/// messages and returns an error for messages that contain them.
 	///
 	/// # Errors
@@ -363,6 +434,10 @@ impl ProtocolMsg {
 }
 
 impl std::fmt::Display for ProtocolMsg {
+	#[expect(
+		clippy::too_many_lines,
+		reason = "one match arm per ProtocolMsg variant"
+	)]
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::ProtocolErrorResponse(_) => {
@@ -445,6 +520,27 @@ impl std::fmt::Display for ProtocolMsg {
 				write!(f, "ManifestEnvelopeResponse")
 			}
 			Self::VersionRequest => write!(f, "VersionRequest"),
+			Self::ShareTargetRequest { .. } => {
+				write!(f, "ShareTargetRequest")
+			}
+			Self::ShareTargetResponse { .. } => {
+				write!(f, "ShareTargetResponse")
+			}
+			Self::BootStandardAuthResponse { .. } => {
+				write!(f, "BootStandardAuthResponse")
+			}
+			Self::LiveAttestationDocAuthResponse { .. } => {
+				write!(f, "LiveAttestationDocAuthResponse")
+			}
+			Self::BootKeyForwardAuthResponse { .. } => {
+				write!(f, "BootKeyForwardAuthResponse")
+			}
+			Self::ExportKeyToTargetRequest { .. } => {
+				write!(f, "ExportKeyToTargetRequest")
+			}
+			Self::SharePostAuthRequest { .. } => {
+				write!(f, "SharePostAuthRequest")
+			}
 			Self::VersionResponse { version, commit } => {
 				write!(
 					f,

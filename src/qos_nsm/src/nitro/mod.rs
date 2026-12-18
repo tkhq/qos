@@ -11,6 +11,7 @@ use p384::{
 	PublicKey,
 	ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier},
 };
+use qos_p256::P256Public;
 use serde_bytes::ByteBuf;
 use sha2::{Digest as _, Sha384};
 use std::{marker::PhantomData, ops::Deref};
@@ -58,6 +59,9 @@ pub const ATTESTABLE_PCR_COUNT: u16 = 32;
 
 /// SHA384 PCR byte length.
 pub const PCR_SHA384_LEN: usize = 48;
+
+/// Length of the two uncompressed P-256 points in an attested key.
+pub const P256_PUBLIC_LEN: usize = 130;
 
 /// Release-pinned initial value for QOS manifest commitment PCRs.
 pub const MANIFEST_COMMITMENT_INITIAL_PCR: [u8; PCR_SHA384_LEN] =
@@ -114,10 +118,17 @@ impl PublicKeyCommitmentKind for Setup {}
 impl PublicKeyCommitmentKind for Live {}
 
 /// Binds the manifest hash to an ephemeral auth key ID.
-pub trait AuthCommitmentKind: ManifestCommitmentKind {}
+pub trait AuthCommitmentKind: ManifestCommitmentKind {
+	/// The P-256 key commitment attested beside the auth key ID.
+	type PublicKey: PublicKeyCommitmentKind;
+}
 
-impl AuthCommitmentKind for SetupAuth {}
-impl AuthCommitmentKind for LiveAuth {}
+impl AuthCommitmentKind for SetupAuth {
+	type PublicKey = Setup;
+}
+impl AuthCommitmentKind for LiveAuth {
+	type PublicKey = Live;
+}
 
 /// Setup ephemeral auth key ID bound to the manifest hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +459,67 @@ pub fn verify_attestation_doc_against_manifest<K: PublicKeyCommitmentKind>(
 	)?;
 
 	Ok(())
+}
+
+/// Verify an auth-committing attestation; return its P-256 key and auth ID.
+///
+/// # Errors
+///
+/// Returns [`AttestError`] if validation fails.
+pub fn verify_attestation_doc_against_manifest_auth<
+	'a,
+	K: AuthCommitmentKind,
+>(
+	attestation_doc: &'a AttestationDoc,
+	expected: ManifestAttestationInput<'_>,
+) -> Result<(Option<P256Public>, &'a [u8]), AttestError> {
+	verify_attestation_doc_against_user_input(
+		attestation_doc,
+		expected.manifest_hash,
+		expected.pcr0,
+		expected.pcr1,
+		expected.pcr2,
+		expected.pcr3,
+	)?;
+	require_attestable_pcrs(attestation_doc)?;
+	let public_key: &[u8] = attestation_doc
+		.public_key
+		.as_deref()
+		.ok_or(AttestError::MissingPubKey)?;
+	let (p256_pcr, p256, auth_id) = if K::PCR_INDEX == SetupAuth::PCR_INDEX
+		&& public_key.len() < P256_PUBLIC_LEN
+	{
+		(MANIFEST_COMMITMENT_INITIAL_PCR, None, public_key)
+	} else {
+		let (p256, auth_id) = public_key
+			.split_at_checked(P256_PUBLIC_LEN)
+			.ok_or(AttestError::InvalidPubKey)?;
+		(
+			expected_manifest_commitment_pcr::<K::PublicKey>(
+				expected.manifest_hash,
+				p256,
+			)?,
+			Some(
+				P256Public::from_bytes(p256)
+					.map_err(|_| AttestError::InvalidPubKey)?,
+			),
+			auth_id,
+		)
+	};
+	if auth_id.is_empty() {
+		return Err(AttestError::InvalidPubKey);
+	}
+	verify_attestation_doc_pcr(
+		attestation_doc,
+		K::PublicKey::PCR_INDEX,
+		&p256_pcr,
+	)?;
+	verify_attestation_doc_pcr(
+		attestation_doc,
+		K::PCR_INDEX,
+		&expected_auth_commitment_pcr::<K>(expected.manifest_hash, auth_id)?,
+	)?;
+	Ok((p256, auth_id))
 }
 
 /// Verify a setup/boot QOS attestation document.
@@ -1581,6 +1653,42 @@ mod test {
 		.unwrap_err();
 
 		assert!(matches!(err, AttestError::DifferentPcr3 { .. }));
+	}
+
+	#[test]
+	fn auth_commitments_hash_only_the_auth_id_and_manifest() {
+		const MANIFEST_HASH: [u8; 32] = [1; 32];
+		const KEY_ID_RECORD_HEX: &str = "a30002013831025820a1ad93f6046bca8fe3d09923824571137c4ab79696b234ba6d073fb2adbf66c4";
+		let value = qos_hex::decode(KEY_ID_RECORD_HEX).unwrap();
+		assert_eq!(SetupAuth::PCR_INDEX, 19);
+		assert_eq!(LiveAuth::PCR_INDEX, 20);
+		for (domain, pcr) in [
+			(
+				"qos-setup-auth-key-pcr-commitment-v1",
+				expected_auth_commitment_pcr::<SetupAuth>(
+					&MANIFEST_HASH,
+					&value,
+				),
+			),
+			(
+				"qos-live-auth-key-pcr-commitment-v1",
+				expected_auth_commitment_pcr::<LiveAuth>(
+					&MANIFEST_HASH,
+					&value,
+				),
+			),
+		] {
+			let preimage = format!(
+				r#"{{"domain":"{domain}","ephemeralKeyId":"{KEY_ID_RECORD_HEX}","manifestHash":"{}"}}"#,
+				qos_hex::encode(&MANIFEST_HASH),
+			);
+			let independent = Sha384::new()
+				.chain_update([0u8; 48])
+				.chain_update(Sha384::digest(preimage))
+				.finalize()
+				.to_vec();
+			assert_eq!(pcr.unwrap().as_slice(), independent, "{domain}");
+		}
 	}
 
 	// #[test]

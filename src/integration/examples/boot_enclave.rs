@@ -128,11 +128,11 @@ async fn main() {
 		nonce: 2,
 		quorum_key: genesis_output.quorum_key,
 	};
-	assert_eq!(*manifest.namespace(), namespace_field);
+	assert_eq!(manifest.namespace(), Some(&namespace_field));
 	let manifest_set = ManifestSet { threshold: 2, members: members.clone() };
-	assert_eq!(*manifest.manifest_set(), manifest_set);
+	assert_eq!(manifest.manifest_set(), Some(&manifest_set));
 	let share_set = ShareSet { threshold: 2, members };
-	assert_eq!(*manifest.share_set(), share_set);
+	assert_eq!(manifest.share_set(), Some(&share_set));
 
 	// -- CLIENT make sure each user can run `approve-manifest`
 	for alias in [user1, user2, user3] {
@@ -140,7 +140,7 @@ async fn main() {
 			"{}-{}-{}.approval",
 			alias,
 			namespace,
-			manifest.namespace().nonce,
+			manifest.namespace_nonce(),
 		));
 
 		let secret_path = personal_dir(alias).join(format!("{alias}.secret"));

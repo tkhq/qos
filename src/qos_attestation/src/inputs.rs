@@ -20,6 +20,7 @@ pub struct AttestationInputs {
 	pub pcr2: Vec<u8>,
 	/// Expected PCR3, from the manifest.
 	pub pcr3: Vec<u8>,
+	pub(crate) live_auth: bool,
 }
 
 impl fmt::Debug for AttestationInputs {
@@ -34,13 +35,13 @@ impl fmt::Debug for AttestationInputs {
 			.field("pcr1", &self.pcr1)
 			.field("pcr2", &self.pcr2)
 			.field("pcr3", &self.pcr3)
+			.field("live_auth", &self.live_auth)
 			.finish()
 	}
 }
 
 impl AttestationInputs {
 	/// Build inputs from an ephemeral public key and a manifest envelope.
-	/// Supports v0, v1 and v2 manifests.
 	#[must_use]
 	pub fn new(
 		ephemeral_public_key: P256Public,
@@ -54,6 +55,7 @@ impl AttestationInputs {
 			pcr1: enclave.pcr1.clone(),
 			pcr2: enclave.pcr2.clone(),
 			pcr3: enclave.pcr3.clone(),
+			live_auth: matches!(envelope, VersionedManifestEnvelope::V3(_)),
 		}
 	}
 }

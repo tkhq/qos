@@ -84,7 +84,11 @@ async fn main() {
 	let core_socket =
 		SocketAddress::new_vsock(cid, START_PORT, VMADDR_NO_FLAGS);
 
-	Reaper::execute(&handles, Box::new(Nsm), core_socket, None).await;
+	if let Err(err) =
+		Reaper::execute(&handles, Box::new(Nsm), core_socket, None).await
+	{
+		eprintln!("init: failed to run the pivot: {err}");
+	}
 
 	reboot();
 }

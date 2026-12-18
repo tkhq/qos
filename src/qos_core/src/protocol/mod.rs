@@ -11,6 +11,17 @@ pub mod services;
 mod state;
 
 pub use error::ProtocolError;
+use services::{
+	boot::{
+		Approval, BridgeConfig, Manifest, ManifestEnvelope, ManifestEnvelopeV0,
+		ManifestSet, ManifestV0, MemberPubKey, Namespace, NitroConfig,
+		PatchSet, PivotConfig, PivotConfigV0, QuorumMember, RestartPolicy,
+		ShareSet,
+	},
+	genesis::{
+		GenesisMemberOutput, GenesisOutput, GenesisSet, RecoveredPermutation,
+	},
+};
 pub use state::ProtocolPhase;
 pub(crate) use state::ProtocolState;
 
@@ -34,8 +45,36 @@ pub trait QosHash: BorshSerialize {
 	}
 }
 
-// Blanket implement QosHash for any type that implements BorshSerialize.
-impl<T: BorshSerialize> QosHash for T {}
+// Versioned manifest types refuse to Borsh encode v2 and v3, so they hash
+// with `manifest_hash` instead.
+macro_rules! impl_qos_hash {
+	($($ty:ty),* $(,)?) => {
+		$(impl QosHash for $ty {})*
+	};
+}
+
+impl_qos_hash!(
+	Approval,
+	BridgeConfig,
+	Manifest,
+	ManifestEnvelope,
+	ManifestEnvelopeV0,
+	ManifestSet,
+	ManifestV0,
+	MemberPubKey,
+	Namespace,
+	NitroConfig,
+	PatchSet,
+	PivotConfig,
+	PivotConfigV0,
+	QuorumMember,
+	RestartPolicy,
+	ShareSet,
+	GenesisMemberOutput,
+	GenesisOutput,
+	GenesisSet,
+	RecoveredPermutation,
+);
 
 /// Helper type to keep `ProtocolState` shared using `Arc<Mutex<ProtocolState>>`
 type SharedProtocolState = Arc<RwLock<ProtocolState>>;
