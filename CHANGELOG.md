@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## `qos_client` - [0.18.0](https://github.com/tkhq/qos/compare/qos_client-v0.17.0...qos_client-v0.18.0) - 2026-12-22
+
+### Other
+- *(qos_core)* [**breaking**] rename the Manifest struct to ManifestV1 and introduce the Manifest trait
+
+## `qos_attestation` - [0.18.0](https://github.com/tkhq/qos/compare/qos_attestation-v0.17.0...qos_attestation-v0.18.0) - 2026-12-22
+
+### Other
+- *(qos_core)* [**breaking**] rename the Manifest struct to ManifestV1 and introduce the Manifest trait
+
+## `qos_core` - [0.18.0](https://github.com/tkhq/qos/compare/qos_core-v0.17.0...qos_core-v0.18.0) - 2026-12-22
+
+### Other
+- *(qos_core)* [**breaking**] rename the Manifest struct to ManifestV1 and introduce the Manifest trait
+
+## `qos_p256` - [0.18.0](https://github.com/tkhq/qos/compare/qos_p256-v0.17.0...qos_p256-v0.18.0) - 2026-12-22
+
+### Other
+- *(qos_p256)* use Apache 2.0 license
+
 ## `qos_client` - [0.17.0](https://github.com/tkhq/qos/compare/qos_client-v0.16.3...qos_client-v0.17.0) - 2026-12-04
 
 ### Added
