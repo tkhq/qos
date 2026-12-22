@@ -20,8 +20,8 @@ pub use manifest::v2::{
 	DnsConfig, ManifestEnvelopeV2, ManifestV2, PivotConfigV2,
 };
 pub use manifest::{
-	ManifestBuilder, ManifestBuilderError, ManifestVersion, VersionedManifest,
-	VersionedManifestEnvelope,
+	Manifest, ManifestBuilder, ManifestBuilderError, ManifestVersion,
+	VersionedManifest, VersionedManifestEnvelope,
 };
 
 fn decode_borsh<T, U, V>(
@@ -460,9 +460,9 @@ pub const DEFAULT_APP_HOST_PORT: u16 = 3000;
 /// Default host ip string for host bridge in server mode
 pub const DEFAULT_APP_HOST_IP: &str = "0.0.0.0";
 
-/// The Manifest for the enclave.
+/// The V1 manifest for the enclave.
 /// NOTE: we currently use JSON format for storing this value.
-/// Since we don't have any `HashMap` inside the `Manifest` it works out of the box.
+/// Since we don't have any `HashMap` inside the `ManifestV1` it works out of the box.
 /// If we ever do need a map inside, we should use a `BTreeMap` to ensure keys are sorted.
 #[derive(
 	PartialEq,
@@ -476,7 +476,7 @@ pub const DEFAULT_APP_HOST_IP: &str = "0.0.0.0";
 )]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
-pub struct Manifest {
+pub struct ManifestV1 {
 	/// Namespace this manifest belongs too.
 	pub namespace: Namespace,
 	/// Pivot binary configuration and verifiable values.
@@ -520,7 +520,7 @@ pub struct ManifestV0 {
 	pub patch_set: PatchSet,
 }
 
-impl From<ManifestV0> for Manifest {
+impl From<ManifestV0> for ManifestV1 {
 	fn from(old: ManifestV0) -> Self {
 		Self {
 			namespace: old.namespace,
@@ -533,14 +533,14 @@ impl From<ManifestV0> for Manifest {
 	}
 }
 
-impl Manifest {
-	/// Read a `Manifest` in a backwards compatible way.
+impl ManifestV1 {
+	/// Read a `ManifestV1` in a backwards compatible way.
 	///
 	/// Callers should only use this after trying to parse the current JSON
 	/// schema first. This helper attempts `ManifestV0` JSON before the current
 	/// type, so direct use on current JSON can silently drop newer `pivot`
 	/// fields that `ManifestV0` ignores. In-tree callers avoid that by going
-	/// through `read_manifest`, which tries the current `Manifest` JSON parse
+	/// through `read_manifest`, which tries the current `ManifestV1` JSON parse
 	/// before falling back here.
 	///
 	/// # Errors
@@ -603,7 +603,7 @@ impl Approval {
 	}
 }
 
-/// [`Manifest`] with accompanying [`Approval`]s.
+/// [`ManifestV1`] with accompanying [`Approval`]s.
 #[derive(
 	PartialEq,
 	Eq,
@@ -618,7 +618,7 @@ impl Approval {
 #[cfg_attr(any(feature = "mock", test), derive(Default))]
 pub struct ManifestEnvelope {
 	/// Encapsulated manifest.
-	pub manifest: Manifest,
+	pub manifest: ManifestV1,
 	/// Approvals for [`Self::manifest`] from the manifest set.
 	pub manifest_set_approvals: Vec<Approval>,
 	///  Approvals for [`Self::manifest`] from the share set. This is primarily
@@ -714,7 +714,7 @@ impl ManifestEnvelope {
 			buf,
 			|envelope| envelope,
 			|old: ManifestEnvelopeV0| Self {
-				manifest: Manifest::from(old.manifest),
+				manifest: ManifestV1::from(old.manifest),
 				manifest_set_approvals: old.manifest_set_approvals,
 				share_set_approvals: old.share_set_approvals,
 			},
@@ -832,7 +832,7 @@ mod test {
 		}
 	}
 
-	fn get_manifest() -> (Manifest, Vec<(P256Pair, QuorumMember)>, Vec<u8>) {
+	fn get_manifest() -> (ManifestV1, Vec<(P256Pair, QuorumMember)>, Vec<u8>) {
 		let quorum_pair = P256Pair::generate().unwrap();
 		let member1_pair = P256Pair::generate().unwrap();
 		let member2_pair = P256Pair::generate().unwrap();
@@ -861,7 +861,7 @@ mod test {
 			(member3_pair, quorum_members.get(2).unwrap().clone()),
 		];
 
-		let manifest = Manifest {
+		let manifest = ManifestV1 {
 			namespace: Namespace {
 				nonce: 420,
 				name: "vape lord".to_string(),
@@ -963,7 +963,7 @@ mod test {
 		}
 	}
 
-	fn stable_manifest() -> Manifest {
+	fn stable_manifest() -> ManifestV1 {
 		stable_manifest_v0().into()
 	}
 
@@ -1481,7 +1481,7 @@ mod test {
 	fn try_from_slice_compat_works() {
 		let bytes = std::fs::read("./fixtures/old_manifest").unwrap();
 
-		let manifest = Manifest::try_from_slice_compat(&bytes).unwrap();
+		let manifest = ManifestV1::try_from_slice_compat(&bytes).unwrap();
 
 		assert_eq!(manifest.namespace.name, "quit-coding-to-vape");
 		assert_eq!(manifest.pivot.bridge_config.len(), 0);

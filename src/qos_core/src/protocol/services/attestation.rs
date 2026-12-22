@@ -6,7 +6,7 @@ use qos_nsm::{
 	types::{NsmDigest, NsmRequest, NsmResponse},
 };
 
-use crate::protocol::{ProtocolError, ProtocolState};
+use crate::protocol::{ProtocolError, ProtocolState, services::boot::Manifest};
 
 pub(in crate::protocol) fn live_attestation_doc(
 	state: &mut ProtocolState,
