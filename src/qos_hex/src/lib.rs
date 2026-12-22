@@ -1,5 +1,7 @@
 #![doc = include_str!("../README.md")]
 
+pub mod base64url;
+
 use std::{convert::Into, num::ParseIntError, string::FromUtf8Error};
 
 const MEGABYTE: usize = 1024 * 1024;
