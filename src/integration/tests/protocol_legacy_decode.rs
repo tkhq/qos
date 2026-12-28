@@ -1,17 +1,20 @@
 #![cfg(feature = "legacy-protocol-compat")]
 
 use borsh::BorshDeserialize;
-use qos_core::protocol::{
-	ProtocolError, ProtocolPhase,
-	msg::ProtocolMsg as CurrentProtocolMsg,
-	services::{
-		boot::{
-			Approval, ManifestEnvelope, ManifestSet, ManifestV1, Namespace,
-			NitroConfig, PatchSet, PivotConfig, QuorumMember, RestartPolicy,
-			ShareSet,
+use qos_core::{
+	protocol::{
+		ProtocolError, ProtocolPhase,
+		msg::ProtocolMsg as CurrentProtocolMsg,
+		services::{
+			boot::{
+				Approval, ManifestEnvelope, ManifestSet, ManifestV1, Namespace,
+				NitroConfig, PatchSet, PivotConfig, QuorumMember,
+				RestartPolicy, ShareSet,
+			},
+			genesis::{GenesisOutput, GenesisSet},
 		},
-		genesis::{GenesisOutput, GenesisSet},
 	},
+	stats::EnclaveStats,
 };
 use qos_core_legacy::protocol::{
 	ProtocolError as LegacyProtocolError,
@@ -366,6 +369,14 @@ fn legacy_0_7_cannot_decode_post_0_7_protocol_variants() {
 		.to_borsh_wire()
 		.unwrap();
 	assert!(LegacyProtocolMsg::try_from_slice(&boot_json_envelope).is_err());
+
+	let stats_req = CurrentProtocolMsg::StatsRequest.to_borsh_wire().unwrap();
+	assert!(LegacyProtocolMsg::try_from_slice(&stats_req).is_err());
+
+	let stats_resp = CurrentProtocolMsg::StatsResponse(EnclaveStats::default())
+		.to_borsh_wire()
+		.unwrap();
+	assert!(LegacyProtocolMsg::try_from_slice(&stats_resp).is_err());
 }
 
 #[test]

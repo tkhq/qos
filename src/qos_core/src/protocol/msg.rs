@@ -6,12 +6,15 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use qos_nsm::types::NsmResponse;
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::protocol::{
-	ProtocolError,
-	services::{
-		boot::{Approval, VersionedManifestEnvelope},
-		genesis::{GenesisOutput, GenesisSet},
+use crate::{
+	protocol::{
+		ProtocolError,
+		services::{
+			boot::{Approval, VersionedManifestEnvelope},
+			genesis::{GenesisOutput, GenesisSet},
+		},
 	},
+	stats::EnclaveStats,
 };
 
 /// Borsh wrapper that carries a Rust value as JSON bytes on the wire.
@@ -263,6 +266,12 @@ pub enum ProtocolMsg {
 		/// Pivot binary.
 		pivot: Vec<u8>,
 	},
+
+	/// Request the resource use and pivot restarts of the enclave.
+	StatsRequest,
+	/// Response for [`Self::StatsRequest`]. Not attested, see
+	/// [`EnclaveStats`].
+	StatsResponse(EnclaveStats),
 }
 
 impl ProtocolMsg {
@@ -451,6 +460,8 @@ impl std::fmt::Display for ProtocolMsg {
 					"VersionResponse{{ version: {version}, commit: {commit} }}"
 				)
 			}
+			Self::StatsRequest => write!(f, "StatsRequest"),
+			Self::StatsResponse(_) => write!(f, "StatsResponse"),
 		}
 	}
 }
@@ -461,10 +472,13 @@ mod test {
 	use std::collections::BTreeSet;
 
 	use super::*;
-	use crate::protocol::services::boot::{
-		ManifestEnvelope, ManifestEnvelopeV2, ManifestSet, ManifestV1,
-		ManifestV2, ManifestVersion, Namespace, NitroConfig, PatchSet,
-		PivotConfig, PivotConfigV2, PivotEnv, RestartPolicy, ShareSet,
+	use crate::{
+		protocol::services::boot::{
+			ManifestEnvelope, ManifestEnvelopeV2, ManifestSet, ManifestV1,
+			ManifestV2, ManifestVersion, Namespace, NitroConfig, PatchSet,
+			PivotConfig, PivotConfigV2, PivotEnv, RestartPolicy, ShareSet,
+		},
+		stats::ResourceUsage,
 	};
 
 	fn sample_genesis_output() -> GenesisOutput {
@@ -536,6 +550,61 @@ mod test {
 		let decoded = ProtocolMsg::try_from_slice(&vec).unwrap();
 
 		assert_eq!(msg, decoded);
+	}
+
+	#[test]
+	fn stats_messages_round_trip_on_both_wires() {
+		let sampled = ProtocolMsg::StatsResponse(EnclaveStats {
+			resources: Some(ResourceUsage {
+				uptime_ms: 20_050,
+				cpu_time_ms: 16_100,
+				memory_total_bytes: 2_097_152_000,
+				memory_available_bytes: 1_048_576_000,
+			}),
+			pivot_restarts: 3,
+		});
+		let unsampled = ProtocolMsg::StatsResponse(EnclaveStats {
+			resources: None,
+			pivot_restarts: 3,
+		});
+
+		for (msg, json) in [
+			(ProtocolMsg::StatsRequest, r#""statsRequest""#),
+			(
+				sampled,
+				r#"{"statsResponse":{"pivotRestarts":"3","resources":{"cpuTimeMs":"16100","memoryAvailableBytes":"1048576000","memoryTotalBytes":"2097152000","uptimeMs":"20050"}}}"#,
+			),
+			(unsampled, r#"{"statsResponse":{"pivotRestarts":"3"}}"#),
+		] {
+			let encoded = msg.to_json_wire().unwrap();
+			assert_eq!(String::from_utf8(encoded.clone()).unwrap(), json);
+			let (decoded, encoding) = ProtocolMsg::from_wire(&encoded).unwrap();
+			assert_eq!(encoding, ProtocolMsgEncoding::Json);
+			assert_eq!(decoded, msg);
+
+			let encoded = msg.to_borsh_wire().unwrap();
+			let (decoded, encoding) = ProtocolMsg::from_wire(&encoded).unwrap();
+			assert_eq!(encoding, ProtocolMsgEncoding::Borsh);
+			assert_eq!(decoded, msg);
+		}
+	}
+
+	#[test]
+	fn borsh_variant_discriminants_place_stats_messages_last() {
+		let boot = ProtocolMsg::BootStandardJsonEnvelopeRequest {
+			manifest_envelope: Box::new(JsonBytes::new(
+				ManifestEnvelope::default().into(),
+			)),
+			pivot: vec![],
+		};
+		let stats = ProtocolMsg::StatsResponse(EnclaveStats::default());
+
+		for (msg, discriminant) in
+			[(boot, 23), (ProtocolMsg::StatsRequest, 24), (stats, 25)]
+		{
+			let encoded = msg.to_borsh_wire().unwrap();
+			assert_eq!(encoded.first().copied(), Some(discriminant), "{msg}");
+		}
 	}
 
 	#[test]

@@ -52,6 +52,9 @@ const MESSAGE: &str = "/message";
 /// enclave-info method path
 pub const ENCLAVE_INFO: &str = "/enclave-info";
 
+/// enclave-stats method path
+pub const ENCLAVE_STATS: &str = "/enclave-stats";
+
 /// Response body to the `/enclave-info` endpoint.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
