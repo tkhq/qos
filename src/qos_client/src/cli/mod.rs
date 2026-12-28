@@ -114,6 +114,13 @@ pub enum Command {
 	HostHealth,
 	/// Query the status of the enclave.
 	EnclaveStatus,
+	/// Query the pivot restarts and the latest CPU and memory sample of the
+	/// enclave.
+	///
+	/// This is for parity with [`Self::EnclaveStatus`]: stats can be read from
+	/// the command line in the same way as the phase. The values are not
+	/// attested.
+	EnclaveStats,
 	/// Query the QOS version and git commit of the running enclave.
 	EnclaveVersion,
 	/// Generate a Setup Key for use in the Genesis ceremony.
@@ -236,6 +243,7 @@ impl From<&str> for Command {
 		match s {
 			"host-health" => Self::HostHealth,
 			"enclave-status" => Self::EnclaveStatus,
+			"enclave-stats" => Self::EnclaveStats,
 			"enclave-version" => Self::EnclaveVersion,
 			"generate-file-key" => Self::GenerateFileKey,
 			"generate-manifest-envelope" => Self::GenerateManifestEnvelope,
@@ -880,9 +888,10 @@ impl Command {
 impl GetParserForCommand for Command {
 	fn parser(&self) -> Parser {
 		match self {
-			Self::HostHealth | Self::EnclaveStatus | Self::EnclaveVersion => {
-				Self::base()
-			}
+			Self::HostHealth
+			| Self::EnclaveStatus
+			| Self::EnclaveStats
+			| Self::EnclaveVersion => Self::base(),
 			Self::GenerateFileKey => Self::generate_file_key(),
 			Self::BootGenesis => Self::boot_genesis(),
 			Self::AfterGenesis => Self::after_genesis(),
@@ -1346,6 +1355,7 @@ impl ClientRunner {
 			match self.cmd {
 				Command::HostHealth => handlers::host_health(&self.opts),
 				Command::EnclaveStatus => handlers::enclave_status(&self.opts),
+				Command::EnclaveStats => handlers::enclave_stats(&self.opts),
 				Command::EnclaveVersion => {
 					handlers::enclave_version(&self.opts);
 				}
@@ -1484,6 +1494,38 @@ mod handlers {
 		match response {
 			ProtocolMsg::StatusResponse(phase) => {
 				println!("Enclave phase: {phase:?}");
+			}
+			other => panic!("Unexpected response {other:?}"),
+		}
+	}
+
+	pub(super) fn enclave_stats(opts: &ClientOpts) {
+		let path = &opts.path_message();
+
+		let response = request::post(path, &ProtocolMsg::StatsRequest)
+			.map_err(|e| println!("{e:?}"))
+			.expect("Enclave request failed");
+
+		match response {
+			ProtocolMsg::StatsResponse(stats) => {
+				println!("Pivot restarts:   {}", stats.pivot_restarts);
+				if let Some(usage) = stats.resources {
+					println!(
+						"Sampled at:       {} ms after boot",
+						usage.uptime_ms
+					);
+					println!("CPU time:         {} ms", usage.cpu_time_ms);
+					println!(
+						"Memory total:     {} bytes",
+						usage.memory_total_bytes
+					);
+					println!(
+						"Memory available: {} bytes",
+						usage.memory_available_bytes
+					);
+				} else {
+					println!("No CPU and memory sample available");
+				}
 			}
 			other => panic!("Unexpected response {other:?}"),
 		}
