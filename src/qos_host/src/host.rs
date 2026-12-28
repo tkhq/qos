@@ -31,12 +31,13 @@ use qos_core::{
 		msg::ProtocolMsg,
 		services::boot::{Manifest, VersionedManifestEnvelope},
 	},
+	stats::EnclaveStats,
 };
 use qos_nsm::types::NsmResponse;
 
 use crate::{
-	ENCLAVE_HEALTH, ENCLAVE_INFO, EnclaveInfo, EnclaveVitalStats, Error,
-	HOST_HEALTH, MAX_ENCODED_MSG_LEN, MESSAGE,
+	ENCLAVE_HEALTH, ENCLAVE_INFO, ENCLAVE_STATS, EnclaveInfo,
+	EnclaveVitalStats, Error, HOST_HEALTH, MAX_ENCODED_MSG_LEN, MESSAGE,
 };
 
 /// Resource shared across tasks in the `HostServer`.
@@ -94,6 +95,7 @@ impl HostServer {
 			.route(&self.path(ENCLAVE_HEALTH), get(Self::enclave_health))
 			.route(&self.path(MESSAGE), post(Self::message))
 			.route(&self.path(ENCLAVE_INFO), get(Self::enclave_info))
+			.route(&self.path(ENCLAVE_STATS), get(Self::enclave_stats))
 			.layer(DefaultBodyLimit::disable())
 			.with_state(state);
 
@@ -226,6 +228,43 @@ impl HostServer {
 		let info = EnclaveInfo { phase, manifest_envelope, ephemeral_key };
 
 		Ok(Json(info))
+	}
+
+	/// Enclave stats route handler.
+	///
+	/// The values are not attested, see [`EnclaveStats`]. An enclave older than
+	/// [`ProtocolMsg::StatsRequest`] answers with a protocol error, which is
+	/// returned here as a 500.
+	async fn enclave_stats(
+		State(state): State<Arc<QosHostState>>,
+	) -> Result<Json<EnclaveStats>, Error> {
+		println!("Enclave stats...");
+
+		let enc_stats_req = ProtocolMsg::StatsRequest
+			.to_json_wire()
+			.expect("ProtocolMsg can always serialize. qed.");
+		let enc_stats_resp =
+			state.enclave_client.call(&enc_stats_req).await.map_err(|e| {
+				Error(format!("error sending stats request to enclave: {e:?}"))
+			})?;
+
+		let stats_resp = match ProtocolMsg::from_wire_any(&enc_stats_resp) {
+			Ok(stats_resp) => stats_resp,
+			Err(e) => {
+				return Err(Error(format!(
+					"error deserializing stats response from enclave, make sure qos_host version match qos_core: {e:?}"
+				)));
+			}
+		};
+
+		match stats_resp {
+			ProtocolMsg::StatsResponse(enclave_stats) => {
+				Ok(Json(enclave_stats))
+			}
+			other => Err(Error(format!(
+				"unexpected response: expected a ProtocolMsg::StatsResponse, but got: {other:?}"
+			))),
+		}
 	}
 
 	/// Message route handler.

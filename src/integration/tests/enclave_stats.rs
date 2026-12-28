@@ -1,0 +1,148 @@
+use std::{
+	fs,
+	io::Read,
+	net::{Ipv4Addr, SocketAddr},
+	time::{Duration, Instant},
+};
+
+use integration::{PIVOT_ABORT_PATH, wait_for_tcp_sock, wait_for_usock};
+use qos_core::{
+	handles::Handles,
+	io::SocketAddress,
+	protocol::{
+		msg::{ProtocolMsg, ProtocolMsgEncoding},
+		services::boot::{
+			ManifestEnvelope, ManifestV1, PivotConfig, RestartPolicy,
+		},
+	},
+	reaper::Reaper,
+	stats::EnclaveStats,
+};
+use qos_host::host::HostServer;
+use qos_nsm::mock::MockNsm;
+use qos_test_primitives::{PathWrapper, find_free_port};
+
+const RESTART_TIMEOUT: Duration = Duration::from_secs(20);
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+fn get_stats(base_url: &str) -> EnclaveStats {
+	ureq::get(&format!("{base_url}/enclave-stats"))
+		.call()
+		.unwrap()
+		.into_json()
+		.unwrap()
+}
+
+fn request_stats(
+	base_url: &str,
+	encoding: ProtocolMsgEncoding,
+) -> EnclaveStats {
+	let request = ProtocolMsg::StatsRequest.to_wire(encoding).unwrap();
+	let mut response = Vec::new();
+	ureq::post(&format!("{base_url}/message"))
+		.send_bytes(&request)
+		.unwrap()
+		.into_reader()
+		.read_to_end(&mut response)
+		.unwrap();
+
+	match ProtocolMsg::from_wire(&response).unwrap() {
+		(ProtocolMsg::StatsResponse(stats), detected) => {
+			assert_eq!(detected, encoding);
+			stats
+		}
+		other => panic!("unexpected response: {other:?}"),
+	}
+}
+
+fn assert_resources(stats: EnclaveStats) {
+	if cfg!(target_os = "linux") {
+		let usage = stats.resources.expect("Linux has /proc");
+		assert!(usage.uptime_ms > 0);
+		assert!(usage.cpu_time_ms > 0);
+		assert!(usage.memory_available_bytes > 0);
+		assert!(usage.memory_available_bytes <= usage.memory_total_bytes);
+	} else {
+		assert_eq!(stats.resources, None);
+	}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enclave_stats_reports_resources_and_pivot_restarts() {
+	let test_dir = PathWrapper::from(format!(
+		"/tmp/qos_enclave_stats_{}",
+		std::process::id()
+	));
+	fs::create_dir_all(&test_dir).unwrap();
+
+	let socket_path = test_dir.join("enclave.sock");
+	let secret_path = test_dir.join("qos.secret");
+	let handles = Handles::new(
+		test_dir.join("eph.key").display().to_string(),
+		secret_path.display().to_string(),
+		test_dir.join("qos.manifest").display().to_string(),
+		PIVOT_ABORT_PATH.to_string(),
+	);
+
+	// Everything needed to pivot, except the quorum key.
+	handles
+		.put_manifest_envelope(ManifestEnvelope {
+			manifest: ManifestV1 {
+				pivot: PivotConfig {
+					restart: RestartPolicy::Always,
+					..Default::default()
+				},
+				..Default::default()
+			},
+			..Default::default()
+		})
+		.unwrap();
+
+	let enclave_socket = SocketAddress::new_unix(&socket_path);
+	let reaper_task = tokio::spawn(async move {
+		Reaper::execute(
+			&handles,
+			Box::new(MockNsm::new()),
+			enclave_socket,
+			None,
+		)
+		.await;
+	});
+
+	let host_addr =
+		SocketAddr::new(Ipv4Addr::LOCALHOST.into(), find_free_port().unwrap());
+	let host_task = tokio::spawn(
+		HostServer::new(
+			SocketAddress::new_unix(&socket_path),
+			Duration::from_secs(1),
+			host_addr,
+			None,
+		)
+		.serve(),
+	);
+
+	wait_for_usock(&socket_path).await;
+	wait_for_tcp_sock(&host_addr).await;
+	let base_url = format!("http://{host_addr}/qos");
+
+	assert_eq!(get_stats(&base_url).pivot_restarts, 0);
+
+	// The quorum key makes the reaper start the pivot, which always aborts.
+	fs::write(&secret_path, b"test secret material").unwrap();
+
+	let deadline = Instant::now() + RESTART_TIMEOUT;
+	while get_stats(&base_url).pivot_restarts < 2 {
+		assert!(Instant::now() < deadline, "pivot was not restarted twice");
+		tokio::time::sleep(POLL_INTERVAL).await;
+	}
+	assert_resources(get_stats(&base_url));
+
+	for encoding in [ProtocolMsgEncoding::Json, ProtocolMsgEncoding::Borsh] {
+		let stats = request_stats(&base_url, encoding);
+		assert!(stats.pivot_restarts >= 2);
+		assert_resources(stats);
+	}
+
+	host_task.abort();
+	reaper_task.abort();
+}

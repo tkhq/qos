@@ -27,6 +27,7 @@ use crate::{
 		services::boot::{BridgeConfig, Manifest, RestartPolicy},
 	},
 	server::SocketServer,
+	stats::{SharedStats, run_sampler},
 };
 
 /// Delay for restarting the pivot app if the process exits.
@@ -46,9 +47,11 @@ async fn run_server(
 	nsm: Box<dyn NsmProvider + Send>,
 	core_socket: SocketAddress,
 	test_only_init_phase_override: Option<ProtocolPhase>,
+	enclave_stats: SharedStats,
 ) {
 	let protocol_state =
 		ProtocolState::new(nsm, handles.clone(), test_only_init_phase_override)
+			.with_stats(enclave_stats)
 			.shared();
 	let core_pool = StreamPool::single(core_socket)
 		.expect("unable to create single socket core pool");
@@ -194,12 +197,16 @@ impl Reaper {
 		let inter_state = Arc::new(RwLock::new(InterState::Booting));
 		let server_state = inter_state.clone();
 
+		let enclave_stats = SharedStats::default();
+		let sampler = tokio::spawn(run_sampler(enclave_stats.clone()));
+
 		let server_worker = tokio::spawn(run_server(
 			server_state,
 			handles.clone(),
 			nsm,
 			core_socket.clone(),
 			test_only_init_phase_override,
+			enclave_stats.clone(),
 		));
 
 		loop {
@@ -273,6 +280,7 @@ impl Reaper {
 				RestartPolicy::Never => break,
 			}
 			println!("Restarting pivot ...");
+			enclave_stats.write().unwrap().pivot_restarts += 1;
 		}
 
 		*inter_state.write().unwrap() = InterState::Quitting;
@@ -282,6 +290,8 @@ impl Reaper {
 		if let Err(err) = server_worker.await {
 			eprintln!("Reaper::execute server_worker join error: {err:?}");
 		}
+
+		sampler.abort();
 
 		println!("Reaper exiting ... ");
 	}

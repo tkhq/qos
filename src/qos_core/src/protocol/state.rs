@@ -5,7 +5,7 @@ use qos_p256::P256Pair;
 use super::{
 	error::ProtocolError, msg::ProtocolMsg, services::provision::SecretBuilder,
 };
-use crate::handles::Handles;
+use crate::{handles::Handles, stats::SharedStats};
 
 /// Enclave phase
 #[derive(
@@ -111,6 +111,14 @@ impl ProtocolRoute {
 		)
 	}
 
+	pub fn stats(current_phase: ProtocolPhase) -> Self {
+		ProtocolRoute::new(
+			Box::new(handlers::stats),
+			current_phase,
+			current_phase,
+		)
+	}
+
 	pub fn manifest_envelope(current_phase: ProtocolPhase) -> Self {
 		ProtocolRoute::new(
 			Box::new(handlers::manifest_envelope),
@@ -191,6 +199,7 @@ pub(crate) struct ProtocolState {
 	pub handles: Handles,
 	pending_live_ephemeral_key: Option<P256Pair>,
 	phase: ProtocolPhase,
+	stats: SharedStats,
 }
 
 impl ProtocolState {
@@ -216,7 +225,12 @@ impl ProtocolState {
 			pending_live_ephemeral_key: None,
 			phase: init_phase,
 			handles,
+			stats: SharedStats::default(),
 		}
+	}
+
+	pub fn with_stats(self, stats: SharedStats) -> Self {
+		Self { stats, ..self }
 	}
 
 	pub fn get_phase(&self) -> ProtocolPhase {
@@ -262,6 +276,7 @@ impl ProtocolState {
 				vec![
 					ProtocolRoute::status(self.phase),
 					ProtocolRoute::version(self.phase),
+					ProtocolRoute::stats(self.phase),
 					ProtocolRoute::manifest_envelope(self.phase),
 					ProtocolRoute::live_attestation_doc(self.phase),
 				]
@@ -270,12 +285,14 @@ impl ProtocolState {
 				vec![
 					ProtocolRoute::status(self.phase),
 					ProtocolRoute::version(self.phase),
+					ProtocolRoute::stats(self.phase),
 				]
 			}
 			ProtocolPhase::WaitingForBootInstruction => vec![
 				// baseline routes
 				ProtocolRoute::status(self.phase),
 				ProtocolRoute::version(self.phase),
+				ProtocolRoute::stats(self.phase),
 				ProtocolRoute::manifest_envelope(self.phase),
 				// phase specific routes
 				ProtocolRoute::boot_genesis(self.phase),
@@ -287,6 +304,7 @@ impl ProtocolState {
 					// baseline routes
 					ProtocolRoute::status(self.phase),
 					ProtocolRoute::version(self.phase),
+					ProtocolRoute::stats(self.phase),
 					ProtocolRoute::live_attestation_doc(self.phase),
 					ProtocolRoute::manifest_envelope(self.phase),
 					// phase specific routes
@@ -298,6 +316,7 @@ impl ProtocolState {
 					// baseline routes
 					ProtocolRoute::status(self.phase),
 					ProtocolRoute::version(self.phase),
+					ProtocolRoute::stats(self.phase),
 					ProtocolRoute::live_attestation_doc(self.phase),
 					ProtocolRoute::manifest_envelope(self.phase),
 					// phase specific routes
@@ -309,6 +328,7 @@ impl ProtocolState {
 					// baseline routes
 					ProtocolRoute::status(self.phase),
 					ProtocolRoute::version(self.phase),
+					ProtocolRoute::stats(self.phase),
 					ProtocolRoute::live_attestation_doc(self.phase),
 					ProtocolRoute::manifest_envelope(self.phase),
 					// phase specific routes
@@ -401,6 +421,18 @@ mod handlers {
 				version: env!("CARGO_PKG_VERSION").to_string(),
 				commit: env!("QOS_GIT_COMMIT").to_string(),
 			}))
+		} else {
+			None
+		}
+	}
+
+	/// Last sampled resource use and pivot restarts of the enclave.
+	pub(super) fn stats(
+		req: &ProtocolMsg,
+		state: &mut ProtocolState,
+	) -> ProtocolRouteResponse {
+		if let ProtocolMsg::StatsRequest = req {
+			Some(Ok(ProtocolMsg::StatsResponse(*state.stats.read().unwrap())))
 		} else {
 			None
 		}
@@ -576,6 +608,59 @@ mod handlers {
 			Some(result)
 		} else {
 			None
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use qos_nsm::mock::MockNsm;
+
+	use super::*;
+	use crate::stats::{EnclaveStats, ResourceUsage};
+
+	#[test]
+	fn stats_request_is_answered_in_every_phase() {
+		let expected = EnclaveStats {
+			resources: Some(ResourceUsage {
+				uptime_ms: 20_050,
+				cpu_time_ms: 16_100,
+				memory_total_bytes: 2_097_152_000,
+				memory_available_bytes: 1_048_576_000,
+			}),
+			pivot_restarts: 3,
+		};
+
+		for phase in [
+			ProtocolPhase::UnrecoverableError,
+			ProtocolPhase::WaitingForBootInstruction,
+			ProtocolPhase::GenesisBooted,
+			ProtocolPhase::WaitingForQuorumShards,
+			ProtocolPhase::QuorumKeyProvisioned,
+			ProtocolPhase::WaitingForForwardedKey,
+		] {
+			let shared = SharedStats::default();
+			let mut state = ProtocolState::new(
+				Box::new(MockNsm::new()),
+				Handles::new(
+					"stats.eph".to_string(),
+					"stats.quorum".to_string(),
+					"stats.manifest".to_string(),
+					"stats.pivot".to_string(),
+				),
+				Some(phase),
+			)
+			.with_stats(shared.clone());
+
+			// A sample taken after the server started must be visible.
+			*shared.write().unwrap() = expected;
+
+			assert_eq!(
+				state.handle_msg_response(&ProtocolMsg::StatsRequest),
+				ProtocolMsg::StatsResponse(expected),
+				"{phase:?}"
+			);
+			assert_eq!(state.get_phase(), phase);
 		}
 	}
 }
