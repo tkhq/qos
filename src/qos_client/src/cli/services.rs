@@ -28,7 +28,8 @@ use qos_crypto::{sha_256, sha_384, sha_512};
 use qos_nsm::{
 	nitro::{
 		AWS_ROOT_CERT_PEM, ManifestAttestationInput, attestation_doc_from_der,
-		cert_from_pem, unsafe_attestation_doc_from_der,
+		cert_from_pem, expected_manifest_only_commitment_pcr,
+		unsafe_attestation_doc_from_der,
 		verify_attestation_doc_against_manifest_setup,
 		verify_attestation_doc_against_user_input,
 	},
@@ -1966,6 +1967,20 @@ pub(crate) fn display<P: AsRef<Path>>(
 	Ok(())
 }
 
+/// Hash the canonical encoding of the manifest at `manifest_path`, and derive
+/// PCR18 from that hash.
+pub(crate) fn manifest_hash<P: AsRef<Path>>(
+	manifest_path: P,
+) -> Result<String, Error> {
+	let manifest_hash = read_manifest_compat(manifest_path)?.manifest_hash();
+	let pcr18 = expected_manifest_only_commitment_pcr(&manifest_hash)?;
+	Ok(format!(
+		"Manifest hash: {}\nPCR18: {}",
+		qos_hex::encode(&manifest_hash),
+		qos_hex::encode(&pcr18)
+	))
+}
+
 pub(crate) fn json_to_borsh<P: AsRef<Path>>(
 	display_type: &DisplayType,
 	file_path: P,
@@ -3759,6 +3774,54 @@ mod tests {
 				other => panic!("unexpected result: {other:?}"),
 			}
 		}
+	}
+
+	#[test]
+	fn manifest_hash_ignores_json_formatting() {
+		let Setup { manifest, .. } = setup();
+
+		let manifest = v1_manifest(&manifest).clone();
+
+		let v2 = ManifestV2 {
+			version: ManifestVersion::V2,
+			namespace: manifest.namespace,
+			pivot: PivotConfigV2 {
+				hash: manifest.pivot.hash,
+				restart: manifest.pivot.restart,
+				bridge_config: manifest.pivot.bridge_config,
+				debug_mode: manifest.pivot.debug_mode,
+				args: manifest.pivot.args,
+				env: PivotEnv::new(),
+			},
+			manifest_set: manifest.manifest_set,
+			share_set: manifest.share_set,
+			enclave: manifest.enclave,
+			dns: None,
+		};
+
+		// Write manifest to a temp file: once in canonical form, and once in "pretty" form (indented)
+		let temp_dir = std::env::temp_dir();
+		let canonical_path = PathWrapper::from(
+			temp_dir.join("test_manifest_hash_canonical.json"),
+		);
+		let pretty_path =
+			PathWrapper::from(temp_dir.join("test_manifest_hash_pretty.json"));
+		std::fs::write(&canonical_path, qos_json::to_vec(&v2).unwrap())
+			.unwrap();
+		std::fs::write(&pretty_path, serde_json::to_vec_pretty(&v2).unwrap())
+			.unwrap();
+
+		let canonical_output = super::manifest_hash(&canonical_path).unwrap();
+		let pretty_output = super::manifest_hash(&pretty_path).unwrap();
+
+		// Both manifest representations should yield the same hash / PCR18
+		assert_eq!(canonical_output, pretty_output);
+
+		// Ensure the hash contained in the output matches the expected hash from qos_json::hash
+		assert!(
+			pretty_output
+				.contains(&qos_hex::encode(&qos_json::hash(&v2).unwrap()))
+		);
 	}
 
 	mod json_to_borsh {

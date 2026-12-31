@@ -208,6 +208,9 @@ pub enum Command {
 	Display,
 	/// Convert a JSON manifest or manifest-envelope to Borsh format.
 	JsonToBorsh,
+	/// Print the hash of a manifest, and the PCR18 value of an enclave booted
+	/// with that manifest.
+	ManifestHash,
 	/// Reset the PIV app. WARNING: this is a destructive operation that will
 	/// destroy all PIV keys!
 	YubiKeyPivReset,
@@ -261,6 +264,7 @@ impl From<&str> for Command {
 			"yubikey-change-pin" => Self::YubiKeyChangePin,
 			"display" => Self::Display,
 			"json-to-borsh" => Self::JsonToBorsh,
+			"manifest-hash" => Self::ManifestHash,
 			"boot-key-fwd" => Self::BootKeyFwd,
 			"export-key" => Self::ExportKey,
 			"inject-key" => Self::InjectKey,
@@ -829,6 +833,10 @@ impl Command {
 			.token(Self::output_path_token())
 	}
 
+	fn manifest_hash() -> Parser {
+		Parser::new().token(Self::manifest_path_token())
+	}
+
 	fn boot_key_fwd() -> Parser {
 		Self::base()
 			.token(Self::manifest_envelope_path_token())
@@ -911,6 +919,7 @@ impl GetParserForCommand for Command {
 			Self::YubiKeyChangePin => Self::yubikey_change_pin(),
 			Self::Display => Self::display(),
 			Self::JsonToBorsh => Self::json_to_borsh(),
+			Self::ManifestHash => Self::manifest_hash(),
 			Self::BootKeyFwd => Self::boot_key_fwd(),
 			Self::ExportKey => Self::export_key(),
 			Self::InjectKey => Self::inject_key(),
@@ -1407,6 +1416,9 @@ impl ClientRunner {
 				Command::JsonToBorsh => {
 					handlers::json_to_borsh(&self.opts);
 				}
+				Command::ManifestHash => {
+					handlers::manifest_hash(&self.opts);
+				}
 				Command::BootKeyFwd => handlers::boot_key_fwd(&self.opts),
 				Command::ExportKey => handlers::export_key(&self.opts),
 				Command::InjectKey => handlers::inject_key(&self.opts),
@@ -1790,6 +1802,16 @@ mod handlers {
 		) {
 			eprintln!("Error: {e:?}");
 			std::process::exit(1);
+		}
+	}
+
+	pub(super) fn manifest_hash(opts: &ClientOpts) {
+		match services::manifest_hash(opts.manifest_path()) {
+			Ok(output) => println!("{output}"),
+			Err(e) => {
+				eprintln!("Error: {e:?}");
+				std::process::exit(1);
+			}
 		}
 	}
 
